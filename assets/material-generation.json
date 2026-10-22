@@ -1,0 +1,78 @@
+{
+  "tool": "Built-in image_gen",
+  "reference": "assets/train-interiors/01-diagonal-window-view.png",
+  "textures": [
+    {
+      "id": "walnut-panels",
+      "title": "Dark walnut wall panelling",
+      "file": "public/textures/walnut-panels_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of antique dark English walnut, quarter-sawn fine straight grain, rich warm brown and chocolate with subtle amber ribbons, pore-level detail and restrained age, smooth shellac surface. Grain runs vertically. Wood only; no framing, joints, carved decoration or objects. Realistic full-color diffuse albedo, approximately 60 cm of wood surface."
+    },
+    {
+      "id": "walnut-trim",
+      "title": "Figured walnut seat frames and mouldings",
+      "file": "public/textures/walnut-trim_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of polished figured walnut and mahogany used on the curved seat ends and fine mouldings of an Edwardian train, warm medium-dark amber brown, beautiful fine swirling grain, subtle worn edges suggested only in color, tiny pores and surface age, elegant and restrained. Whole image is one continuous close wood surface. No object silhouette, border or moulding geometry."
+    },
+    {
+      "id": "olive-velvet",
+      "title": "Olive-green velvet upholstery",
+      "file": "public/textures/olive-velvet_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of worn deep olive-green and moss-brown velvet from the train reference. Extreme material close-up, dense short fabric pile, fine fibers and subtle mottled nap, gentle local color variation, dark but not black, muted olive green, soft signs of age. UNTUFTED FLAT FABRIC ONLY: no buttons, seams, folds, diamonds, quilted pattern, baked shadows or cushions, as the tufting will be actual 3D geometry. Approximately 30 cm fabric patch."
+    },
+    {
+      "id": "runner-carpet",
+      "title": "Antique woven aisle runner",
+      "file": "public/textures/runner-carpet_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A complete orthographic top-down PBR BASE COLOR texture of a finely woven narrow antique Persian carpet runner. Muted terracotta, tobacco brown, faded burgundy, beige and dark olive; delicate tiny repeating medallions and botanical motifs like the train reference. The image is the entire textile width edge to edge, with two slim detailed longitudinal borders at left and right, no fringe. Square tile that repeats seamlessly in the vertical direction to form a long aisle runner. No floor, perspective, illumination gradient or cast shadow. Show fine woven yarn fibers, elegant historically plausible design."
+    },
+    {
+      "id": "aged-brass",
+      "title": "Brass lamps, handles and hardware",
+      "file": "public/textures/aged-brass_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of warm antique polished brass with subtle oxidized flecks, tiny scratches, golden brown mottled patina and slight surface wear. Uniform close-up of flat brass material across the entire frame. No objects, ornament, bright specular spots, shadow, frame or lighting gradient. Fine realistic metal grain, not heavily corroded or green."
+    },
+    {
+      "id": "ivory-ceiling",
+      "title": "Warm cream painted ceiling",
+      "file": "public/textures/ivory-ceiling_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of a warm ivory cream painted plaster ceiling in a restored early twentieth-century train, delicate fine stipple, tiny age speckles, very subtle hairline crazing and soft warm off-white variation. Clean, well-kept, matte. Whole frame is the flat material surface. No dramatic cracks, stains, geometry, borders, lighting gradients or shadows."
+    },
+    {
+      "id": "brown-leather",
+      "title": "Vintage leather luggage",
+      "file": "public/textures/brown-leather_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of antique cognac-brown luggage leather. Fine natural pebbled grain with tiny crease lines, subtle scuffed wear and warm tan rubbed color variation, darker pores. High fidelity macro material surface only. No straps, seams, stitches, buckles, objects, perspective or lighting gradients."
+    },
+    {
+      "id": "carved-walnut",
+      "title": "Carved walnut decorative inset",
+      "file": "public/textures/carved-walnut_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A straight-on orthographic square texture for a small dark walnut bas-relief decorative panel in an Edwardian railway carriage. The entire image is dark warm walnut wood. Centered symmetrical graceful acanthus leaves and a restrained fan-shaped floral rosette carved shallowly into wood, decorative design in the upper two thirds, one continuous wood background, subtle antique craftsmanship and fine wood grain. Low-contrast diffuse even illumination, no directional cast shadows or specular highlights. This maps onto a physical small rectangular inset in the train. No border, text, frame, other objects or humans."
+    },
+    {
+      "id": "frosted-glass",
+      "title": "Frosted lamp and clerestory glass",
+      "file": "public/textures/frosted-glass_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR material texture of gently mottled antique frosted milk glass, warm translucent ivory-white, very fine etched granular microtexture, subtle cloudy variation. Entire frame flat material surface, no lamps, windows, frames, outlines, reflections, highlights or shadows. Restrained almost uniform ivory appearance."
+    },
+    {
+      "id": "oak-floor",
+      "title": "Aged oak floorboards",
+      "file": "public/textures/oak-floor_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of narrow dark oak railway floorboards viewed straight down, several long boards running vertically, realistic old wood grain, fine scratches and subtle worn brown patches, thin dark longitudinal seams. Muted warm dark tobacco and brown, not grey. Flat neutral even light, no perspective, dramatic shadow, objects, nails sticking out or large gaps. Tile seamless both directions."
+    },
+    {
+      "id": "woven-canvas",
+      "title": "Woven luggage rack net and rolled blanket",
+      "file": "public/textures/woven-canvas_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A seamless square PBR BASE COLOR texture of sturdy natural brown khaki woven canvas, subtle warm olive-taupe fibers, fine crossing threads with individual spun fibers visible, lightly aged soft wool-canvas feel, diffuse even lighting, uniform flat surface only. No net holes, large rope knots, weave shadows, geometry, objects or borders. The texture will be applied to actual modeled woven rack cords and rolled travel blankets."
+    },
+    {
+      "id": "countryside",
+      "title": "Soft countryside outside the windows",
+      "file": "public/textures/countryside_basecolor.png",
+      "prompt": "Use case: photorealistic-natural. Asset type: photorealistic texture for a fully modeled 3D vintage railway carriage. Input image: material and palette reference ONLY; do not copy the interior scene. For material textures: perfectly flat orthographic material scan with even diffuse illumination, no baked directional lighting, no perspective or vignette. Fine realistic detail, high resolution, no text, watermark, humans or recognizable objects. Produce ONE full-frame texture, never a multi-map grid, collage or labeled swatch. A wide landscape photograph of tranquil early-twentieth-century English countryside, pale dry grass meadows, soft hedgerows and scattered deciduous trees, low horizon with hazy warm cream overcast sky in upper half. View from a railway carriage at window height, midday soft light, muted and slightly softly focused to match the train reference. No railway tracks, trains, buildings, people, fences close to camera, cars, text or watermark. Landscape fills frame, no window or train interior. Wide 3:1 panorama to use as a distant outside background."
+    }
+  ]
+}

@@ -1,0 +1,183 @@
+{
+  "units": "metres",
+  "dimensions": {
+    "width": 3.18,
+    "length": 12.85,
+    "height": 3.43
+  },
+  "separateSeatObjects": 16,
+  "seatMeshShared": true,
+  "seatPivot": "floor center; Blender local -Y forward; GLB +Z forward",
+  "evaluatedTriangles": 611792,
+  "uniqueGeometryTriangles": 268352,
+  "meshObjects": 66,
+  "generatedTextureCount": 12,
+  "pbrMaterials": [
+    {
+      "id": "walnut-panels",
+      "baseColor": "walnut-panels_basecolor.png",
+      "normal": "walnut-panels_normal.png",
+      "roughness": "walnut-panels_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.38
+    },
+    {
+      "id": "walnut-trim",
+      "baseColor": "walnut-trim_basecolor.png",
+      "normal": "walnut-trim_normal.png",
+      "roughness": "walnut-trim_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.3
+    },
+    {
+      "id": "olive-velvet",
+      "baseColor": "olive-velvet_basecolor.png",
+      "normal": "olive-velvet_normal.png",
+      "roughness": "olive-velvet_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.88
+    },
+    {
+      "id": "runner-carpet",
+      "baseColor": "runner-carpet_basecolor.png",
+      "normal": "runner-carpet_normal.png",
+      "roughness": "runner-carpet_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.95
+    },
+    {
+      "id": "aged-brass",
+      "baseColor": "aged-brass_basecolor.png",
+      "normal": "aged-brass_normal.png",
+      "roughness": "aged-brass_roughness.png",
+      "metallic": 0.88,
+      "roughnessCenter": 0.32
+    },
+    {
+      "id": "ivory-ceiling",
+      "baseColor": "ivory-ceiling_basecolor.png",
+      "normal": "ivory-ceiling_normal.png",
+      "roughness": "ivory-ceiling_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.83
+    },
+    {
+      "id": "brown-leather",
+      "baseColor": "brown-leather_basecolor.png",
+      "normal": "brown-leather_normal.png",
+      "roughness": "brown-leather_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.55
+    },
+    {
+      "id": "carved-walnut",
+      "baseColor": "carved-walnut_basecolor.png",
+      "normal": "carved-walnut_normal.png",
+      "roughness": "carved-walnut_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.4
+    },
+    {
+      "id": "frosted-glass",
+      "baseColor": "frosted-glass_basecolor.png",
+      "normal": "frosted-glass_normal.png",
+      "roughness": "frosted-glass_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.47
+    },
+    {
+      "id": "oak-floor",
+      "baseColor": "oak-floor_basecolor.png",
+      "normal": "oak-floor_normal.png",
+      "roughness": "oak-floor_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.58
+    },
+    {
+      "id": "woven-canvas",
+      "baseColor": "woven-canvas_basecolor.png",
+      "normal": "woven-canvas_normal.png",
+      "roughness": "woven-canvas_roughness.png",
+      "metallic": 0,
+      "roughnessCenter": 0.94
+    }
+  ],
+  "cameras": [
+    {
+      "name": "Aisle",
+      "blenderPosition": [
+        0,
+        -5.95,
+        1.63
+      ],
+      "blenderTarget": [
+        0,
+        2.8,
+        1.65
+      ],
+      "lens": 24
+    },
+    {
+      "name": "Window_Bay",
+      "blenderPosition": [
+        0.17,
+        -2.16,
+        1.59
+      ],
+      "blenderTarget": [
+        -0.94,
+        -0.42,
+        1.45
+      ],
+      "lens": 29
+    },
+    {
+      "name": "Reverse_Bay",
+      "blenderPosition": [
+        -0.1,
+        2.2,
+        1.57
+      ],
+      "blenderTarget": [
+        0.98,
+        0.4,
+        1.42
+      ],
+      "lens": 29
+    },
+    {
+      "name": "Seat_Detail",
+      "blenderPosition": [
+        -0.12,
+        -1.4,
+        1.28
+      ],
+      "blenderTarget": [
+        -1.12,
+        -0.43,
+        1.08
+      ],
+      "lens": 41
+    },
+    {
+      "name": "Cutaway",
+      "blenderPosition": [
+        8.7,
+        -10.2,
+        7.6
+      ],
+      "blenderTarget": [
+        0,
+        0,
+        1.0
+      ],
+      "lens": 42
+    }
+  ],
+  "files": {
+    "scene": "train-interior.glb",
+    "seat": "seat-module.glb",
+    "seatObj": "seat-module.obj",
+    "shell": "carriage-shell.glb"
+  }
+}

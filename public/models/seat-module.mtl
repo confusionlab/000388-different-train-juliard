@@ -1,0 +1,62 @@
+# Different Train: portable OBJ material library
+# RGB tangent normal maps use the norm directive.
+
+newmtl Aged_Brass
+Kd 1.000000 1.000000 1.000000
+Ks 0.250000 0.250000 0.250000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.880000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+map_Kd ../textures/aged-brass_basecolor.png
+map_Pr ../textures/aged-brass_roughness.png
+norm ../textures/aged-brass_normal.png
+map_Bump -bm 1.000000 ../textures/aged-brass_normal.png
+
+newmtl Walnut_Trim
+Kd 0.720000 0.740000 0.750000
+Ks 0.250000 0.250000 0.250000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.270000
+Pcr 0.280000
+map_Kd ../textures/walnut-trim_basecolor.png
+map_Pr ../textures/walnut-trim_roughness.png
+norm ../textures/walnut-trim_normal.png
+map_Bump -bm 1.000000 ../textures/walnut-trim_normal.png
+
+newmtl Olive_Velvet
+Kd 0.640000 0.720000 0.430000
+Ks 0.250000 0.250000 0.250000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.220000
+Pc 0.000000
+Pcr 0.030000
+map_Kd ../textures/olive-velvet_basecolor.png
+map_Pr ../textures/olive-velvet_roughness.png
+norm ../textures/olive-velvet_normal.png
+map_Bump -bm 1.000000 ../textures/olive-velvet_normal.png
+
+newmtl Carved_Walnut
+Kd 0.700000 0.750000 0.760000
+Ks 0.250000 0.250000 0.250000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.270000
+Pcr 0.280000
+map_Kd ../textures/carved-walnut_basecolor.png
+map_Pr ../textures/carved-walnut_roughness.png
+norm ../textures/carved-walnut_normal.png
+map_Bump -bm 1.000000 ../textures/carved-walnut_normal.png
