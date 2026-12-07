@@ -48,6 +48,11 @@ or show the panel.
 * **Depth − +**: stereo strength. 0 is a flat card, 1 is the reconstructed depth, 2 is exaggerated.
 * **Far / Near**: scales the whole scene around you.
 * **Recenter**: puts the image straight ahead of your current head pose.
+* **Hard / Soft / Splat edge**: how the frame border blends into the surroundings. See Presentation effects below.
+* **Void / Extend / 360° Env**: what surrounds the frame.
+
+On the desktop page, the same choices are the **Edge** and **Backdrop** menus (keys `E` and `B`). Both are
+also URL parameters: `?edge=soft&backdrop=extend`.
 
 ## Rendering modes
 
@@ -66,6 +71,39 @@ nearest true background pixel.
 with background-side hole filling. The total disparity range is 3% of the width, and
 the convergence plane sits behind the musicians. In WebXR each half goes only to the
 matching eye (three.js layers 1/2). The same file plays in native SBS players.
+
+## Presentation effects
+
+Both effects work in every mode (Depth 6DoF, Stereo SBS, Flat) and can be switched independently.
+
+**Edge.** In soft and splat modes, the outline is a wide rounded rectangle (corner radius 0.45 of the image
+height) rather than the frame rectangle, so the picture floats as a soft blob.
+
+* **Hard**: a thin 2% feather at the frame edge (the original look).
+* **Soft** (default): a Vision-Pro-style cloudy fade. Over a band 30% of the image height wide, a 16-tap
+  golden-angle disc blur grows toward the outside while alpha falls off and a faint mist lifts the colour. The
+  boundary is pushed inward by slowly drifting fbm noise, so it reads as cloud rather than a vignette.
+* **Splat**: the border dissolves into 14,000 Gaussian splats. Each particle is born on the rounded outline
+  inside the band, takes the video colour of its birth pixel every frame, drifts outward while it grows, and
+  fades (isotropic Gaussian footprint, `exp(-4.5 r²)`). In Depth 6DoF the splats sit at the reconstructed depth
+  of their pixel, so the halo has real stereo depth. Meanwhile the image itself breaks up in noisy blotches
+  toward the edge.
+
+**Backdrop.**
+
+* **Void**: the dark room with a floor glow.
+* **Extend** ("infinite edges"): every frame, the visible image is reduced to a blurred 48×27 texture. A
+  sphere around the viewer samples it clamp-to-edge by viewing angle, so each direction takes the colour of
+  the nearest edge of the frame, and the world looks like the picture continuing forever instead of black.
+  The left and right edge colours meet behind you, and the top and bottom rows fade to their average toward
+  the zenith and the floor, so there is no pinch. It follows the video live; combined with the soft edge, the
+  frame has no visible border at all.
+* **360° Env**: a static equirectangular panorama per clip (`public/vr/env/<clip>.jpg`), generated with an
+  image model to extend the place shown in the footage. It is oriented with its centre behind the video, and
+  sized just beyond the clip's far depth. `make_manifest.py` adds `env` to a clip when its image exists, and the
+  option stays greyed out until then. Status: not generated yet. The prompts are written, but the Codex image
+  tool wasn't available to T3 sessions when this was built. Once an image exists, run
+  `python tools/vr/make_env.py --in <image> --clip <clip>` (2:1 crop, seam wrap, pole fix), then `make_manifest.py`.
 
 ## Depth model comparison
 
@@ -132,6 +170,7 @@ or iterative denoising. It ran locally on the 5090 with about 12 GB of VRAM, at 
 | id | Model | Output |
 | --- | --- | --- |
 | `stereopilot` | StereoPilot, "3D movie" domain (converged rigs, the reference default) | right eye; the subject sits on the screen plane and the background behind it |
+| `stereopilot_sr` | `stereopilot` with the right eye upscaled by **SeedVR2-7B** | right eye at 1908×1080, so both eyes are native-sharp |
 | `stereopilot_par` | StereoPilot, "Stereo4D" domain (parallel rig) | right eye; zero disparity at infinity, re-converged with one constant shift so the median depth sits on the screen |
 
 Both appear in the viewer's model list as **stereo only**. They have no depth map, so there is no Depth 6DoF
@@ -150,6 +189,15 @@ What this changes compared with depth → warp:
   through dense optical flow. Pixels that fail a forward/backward check, such as disocclusions, keep the
   model's own pixels. The model's geometry and fills are unchanged, and both eyes are equally sharp.
 
+**AI upscale (`stereopilot_sr`).** This variant replaces the flow-based detail transfer with
+[SeedVR2](https://github.com/ByteDance-Seed/SeedVR) 7B (ByteDance, Apache-2.0, fp8 mixed weights). SeedVR2 is a
+one-step diffusion video restorer that works on 33-frame batches with a 4-frame overlap, so detail stays
+consistent over time. It runs through the numz/ComfyUI-SeedVR2_VideoUpscaler CLI in
+`tools/vr/runners/run_seedvr2.py`, at about 0.8 frames/s on the 5090. It produces much more real-looking
+texture than the left-eye detail borrow, for example velvet pile and bow hands. The trade-off: the detail is
+synthesised for the right eye alone, so very fine texture doesn't always match the left eye exactly. The
+measured disparity statistics are the same as the non-upscaled version, so the stereo geometry is unchanged.
+
 How the runner differs from the reference `sample.py` (which takes exactly 81 frames at 16 fps, center-cropped):
 it keeps every frame at the native frame rate, runs 81-frame windows with 20-frame cross-fades for long clips,
 resizes instead of cropping, frees the T5 text encoder before the DiT loads, and replaces flash-attn with
@@ -161,7 +209,13 @@ python tools/vr/runners/run_stereopilot.py <work>/clips/*.mp4 [--domain 0 --tag 
 python tools/vr/build_direct_sbs.py --clip <work>/clips/<clip>.mp4 \
        --right <work>/stereo/stereopilot/<clip>_right.mp4 --meta <work>/stereo/stereopilot/<clip>.json \
        --model stereopilot --out public/vr/media                      # add --hit median for stereopilot_par
+<work>/envs/seedvr2/Scripts/python.exe tools/vr/runners/run_seedvr2.py quartet_color quartet_bw usa_1940s europe_1944
+python tools/vr/build_direct_sbs.py --clip <work>/clips/<clip>.mp4        --right <work>/stereo/stereopilot_sr/<clip>_right.mp4 --model stereopilot_sr --out public/vr/media
 ```
+
+SeedVR2 setup: clone numz/ComfyUI-SeedVR2_VideoUpscaler into `<work>/models/SeedVR2`, then put
+`seedvr2_ema_7b_fp8_e4m3fn_mixed_block35_fp16.safetensors` (AInVFX/SeedVR2_comfyUI) and `ema_vae_fp16.safetensors`
+(numz/SeedVR2_comfyUI) into its `models/SEEDVR2/` folder.
 
 StereoPilot setup: clone the repo into `<work>/models/StereoPilot`, then put `StereoPilot.safetensors`
 (KlingTeam/StereoPilot) into `ckpt/`. Into `ckpt/Wan2.1-T2V-1.3B/`, put `Wan2.1_VAE.pth`,

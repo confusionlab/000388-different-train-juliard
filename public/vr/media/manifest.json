@@ -12,15 +12,18 @@
         "dav2_l",
         "depthpro",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbs": [
         "vda_l",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbsOnly": [
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "recommended": "vda_l",
@@ -29,6 +32,7 @@
         7
       ],
       "grid": true,
+      "env": null,
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -116,15 +120,18 @@
         "dav2_l",
         "depthpro",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbs": [
         "vda_l",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbsOnly": [
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "recommended": "vda_l",
@@ -133,6 +140,7 @@
         7
       ],
       "grid": true,
+      "env": null,
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -220,15 +228,18 @@
         "dav2_l",
         "depthpro",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbs": [
         "vda_l",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbsOnly": [
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "recommended": "vda_l",
@@ -237,6 +248,7 @@
         60
       ],
       "grid": true,
+      "env": null,
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -324,15 +336,18 @@
         "dav2_l",
         "depthpro",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbs": [
         "vda_l",
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "sbsOnly": [
         "stereopilot",
+        "stereopilot_sr",
         "stereopilot_par"
       ],
       "recommended": "vda_l",
@@ -341,6 +356,7 @@
         60
       ],
       "grid": true,
+      "env": null,
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -445,6 +461,10 @@
     "stereopilot": {
       "label": "StereoPilot direct \u00b7 3D film",
       "kind": "depth-free video DiT (right eye generated)"
+    },
+    "stereopilot_sr": {
+      "label": "StereoPilot direct \u00b7 3D film \u00b7 AI upscale",
+      "kind": "depth-free video DiT + SeedVR2-7B upscaled right eye"
     },
     "stereopilot_par": {
       "label": "StereoPilot direct \u00b7 parallel",

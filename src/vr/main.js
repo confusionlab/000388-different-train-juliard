@@ -12,6 +12,19 @@
 //           position) sees a correct perspective. True stereo with motion parallax.
 //   sbs   : the pre-rendered left/right images are shown to the matching eye (layers 1/2).
 //   flat  : the original 2D image on the same screen, for reference.
+//
+// Presentation effects (independent toggles, all modes)
+//   edge  : 'hard' (thin feather), 'soft' (cloudy, Vision-Pro-style: the border band blurs progressively
+//           and fades out through drifting fbm noise), or 'splat' (the border dissolves into Gaussian splat
+//           particles that take the video's colour, drift outward and fade; in depth mode they sit at the
+//           reconstructed depth).
+//   backdrop : what surrounds the frame
+//           'void'   dark room with a floor glow
+//           'extend' "infinite edges": every direction takes the colour of the nearest video edge (the video is
+//                    reduced to a tiny blurred image each frame and sampled clamp-to-edge on a sphere), so the
+//                    world continues the frame's colours instead of black
+//           'env'    a static 360° equirectangular panorama per clip (public/vr/env/<clip>.jpg), generated to
+//                    extend the scene of the footage
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -32,7 +45,11 @@ const params = {
   aspect: 16 / 9, // of one eye / the colour image; read from the video
   near: 1.3, // metres for disparity = 1 (closest thing in the clip)
   far: 7.0, // metres for disparity = 0
+  edge: 'soft', // 'hard' | 'soft' | 'splat'
+  backdrop: 'void', // 'void' | 'extend' | 'env'
 };
+const EDGE_MODES = ['hard', 'soft', 'splat'];
+const BACKDROPS = ['void', 'extend', 'env'];
 let manifest = null;
 
 // ------------------------------------------------------------------ renderer / scene
@@ -87,6 +104,7 @@ let xrSpace = "local-floor";
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.6; // relative to the head-anchored stage, works for local and local-floor
+  floor.renderOrder = -5; // before the (transparent, edge-faded) video surfaces
   stage.add(floor);
 }
 
@@ -105,6 +123,73 @@ videoTex.colorSpace = THREE.NoColorSpace; // raw: depth must not be sRGB-decoded
 videoTex.minFilter = THREE.LinearFilter;
 videoTex.magFilter = THREE.LinearFilter;
 videoTex.generateMipmaps = false;
+
+// ------------------------------------------------------------------ edge treatment (shared GLSL)
+const edgeUniforms = {
+  edgeMode: { value: 1 }, // 0 hard, 1 soft, 2 splat
+  edgeW: { value: 0.3 }, // fade band width in units of image height (set per mode in layout)
+  cornerR: { value: 0.45 }, // corner radius of the rounded "blob" outline, image-height units (max 0.5)
+  blurR: { value: 0.05 }, // max blur radius at the outer edge, image-height units
+  uTime: { value: 0 },
+  vAspect: { value: 16 / 9 },
+};
+// SAMPLE(uv) must be #defined by the including shader (colour lookup in [0,1]² image space).
+const EDGE_GLSL = /* glsl */ `
+  uniform float edgeMode, edgeW, cornerR, blurR, uTime, vAspect;
+  float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+  float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+  // distance to the nearest frame edge, in units of image height
+  float edgeDist(vec2 uv) { return min(min(uv.x, 1.0 - uv.x) * vAspect, min(uv.y, 1.0 - uv.y)); }
+  // distance inside a rounded rectangle that fills the frame: the soft/splat outline is a blob, not a rectangle
+  float blobDist(vec2 uv) {
+    vec2 b = vec2(vAspect * 0.5, 0.5);
+    float r = min(cornerR, 0.5);
+    vec2 d = abs(uv * vec2(vAspect, 1.0) - b) - b + r;
+    return -(length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r);
+  }
+  // x = alpha, y = blur amount (0..1), z = haze amount (0..1)
+  vec3 edgeFade(vec2 uv) {
+    if (edgeMode < 0.5) return vec3(smoothstep(0.0, 0.018, edgeDist(uv)), 0.0, 0.0);
+    float e = blobDist(uv);
+    vec2 q = uv * vec2(vAspect, 1.0);
+    if (edgeMode < 1.5) {
+      // soft: cloudy boundary (slowly drifting fbm, it only ever pulls the fade inward so alpha is 0 at the
+      // frame edge), blur ramps up and alpha ramps down toward the edge
+      float n = fbm(q * 1.5 + vec2(uTime * 0.018, -uTime * 0.014));
+      float t = clamp((e - n * edgeW * 0.4) / (edgeW * 0.8), 0.0, 1.0);
+      float a = t * t * (3.0 - 2.0 * t);
+      return vec3(a, 1.0 - smoothstep(0.0, 0.9, t), 1.0 - t);
+    }
+    // splat: the image itself breaks up in blotches halfway into the band; particles carry the rest
+    float n = fbm(q * 7.0 + vec2(0.0, uTime * 0.05)) * 0.7 + fbm(q * 1.5 + uTime * 0.015) * 0.3;
+    float t = clamp(e / edgeW, 0.0, 1.0);
+    return vec3(smoothstep(0.12, 0.5, t + (n - 0.5) * 0.4) * smoothstep(0.0, 0.2, t), 0.0, 0.0);
+  }
+  vec3 blurColor(vec2 uv, float amt) {
+    vec3 c = SAMPLE(uv);
+    if (amt < 0.01) return c;
+    float r = amt * blurR;
+    vec3 acc = c;
+    for (int i = 0; i < 16; i++) {
+      float fi = float(i) + 0.5;
+      float ang = fi * 2.39996; // golden-angle disc
+      vec2 o = vec2(cos(ang) / vAspect, sin(ang)) * sqrt(fi / 16.0) * r;
+      acc += SAMPLE(clamp(uv + o, vec2(0.002), vec2(0.998)));
+    }
+    return acc / 17.0;
+  }
+  vec4 edgeShade(vec2 uv, vec3 base, vec2 colorUv) {
+    vec3 f = edgeFade(uv);
+    if (f.x < 0.004) discard; // fully faded: write neither colour nor depth
+    vec3 c = f.y > 0.01 ? blurColor(colorUv, f.y) : base;
+    c = mix(c, c * 0.82 + vec3(0.07), f.z * 0.35); // faint mist toward the edge
+    return vec4(c, f.x);
+  }
+`;
 
 // ------------------------------------------------------------------ depth mesh (rgbd)
 const SEG_X = 480;
@@ -152,6 +237,7 @@ const depthUniforms = {
   tanY: { value: 1 },
   texel: { value: new THREE.Vector2(1 / 1920, 1 / 2160) },
   edgeCut: { value: 0 },
+  ...edgeUniforms,
 };
 const frontMat = new THREE.ShaderMaterial({
   uniforms: depthUniforms,
@@ -167,11 +253,12 @@ const frontMat = new THREE.ShaderMaterial({
       vStretch = (zOf(min(min(dl, dr), min(dd, du))) - zOf(max(max(dl, dr), max(dd, du)))) / z;
       gl_Position = place(uv, z);
     }`,
-  fragmentShader: DEPTH_COMMON + /* glsl */ `
+  fragmentShader: DEPTH_COMMON + '#define SAMPLE(uv) colorAt(uv)\n' + EDGE_GLSL + /* glsl */ `
     void main() {
       if (edgeCut > 0.0 && vStretch > edgeCut) discard;
-      gl_FragColor = vec4(colorAt(vUv) * feather(vUv), 1.0);
+      gl_FragColor = edgeShade(vUv, colorAt(vUv), vUv);
     }`,
+  transparent: true,
 });
 const backMat = new THREE.ShaderMaterial({
   uniforms: depthUniforms,
@@ -188,7 +275,7 @@ const backMat = new THREE.ShaderMaterial({
       vBackD = d;
       gl_Position = place(uv, zOf(d) * 1.01);
     }`,
-  fragmentShader: DEPTH_COMMON + /* glsl */ `
+  fragmentShader: DEPTH_COMMON + '#define SAMPLE(uv) colorAt(uv)\n' + EDGE_GLSL + /* glsl */ `
     varying float vBackD;
     void main() {
       // colour from the nearest pixel that actually lies at the background depth
@@ -205,8 +292,9 @@ const backMat = new THREE.ShaderMaterial({
           if (disp(c3) <= t) { best = c3; break; }
         }
       }
-      gl_FragColor = vec4(colorAt(best) * feather(vUv), 1.0);
+      gl_FragColor = edgeShade(vUv, colorAt(best), best);
     }`,
+  transparent: true,
 });
 const depthGeo = new THREE.PlaneGeometry(1, 1, SEG_X, SEG_Y);
 const depthMesh = new THREE.Group();
@@ -221,16 +309,17 @@ stage.add(depthMesh);
 // ------------------------------------------------------------------ flat / SBS screens
 function screenMaterial(uvRect) {
   return new THREE.ShaderMaterial({
-    uniforms: { map: { value: videoTex }, rect: { value: new THREE.Vector4(...uvRect) } },
+    uniforms: { map: { value: videoTex }, rect: { value: new THREE.Vector4(...uvRect) }, ...edgeUniforms },
     vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D map; uniform vec4 rect; varying vec2 vUv;
+      #define SAMPLE(uv) texture2D(map, rect.xy + (uv) * rect.zw).rgb
+      ${EDGE_GLSL}
       void main(){
-        vec3 c = texture2D(map, rect.xy + vUv * rect.zw).rgb;
-        float e = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
-        c *= smoothstep(0.0, 0.018, e);
-        gl_FragColor = vec4(c, 1.0);
+        gl_FragColor = edgeShade(vUv, SAMPLE(vUv), vUv);
       }`,
+    transparent: true,
+    depthWrite: false, // faded border must not hide what is behind it
   });
 }
 const screenGeo = new THREE.PlaneGeometry(1, 1);
@@ -240,6 +329,210 @@ sbsLeft.layers.set(1); // three.js WebXR: left eye camera renders layer 1, right
 sbsRight.layers.set(2);
 const flatScreen = new THREE.Mesh(screenGeo, screenMaterial([0, 0.5, 1, 0.5]));
 stage.add(sbsLeft, sbsRight, flatScreen);
+
+// ------------------------------------------------------------------ edge splats (Gaussian particles)
+// Each particle is born in the border band, takes the video colour at its birth pixel, drifts outward past
+// the frame edge while it grows, and fades out: the frame dissolves into a halo of soft Gaussian splats.
+const SPLAT_COUNT = 14000;
+const splatUniforms = {
+  map: { value: videoTex },
+  colorRect: { value: new THREE.Vector4(0, 0.5, 1, 0.5) },
+  useDepth: { value: 1 },
+  viewportH: { value: 1000 },
+  opacity: { value: 0 },
+  near: depthUniforms.near, far: depthUniforms.far, screenZ: depthUniforms.screenZ, strength: depthUniforms.strength,
+  scale: depthUniforms.scale, tanX: depthUniforms.tanX, tanY: depthUniforms.tanY, texel: depthUniforms.texel,
+  ...edgeUniforms,
+};
+const splatGeo = new THREE.BufferGeometry();
+{
+  const seeds = new Float32Array(SPLAT_COUNT * 4);
+  for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
+  splatGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(SPLAT_COUNT * 3), 3));
+  splatGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+}
+const splatMat = new THREE.ShaderMaterial({
+  uniforms: splatUniforms,
+  vertexShader: /* glsl */ `
+    uniform sampler2D map;
+    uniform vec4 colorRect;
+    uniform float useDepth, viewportH, opacity, near, far, screenZ, strength, scale, tanX, tanY, edgeW, cornerR, uTime, vAspect;
+    uniform vec2 texel;
+    attribute vec4 aSeed;
+    varying vec3 vColor;
+    varying float vAlpha;
+    float disp(vec2 uv) {
+      vec2 d = vec2(clamp(uv.x, texel.x, 1.0 - texel.x), clamp(uv.y * 0.5, texel.y, 0.5 - 2.0 * texel.y));
+      return texture2D(map, d).r;
+    }
+    float zOf(float d) {
+      float inv = mix(1.0 / screenZ, d * (1.0 / near - 1.0 / far) + 1.0 / far, strength);
+      return 1.0 / max(inv, 1e-3);
+    }
+    // point + outward normal on the rounded-rectangle outline (q-space: x in [0, aspect], y in [0, 1]),
+    // parameterised by arc length so particles are spread evenly along it
+    void contour(float u, out vec2 p, out vec2 n) {
+      float r = min(cornerR, 0.5);
+      vec2 b = vec2(vAspect * 0.5, 0.5);
+      float sx = b.x - r, sy = b.y - r, arc = 1.5707963 * r;
+      float L = 4.0 * (sx + sy) + 4.0 * arc;
+      float s = u * L;
+      vec2 c = b; // centre
+      if (s < 2.0 * sx) { p = c + vec2(-sx + s, b.y); n = vec2(0.0, 1.0); return; } s -= 2.0 * sx;
+      if (s < arc) { float a = 1.5707963 - s / max(r, 1e-4); n = vec2(cos(a), sin(a)); p = c + vec2(sx, sy) + n * r; return; } s -= arc;
+      if (s < 2.0 * sy) { p = c + vec2(b.x, sy - s); n = vec2(1.0, 0.0); return; } s -= 2.0 * sy;
+      if (s < arc) { float a = -s / max(r, 1e-4); n = vec2(cos(a), sin(a)); p = c + vec2(sx, -sy) + n * r; return; } s -= arc;
+      if (s < 2.0 * sx) { p = c + vec2(sx - s, -b.y); n = vec2(0.0, -1.0); return; } s -= 2.0 * sx;
+      if (s < arc) { float a = -1.5707963 - s / max(r, 1e-4); n = vec2(cos(a), sin(a)); p = c + vec2(-sx, -sy) + n * r; return; } s -= arc;
+      if (s < 2.0 * sy) { p = c + vec2(-b.x, -sy + s); n = vec2(-1.0, 0.0); return; } s -= 2.0 * sy;
+      float a = 3.1415926 - s / max(r, 1e-4); n = vec2(cos(a), sin(a)); p = c + vec2(-sx, sy) + n * r;
+    }
+    void main() {
+      vec2 q, n;
+      contour(aSeed.x, q, n);
+      float inward = aSeed.z * edgeW * 0.8;
+      q -= n * inward;
+      float h1 = fract(aSeed.w * 13.71), h2 = fract(aSeed.w * 91.37), h3 = fract(aSeed.z * 57.13);
+      float life = fract(uTime * (0.055 + 0.05 * h1) + aSeed.w * 7.0);
+      vec2 t = vec2(-n.y, n.x);
+      vec2 qp = q + n * life * edgeW * (0.25 + 0.75 * h2)
+                  + t * ((h3 - 0.5) * 0.05 * life + sin(uTime * 0.6 + aSeed.y * 40.0) * 0.004);
+      vec2 uv0 = clamp(q / vec2(vAspect, 1.0), vec2(0.002), vec2(0.998));
+      vec2 uvp = qp / vec2(vAspect, 1.0);
+      vColor = texture2D(map, colorRect.xy + uv0 * colorRect.zw).rgb;
+      float z = useDepth > 0.5 ? zOf(disp(uv0)) : screenZ;
+      z *= 1.0 + (h3 - 0.5) * 0.08 * life; // a little volume
+      vec3 p = vec3((uvp.x - 0.5) * 2.0 * tanX * z, (uvp.y - 0.5) * 2.0 * tanY * z, -z) * scale;
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      gl_Position = projectionMatrix * mv;
+      float sizeH = (0.008 + 0.024 * life * (0.4 + h1)) * (1.0 + inward / edgeW); // image-height units
+      float world = sizeH * 2.0 * tanY * z * scale;
+      gl_PointSize = clamp(world * projectionMatrix[1][1] * viewportH * 0.5 / -mv.z, 1.0, 160.0);
+      vAlpha = opacity * sin(3.14159 * life) * (0.55 + 0.45 * (1.0 - inward / edgeW));
+    }`,
+  fragmentShader: /* glsl */ `
+    varying vec3 vColor;
+    varying float vAlpha;
+    void main() {
+      vec2 c = gl_PointCoord * 2.0 - 1.0;
+      float r2 = dot(c, c);
+      if (r2 > 1.0) discard;
+      gl_FragColor = vec4(vColor, vAlpha * exp(-r2 * 4.5)); // isotropic Gaussian footprint
+    }`,
+  transparent: true,
+  depthWrite: false,
+  depthTest: false, // an overlay around the frame: never hidden by the (partly faded) video surface
+});
+const splats = new THREE.Points(splatGeo, splatMat);
+splats.frustumCulled = false;
+splats.renderOrder = 2;
+splats.visible = false;
+stage.add(splats);
+
+// ------------------------------------------------------------------ 360° environment
+const envLoader = new THREE.TextureLoader();
+const envTextures = new Map();
+const envMat = new THREE.MeshBasicMaterial({ color: 0xe6e6e6, depthTest: false, depthWrite: false, toneMapped: false });
+const envGeo = new THREE.SphereGeometry(1, 96, 48);
+envGeo.scale(-1, 1, 1); // view from inside
+const envSphere = new THREE.Mesh(envGeo, envMat);
+envSphere.rotation.y = -Math.PI / 2; // equirect centre (u = 0.5) straight ahead (-Z), where the video sits
+envSphere.renderOrder = -10;
+envSphere.frustumCulled = false;
+envSphere.visible = false;
+stage.add(envSphere);
+function envUrl(clip = clipInfo()) {
+  return clip && clip.env ? clip.env : null;
+}
+// ---- "infinite edges": the frame's border colours extended over the whole surroundings
+const AMB_W = 48;
+const AMB_H = 27;
+const ambRT = new THREE.WebGLRenderTarget(AMB_W, AMB_H, {
+  minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false,
+});
+ambRT.texture.wrapS = ambRT.texture.wrapT = THREE.ClampToEdgeWrapping;
+const ambScene = new THREE.Scene();
+const ambCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const ambDownMat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: videoTex }, rect: { value: new THREE.Vector4(0, 0.5, 1, 0.5) } },
+  vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D map; uniform vec4 rect; varying vec2 vUv;
+    void main() {
+      vec3 acc = vec3(0.0);
+      for (int j = -2; j <= 2; j++)
+        for (int i = -2; i <= 2; i++) {
+          vec2 uv = clamp(vUv + vec2(float(i) / ${AMB_W}.0, float(j) / ${AMB_H}.0) * 0.45, 0.002, 0.998);
+          acc += texture2D(map, rect.xy + uv * rect.zw).rgb;
+        }
+      gl_FragColor = vec4(acc / 25.0, 1.0);
+    }`,
+  depthTest: false,
+  depthWrite: false,
+});
+ambScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), ambDownMat));
+const ambUniforms = { amb: { value: ambRT.texture }, halfH: { value: 0.6 }, halfV: { value: 0.35 }, brightness: { value: 0.9 } };
+const ambSphere = new THREE.Mesh(
+  new THREE.SphereGeometry(1, 64, 32),
+  new THREE.ShaderMaterial({
+    uniforms: ambUniforms,
+    vertexShader: /* glsl */ `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D amb; uniform float halfH, halfV, brightness; varying vec3 vDir;
+      vec3 S(vec2 uv) { return texture2D(amb, clamp(uv, 0.0, 1.0)).rgb; }
+      void main() {
+        vec3 d = normalize(vDir);
+        float th = atan(d.x, -d.z);                 // azimuth, 0 = straight at the frame
+        float ph = asin(clamp(d.y, -1.0, 1.0));     // elevation
+        vec2 uv = vec2(0.5 + 0.5 * th / halfH, 0.5 + 0.5 * ph / halfV);
+        vec3 c = S(uv);                             // clamp-to-edge: the nearest border colour
+        float vv = clamp(uv.y, 0.0, 1.0);
+        c = mix(c, 0.5 * (S(vec2(0.0, vv)) + S(vec2(1.0, vv))), smoothstep(halfH, 3.14159, abs(th))); // meet behind
+        vec3 top = vec3(0.0), bot = vec3(0.0);
+        for (int i = 0; i < 8; i++) { float u = (float(i) + 0.5) / 8.0; top += S(vec2(u, 1.0)); bot += S(vec2(u, 0.0)); }
+        c = mix(c, top / 8.0, smoothstep(halfV, 1.5708, ph));   // no pinch at the zenith / nadir
+        c = mix(c, bot / 8.0, smoothstep(halfV, 1.5708, -ph));
+        float away = length(vec2(max(abs(th) - halfH, 0.0), max(abs(ph) - halfV, 0.0)));
+        gl_FragColor = vec4(c * brightness * mix(1.0, 0.6, smoothstep(0.0, 1.6, away)), 1.0);
+      }`,
+    side: THREE.BackSide,
+    depthTest: false,
+    depthWrite: false,
+  }),
+);
+ambSphere.renderOrder = -10;
+ambSphere.frustumCulled = false;
+ambSphere.visible = false;
+stage.add(ambSphere);
+function renderAmbient() {
+  if (!ambSphere.visible || video.readyState < 2) return;
+  const xrEnabled = renderer.xr.enabled;
+  const prev = renderer.getRenderTarget();
+  renderer.xr.enabled = false; // plain 2D pass into the tiny target (same pattern as three's Reflector)
+  renderer.setRenderTarget(ambRT);
+  renderer.render(ambScene, ambCam);
+  renderer.setRenderTarget(prev);
+  renderer.xr.enabled = xrEnabled;
+}
+
+function updateEnv() {
+  const url = envUrl();
+  if (params.backdrop === 'env' && !url) params.backdrop = 'void';
+  const on = params.backdrop === 'env';
+  envSphere.visible = on;
+  ambSphere.visible = params.backdrop === 'extend';
+  floor.visible = params.backdrop === 'void';
+  if (!on) return;
+  let tex = envTextures.get(url);
+  if (!tex) {
+    tex = envLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    envTextures.set(url, tex);
+  }
+  envMat.map = tex;
+  envMat.needsUpdate = true;
+}
 
 function layout() {
   const tanX = Math.tan(THREE.MathUtils.degToRad(params.fov) / 2);
@@ -261,6 +554,23 @@ function layout() {
   sbsLeft.visible = sbsRight.visible = params.mode === 'sbs';
   flatScreen.visible = params.mode === 'flat';
   panel.position.set(0, -0.62, -1.05);
+  // edge treatment + splats
+  edgeUniforms.edgeMode.value = EDGE_MODES.indexOf(params.edge);
+  edgeUniforms.edgeW.value = params.edge === 'splat' ? 0.24 : 0.3;
+  edgeUniforms.vAspect.value = params.aspect;
+  const sbsSrc = (video.dataset.src || '').endsWith('_sbs.mp4');
+  splats.visible = params.edge === 'splat';
+  splatUniforms.opacity.value = 1;
+  splatUniforms.useDepth.value = params.mode === 'depth' ? 1 : 0;
+  splatUniforms.colorRect.value.set(...(sbsSrc ? [0, 0, 0.5, 1] : [0, 0.5, 1, 0.5]));
+  ambDownMat.uniforms.rect.value.copy(splatUniforms.colorRect.value);
+  ambUniforms.halfH.value = Math.atan(tanX);
+  ambUniforms.halfV.value = Math.atan(tanY);
+  // backdrop at a bit beyond the clip's far depth (it is drawn behind everything regardless)
+  const R = Math.max(params.far * 1.15, D * 1.6) * (params.mode === 'depth' ? params.distance : 1);
+  envSphere.scale.setScalar(R);
+  ambSphere.scale.setScalar(R);
+  updateEnv();
 }
 
 // ------------------------------------------------------------------ media loading
@@ -309,7 +619,7 @@ function loadVideo({ keepTime = true } = {}) {
 
 // ------------------------------------------------------------------ in-VR panel
 const PANEL_W = 1280;
-const PANEL_H = 360;
+const PANEL_H = 450;
 const panelCanvas = document.createElement('canvas');
 panelCanvas.width = PANEL_W;
 panelCanvas.height = PANEL_H;
@@ -322,6 +632,7 @@ const panel = new THREE.Mesh(
   new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }),
 );
 panel.rotation.x = -0.55;
+panel.renderOrder = 10;
 panel.visible = false;
 stage.add(panel);
 
@@ -371,6 +682,14 @@ function drawPanel() {
   btn('dist-', 'Far', 914, row2, 100);
   btn('dist+', 'Near', 1022, row2, 100);
   btn('exit', '✕', 1140, row2, 100);
+
+  const row3 = 354;
+  btn('edge-hard', 'Hard edge', 40, row3, 200, params.edge === 'hard');
+  btn('edge-soft', 'Soft edge', 248, row3, 200, params.edge === 'soft');
+  btn('edge-splat', 'Splat edge', 456, row3, 210, params.edge === 'splat');
+  btn('bg-void', 'Void', 690, row3, 150, params.backdrop === 'void');
+  btn('bg-extend', 'Extend', 848, row3, 170, params.backdrop === 'extend');
+  btn('bg-env', '360° Env', 1026, row3, 214, params.backdrop === 'env', !envUrl());
 
   for (const b of buttons) {
     g.globalAlpha = b.disabled ? 0.3 : 1;
@@ -464,6 +783,8 @@ function act(id) {
     case 'dist+': params.distance = Math.max(0.5, +(params.distance - 0.15).toFixed(2)); break;
     case 'recenter': recenterPending = true; break;
     case 'exit': renderer.xr.getSession()?.end(); break;
+    case 'edge-hard': case 'edge-soft': case 'edge-splat': params.edge = id.slice(5); break;
+    case 'bg-void': case 'bg-extend': case 'bg-env': params.backdrop = id.slice(3); break;
   }
   layout();
   syncDom();
@@ -592,10 +913,15 @@ function syncDom() {
   $('#fov').value = params.fov;
   $('#fov-v').textContent = `${params.fov}°`;
   $('#play').textContent = video.paused ? 'Play' : 'Pause';
+  $('#edge').value = params.edge;
+  $('#backdrop').value = params.backdrop;
+  $('#backdrop option[value="env"]').disabled = !envUrl();
   const u = new URL(location.href);
   u.searchParams.set('clip', params.clip);
   u.searchParams.set('model', params.model);
   u.searchParams.set('mode', params.mode);
+  u.searchParams.set('edge', params.edge);
+  u.searchParams.set('backdrop', params.backdrop);
   history.replaceState(null, '', u);
   drawPanel();
 }
@@ -611,6 +937,8 @@ for (const [id, key] of [['strength', 'strength'], ['distance', 'distance'], ['f
 }
 $('#edgecut').addEventListener('change', (e) => { params.layered = e.target.checked; layout(); });
 $('#wiggle').addEventListener('change', (e) => { params.wiggle = e.target.checked; });
+$('#edge').addEventListener('change', (e) => { params.edge = e.target.value; layout(); syncDom(); });
+$('#backdrop').addEventListener('change', (e) => { params.backdrop = e.target.value; layout(); syncDom(); });
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', syncDom);
 video.addEventListener('pause', syncDom);
@@ -622,6 +950,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === '3') setMode('flat');
   if (e.key === 'ArrowRight') act('model+');
   if (e.key === 'ArrowLeft') act('model-');
+  if (e.key === 'e') act(`edge-${cycle(EDGE_MODES, params.edge, 1)}`);
+  if (e.key === 'b') act(`bg-${cycle(BACKDROPS.filter((b) => b !== 'env' || envUrl()), params.backdrop, 1)}`);
 });
 
 function resize() {
@@ -635,8 +965,16 @@ addEventListener('resize', resize);
 
 // ------------------------------------------------------------------ loop
 const clock = new THREE.Clock();
+const drawSize = new THREE.Vector2();
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime();
+  edgeUniforms.uTime.value = t;
+  if (renderer.xr.isPresenting) {
+    const eye = renderer.xr.getCamera().cameras[0];
+    splatUniforms.viewportH.value = eye && eye.viewport ? eye.viewport.w : 1600;
+  } else {
+    splatUniforms.viewportH.value = renderer.getDrawingBufferSize(drawSize).y;
+  }
   if (renderer.xr.isPresenting) {
     if (recenterPending) {
       recenter();
@@ -662,6 +1000,7 @@ renderer.setAnimationLoop(() => {
       controls.update();
     }
   }
+  renderAmbient();
   renderer.render(scene, camera);
 });
 controls.addEventListener('start', () => {
@@ -687,6 +1026,8 @@ async function boot() {
   if (mode === 'sbs' && hasSbs()) params.mode = 'sbs';
   else if (mode === 'flat') params.mode = 'flat';
   fixMode();
+  if (EDGE_MODES.includes(q.get('edge'))) params.edge = q.get('edge');
+  if (BACKDROPS.includes(q.get('backdrop'))) params.backdrop = q.get('backdrop');
   loadVideo({ keepTime: false });
   layout();
   syncDom();
@@ -699,4 +1040,4 @@ async function boot() {
 boot();
 
 // test hook (used by tools/vr/check_vr.mjs)
-window.__vr = { params, camera, video, layout, setMode, setModel, setClip, act };
+window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, get manifest() { return manifest; } };

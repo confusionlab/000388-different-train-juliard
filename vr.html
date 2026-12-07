@@ -29,6 +29,20 @@
       <label class="field slider">Size <input id="fov" type="range" min="40" max="110" step="1" value="68" /><output id="fov-v">68°</output></label>
       <label class="field check" title="Drop stretched edge triangles and fill disocclusions from a background layer"><input id="edgecut" type="checkbox" checked /> Layered edges</label>
       <label class="field check"><input id="wiggle" type="checkbox" checked /> Wiggle preview</label>
+      <label class="field" title="How the frame border blends into the surroundings (key E)">Edge
+        <select id="edge">
+          <option value="hard">Hard</option>
+          <option value="soft">Soft · cloudy blur</option>
+          <option value="splat">Splat · Gaussian particles</option>
+        </select>
+      </label>
+      <label class="field" title="What surrounds the frame (key B)">Backdrop
+        <select id="backdrop">
+          <option value="void">Void</option>
+          <option value="extend">Extend edges · infinite colour</option>
+          <option value="env">360° environment (generated)</option>
+        </select>
+      </label>
 
       <button id="play" class="btn">Play</button>
       <button id="enter-vr" class="btn primary" disabled>Checking WebXR…</button>

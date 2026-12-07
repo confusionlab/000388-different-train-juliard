@@ -20,7 +20,10 @@ headset steps, the model comparison, and how to rebuild everything.
 
 For comparison, StereoPilot is also included. It is a depth-free model that generates the right-eye
 video directly from the source, with no depth map in between. It appears in the viewer's model list as
-"StereoPilot direct" (stereo only, no 6DoF). See "Direct stereo without a depth map" in docs/VR.md.
+"StereoPilot direct" (stereo only, no 6DoF), with an optional SeedVR2 AI-upscaled right eye.
+See "Direct stereo without a depth map" in docs/VR.md. The viewer also has edge treatments
+(hard / soft cloudy blur / Gaussian splat particles) and backdrops (void / extended edge colour /
+360° environment); see "Presentation effects".
 
 ## Open the model
 

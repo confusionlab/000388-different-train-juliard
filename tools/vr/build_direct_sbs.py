@@ -15,6 +15,8 @@ Right-eye upscaling (--detail, default on):
   painted itself) keep the plain upscale. So the model's geometry, its occlusion fills, and the low
   frequencies are left as generated. Only fine texture is borrowed, so the two eyes are equally sharp.
   Use --no-detail for the plain upscale.
+  A right eye that is already (close to) full resolution, e.g. one upscaled with SeedVR2
+  (tools/vr/runners/run_seedvr2.py), is just resized to the eye size: no detail transfer.
 
 Convergence (--hit median):
   A parallel-rig model output has zero disparity at infinity, so on a virtual screen everything sits in
@@ -106,27 +108,35 @@ def main():
     if len(right) != len(left):
         raise SystemExit(f"frame count mismatch: {len(left)} source vs {len(right)} right-eye")
     h, w = right[0].shape[:2]
+    hires = h >= 0.9 * H  # already upscaled (e.g. SeedVR2): use as is, analyse disparity at ~480p
+    if hires:
+        a.no_detail = True
+    ah = h if not hires else 480
+    aw = w if not hires else int(round(ah * W / H / 2)) * 2
+    lo = (lambda img: img) if not hires else (lambda img: cv2.resize(img, (aw, ah), interpolation=cv2.INTER_AREA))
 
     flow = Flow()
     hit_px = 0.0  # right-eye shift in output pixels (positive = move right)
     if a.hit == "median":
         idx = np.linspace(0, len(left) - 1, 12).round().astype(int)
-        med = np.median([np.median(flow(right[i], cv2.resize(left[i], (w, h), interpolation=cv2.INTER_AREA))[..., 0]) for i in idx])
-        hit_px = float(med) * W / w  # x_left - x_right = med  ->  shift right eye by +med to zero it
+        med = np.median([np.median(flow(lo(right[i]), cv2.resize(left[i], (aw, ah), interpolation=cv2.INTER_AREA))[..., 0]) for i in idx])
+        hit_px = float(med) * W / aw  # x_left - x_right = med  ->  shift right eye by +med to zero it
     M_hit = np.float32([[1, 0, hit_px], [0, 1, 0]])
     sbs = ffmpeg_writer(out / f"{a.model}_sbs.mp4", 2 * W, H, fps, clip if has_audio(clip) else None, a.crf)
     dx_samples, conf_mean = [], []
     for i, (L, R) in enumerate(zip(left, right)):
-        L_lo = cv2.resize(L, (w, h), interpolation=cv2.INTER_AREA)
-        f_rl = flow(R, L_lo)  # for each right-eye pixel: where it is in the left eye
+        L_lo = cv2.resize(L, (aw, ah), interpolation=cv2.INTER_AREA)
+        f_rl = flow(lo(R), L_lo)  # for each right-eye pixel: where it is in the left eye
         if not a.no_detail:
             f_lr = flow(L_lo, R)
             R_hi, conf = detail_upscale(R, L, L_lo, f_rl, f_lr)
             conf_mean.append(float(conf.mean()))
+        elif (w, h) == (W, H):
+            R_hi = R
         else:
-            R_hi = cv2.resize(R, (W, H), interpolation=cv2.INTER_LANCZOS4)
+            R_hi = cv2.resize(R, (W, H), interpolation=cv2.INTER_AREA if w > W else cv2.INTER_LANCZOS4)
         if i % 10 == 0:
-            dx_samples.append(np.percentile(f_rl[..., 0] - hit_px * w / W, [2, 50, 98]) / w)
+            dx_samples.append(np.percentile(f_rl[..., 0] - hit_px * aw / W, [2, 50, 98]) / aw)
         if hit_px:
             R_hi = cv2.warpAffine(R_hi, M_hit, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         pair = np.concatenate([L, R_hi], axis=1)

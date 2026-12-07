@@ -1,0 +1,41 @@
+{
+  "clip": "quartet_color",
+  "model": "stereopilot_sr",
+  "frames": 297,
+  "fps": 29.97002997002997,
+  "sbs": true,
+  "sbsOnly": true,
+  "right_eye_resolution": [
+    1908,
+    1080
+  ],
+  "detail_transfer": false,
+  "hit_px": 0.0,
+  "detail_confidence": null,
+  "disparity_frac_p2_p50_p98": [
+    -0.0084,
+    -0.0029,
+    0.0004
+  ],
+  "disparity_range_frac": 0.0087,
+  "runner": {
+    "model_id": "seedvr2_7b",
+    "model_name": "SeedVR2 7B (fp8 mixed), one-step diffusion VSR",
+    "checkpoint": "seedvr2_ema_7b_fp8_e4m3fn_mixed_block35_fp16.safetensors",
+    "source": "C:/Users/Kiha Ahn/code/dt-work/stereo/stereopilot/quartet_color_right.mp4",
+    "input_resolution": [
+      848,
+      480
+    ],
+    "output_resolution": [
+      1908,
+      1080
+    ],
+    "frames": 297,
+    "batch": 33,
+    "temporal_overlap": 4,
+    "color_correction": "lab",
+    "seconds_total": 377.9,
+    "fps_throughput": 0.79
+  }
+}

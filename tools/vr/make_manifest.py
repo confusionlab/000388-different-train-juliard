@@ -17,17 +17,19 @@ MODEL_LABELS = {
     "dvd": "DVD (video diffusion prior)",
     "stereopilot": "StereoPilot direct · 3D film",
     "stereopilot_par": "StereoPilot direct · parallel",
+    "stereopilot_sr": "StereoPilot direct · 3D film · AI upscale",
 }
 MODEL_KIND = {
     "dav2_l": "per-frame", "depthpro": "per-frame (metric)", "vda_l": "video", "da3": "multi-view",
     "depthcrafter": "video diffusion", "dvd": "video diffusion",
     "stereopilot": "depth-free video DiT (right eye generated)",
     "stereopilot_par": "depth-free video DiT (right eye generated)",
+    "stereopilot_sr": "depth-free video DiT + SeedVR2-7B upscaled right eye",
 }
 ORDER = ["vda_l", "depthcrafter", "dvd", "da3", "dav2_l", "depthpro"]
 # Depth-free models: they output a stereo pair (<model>_sbs.mp4), never a depth map, so no _rgbd.mp4.
 # The viewer offers them in Stereo (and Flat) mode only.
-SBS_ONLY = ["stereopilot", "stereopilot_par"]
+SBS_ONLY = ["stereopilot", "stereopilot_sr", "stereopilot_par"]
 
 
 def main():
@@ -49,6 +51,7 @@ def main():
         rec = c.get("recommended") if c.get("recommended") in models else models[0]
         clips.append(dict(id=c["id"], title=c["title"], subtitle=c.get("subtitle", ""), models=models, sbs=sbs, sbsOnly=sbs_only,
                           recommended=rec, depthRange=c.get("depthRange", [1.3, 7]), grid=(d / "compare_grid.mp4").exists(),
+                          env=(f"/vr/env/{c['id']}.jpg" if (media.parent / "env" / f"{c['id']}.jpg").exists() else None),
                           metrics=metrics.get(c["id"], {})))
     used = sorted({m for c in clips for m in c["models"]}, key=(ORDER + SBS_ONLY).index)
     out = dict(clips=clips, models={m: dict(label=MODEL_LABELS[m], kind=MODEL_KIND[m]) for m in used})

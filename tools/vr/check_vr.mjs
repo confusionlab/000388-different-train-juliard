@@ -61,6 +61,44 @@ for (const clip of manifest.clips) {
     }
   }
 }
+// presentation effects: every edge treatment x every backdrop, in depth and stereo modes (first clip)
+{
+  const clip = manifest.clips.find((c) => !only || c.id === only);
+  const depthModel = clip.models.find((m) => !(clip.sbsOnly || []).includes(m));
+  const sbsModel = clip.sbs[0];
+  const backdrops = ['void', 'extend', ...(clip.env ? ['env'] : [])];
+  for (const [model, mode] of [[depthModel, 'depth'], [sbsModel, 'sbs']]) {
+    if (!model) continue;
+    for (const edge of ['hard', 'soft', 'splat']) {
+      for (const backdrop of backdrops) {
+        const state = await page.evaluate(
+          async ({ clip, model, mode, edge, backdrop }) => {
+            const v = window.__vr;
+            v.setClip(clip);
+            v.setModel(model);
+            v.setMode(mode);
+            v.params.edge = edge;
+            v.params.backdrop = backdrop;
+            v.layout();
+            v.syncDom();
+            const vid = v.video;
+            await new Promise((r) => (vid.readyState >= 2 ? r() : vid.addEventListener('loadeddata', r, { once: true })));
+            v.camera.position.set(0, 1.6, 0.3);
+            v.controls.target.set(0, 1.6, -3);
+            v.controls.update();
+            await new Promise((r) => setTimeout(r, 500));
+            return { edge: v.params.edge, backdrop: v.params.backdrop };
+          },
+          { clip: clip.id, model, mode, edge, backdrop },
+        );
+        if (state.edge !== edge || state.backdrop !== backdrop) problems.push(`effects ${edge}/${backdrop}: state ${JSON.stringify(state)}`);
+        await page.screenshot({ path: `${out}/fx__${mode}__${edge}__${backdrop}.jpg`, quality: 75 });
+        shots++;
+      }
+    }
+  }
+}
+
 // comparison page
 await page.goto(`${base}/compare.html`);
 await page.waitForSelector('table');
