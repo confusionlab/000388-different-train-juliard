@@ -6,6 +6,8 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 // browsers on the LAN get a secure context, which WebXR requires.
 export default defineConfig(({ mode }) => ({
   plugins: mode === 'https' ? [basicSsl({ name: 'different-trains-vr' })] : [],
+  // scratch output (.work) and builds must not be watched: locked files there crash the dev server on Windows
+  server: { watch: { ignored: ['**/.work/**', '**/dist/**'] } },
   build: {
     target: 'es2022', // Quest Browser + visionOS Safari support top-level await
     rollupOptions: {
