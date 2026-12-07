@@ -6,6 +6,22 @@ assets/train-interiors/. Dark walnut panelling, olive velvet, brass sconces,
 rounded sash windows, compartment mirrors, woven luggage racks, leather cases,
 a Persian runner, and a raised ivory clerestory.
 
+## Stereoscopic VR footage (Quest 3 / Vision Pro)
+
+The quartet clips and the 1940s archival train footage are converted to
+head-tracked stereo with local depth models (RTX 5090). Six models were compared,
+and the results play in the browser with WebXR:
+
+    npm install
+    npm run dev:vr      # then open https://<PC-IP>:3881/vr.html in the headset browser
+
+The depth comparison is at /compare.html. docs/VR.md covers the pipeline, the
+headset steps, the model comparison, and how to rebuild everything.
+
+For comparison, StereoPilot is also included. It is a depth-free model that generates the right-eye
+video directly from the source, with no depth map in between. It appears in the viewer's model list as
+"StereoPilot direct" (stereo only, no 6DoF). See "Direct stereo without a depth map" in docs/VR.md.
+
 ## Open the model
 
 All deliverables are in public/models/:

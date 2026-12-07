@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d0c" />
+    <title>Different Trains — Stereoscopic VR</title>
+  </head>
+  <body>
+    <canvas id="xr-canvas" aria-label="Depth-reconstructed footage. Drag to look around the reconstruction."></canvas>
+
+    <header class="bar">
+      <div class="brand">
+        <span class="eyebrow">DIFFERENT TRAINS / VR</span>
+        <strong>Stereoscopic footage</strong>
+      </div>
+
+      <label class="field">Clip <select id="clip"></select></label>
+      <label class="field">Depth model <select id="model"></select></label>
+
+      <div class="seg" role="group" aria-label="Rendering mode">
+        <button data-mode="depth" class="on" title="Real-time depth mesh: true parallax when you move your head">Depth 6DoF</button>
+        <button data-mode="sbs" title="Pre-rendered side-by-side stereo video">Stereo SBS</button>
+        <button data-mode="flat" title="Original 2D">Flat</button>
+      </div>
+
+      <label class="field slider">Depth <input id="strength" type="range" min="0" max="2" step="0.05" value="1" /><output id="strength-v">1.00</output></label>
+      <label class="field slider">Distance <input id="distance" type="range" min="0.5" max="2.5" step="0.05" value="1" /><output id="distance-v">1.00</output></label>
+      <label class="field slider">Size <input id="fov" type="range" min="40" max="110" step="1" value="68" /><output id="fov-v">68°</output></label>
+      <label class="field check" title="Drop stretched edge triangles and fill disocclusions from a background layer"><input id="edgecut" type="checkbox" checked /> Layered edges</label>
+      <label class="field check"><input id="wiggle" type="checkbox" checked /> Wiggle preview</label>
+
+      <button id="play" class="btn">Play</button>
+      <button id="enter-vr" class="btn primary" disabled>Checking WebXR…</button>
+      <a class="btn ghost" href="/compare.html">Model comparison ↗</a>
+    </header>
+
+    <p id="hint" class="hint"></p>
+    <script type="module" src="/src/vr/main.js"></script>
+  </body>
+</html>

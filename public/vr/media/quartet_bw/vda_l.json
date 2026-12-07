@@ -1,0 +1,17 @@
+{
+  "clip": "quartet_bw",
+  "model": "vda_l",
+  "frames": 300,
+  "fps": 29.97002997002997,
+  "shots": [
+    [
+      0,
+      300,
+      213.0,
+      1363.0
+    ]
+  ],
+  "sbs": true,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

@@ -1,0 +1,17 @@
+{
+  "clip": "europe_1944",
+  "model": "dav2_l",
+  "frames": 390,
+  "fps": 29.97002997002997,
+  "shots": [
+    [
+      0,
+      390,
+      0.0,
+      576.0
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

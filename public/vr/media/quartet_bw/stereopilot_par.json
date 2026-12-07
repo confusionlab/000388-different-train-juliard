@@ -1,0 +1,47 @@
+{
+  "clip": "quartet_bw",
+  "model": "stereopilot_par",
+  "frames": 300,
+  "fps": 29.97002997002997,
+  "sbs": true,
+  "sbsOnly": true,
+  "right_eye_resolution": [
+    848,
+    480
+  ],
+  "detail_transfer": true,
+  "hit_px": 57.76,
+  "detail_confidence": 0.464,
+  "disparity_frac_p2_p50_p98": [
+    -0.009,
+    0.0003,
+    0.0129
+  ],
+  "disparity_range_frac": 0.0219,
+  "runner": {
+    "model_id": "stereopilot_par",
+    "model_name": "StereoPilot (Wan2.1-T2V-1.3B, feed-forward)",
+    "checkpoint": "KlingTeam/StereoPilot StereoPilot.safetensors",
+    "native_output": "right_eye_rgb",
+    "domain": "stereo4d (parallel)",
+    "input_resolution": [
+      1920,
+      1080
+    ],
+    "output_resolution": [
+      848,
+      480
+    ],
+    "frames": 300,
+    "fps": 29.97002997002997,
+    "window": 81,
+    "overlap": 20,
+    "windows": 5,
+    "seconds_total": 65.21,
+    "fps_throughput": 4.6,
+    "load_seconds": 15.4,
+    "peak_vram_gb": 12.56,
+    "prompt": "A string quartet of four musicians playing violins, viola and cello inside a vintage wood-panelled railway carriage, black and white film.",
+    "notes": "Depth-free: right eye generated directly from the left (source) video in one DiT pass."
+  }
+}

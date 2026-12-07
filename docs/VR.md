@@ -1,0 +1,188 @@
+# Different Trains — stereoscopic VR from 2D footage
+
+The footage, both the quartet clips and the archival railway films, is turned into
+head-tracked stereo for Meta Quest 3 and Apple Vision Pro. Everything runs in the
+browser with WebXR, so no app install is needed. The depth comes from local models
+running on an RTX 5090.
+
+```
+source clip ──► depth model (local GPU) ──► per-clip disparity (.npz)
+                                              │
+            ┌─────────────────────────────────┴───────────────────────────────┐
+            ▼                                                                 ▼
+  rgbd video (colour over 8-bit depth)                      side-by-side stereo video
+  └► WebXR "Depth 6DoF": GPU mesh, every eye and            └► WebXR "Stereo SBS" mode, or any
+     head position renders its own correct view                 native SBS player (3840×1080 L|R)
+```
+
+## Run the demo
+
+```
+npm install
+npm run dev:vr          # https://<this-PC-LAN-IP>:3881/vr.html  (self-signed HTTPS)
+npm run dev             # http://localhost:3880/vr.html          (desktop preview)
+```
+
+WebXR needs a secure context. Headsets must use the HTTPS server.
+
+| Device | Steps |
+| --- | --- |
+| **Meta Quest 3** | Connect to the same Wi-Fi. In Meta Quest Browser open `https://<PC-IP>:3881/vr.html`, choose *Advanced → Proceed* on the certificate warning, then press **Enter VR**. You can also use USB with `adb reverse tcp:3880 tcp:3880` and open `http://localhost:3880/vr.html`, which avoids the certificate warning. |
+| **Apple Vision Pro** | In Safari open `https://<PC-IP>:3881/vr.html`, choose *Show Details → visit this website*, then press **Enter VR**. WebXR has been enabled by default since visionOS 2. Look at a button and pinch to select. |
+| Desktop | Open `http://localhost:3880/vr.html`. The view sways gently ("wiggle") so the depth reads on a flat screen. Drag to look around. |
+
+Windows Firewall must allow inbound TCP 3881 for Node, the first time only. The
+PC's addresses are printed by Vite at startup. With Tailscale on both devices, the
+Tailscale IP also works.
+
+### Inside VR
+
+A control panel floats below the image. On Quest, point and pull the trigger, or
+pinch with hand tracking. On Vision Pro, look and pinch. Select empty space to hide
+or show the panel.
+
+* **Play / ⟲**: play, pause, or restart. Audio is the clip's own soundtrack.
+* **Clip ◀ ▶**: the four clips.
+* **Model ◀ ▶**: switch depth model live at the same timestamp. This is the in-headset A/B comparison.
+* **Depth 6DoF / Stereo / Flat**: real-time depth mesh, pre-rendered SBS, or the original 2D image.
+* **Depth − +**: stereo strength. 0 is a flat card, 1 is the reconstructed depth, 2 is exaggerated.
+* **Far / Near**: scales the whole scene around you.
+* **Recenter**: puts the image straight ahead of your current head pose.
+
+## Rendering modes
+
+**Depth 6DoF (default).** `<model>_rgbd.mp4` stacks colour over 8-bit disparity
+(near = white). Packing both in one video keeps them frame-locked. A
+480×270-segment mesh is displaced in the vertex shader. Each vertex moves along its
+camera ray to Z = 1/disparity, mapped to 1.3–7 m. The viewer starts at the virtual
+camera position, so the image is undistorted from there. Moving your head gives real
+parallax. The **layered edges** option prevents the usual "rubber sheet" stretching
+at silhouettes. It drops the front-layer triangles that span a depth jump. A second,
+back layer then fills the gap with min-filtered (background) depth, coloured from the
+nearest true background pixel.
+
+**Stereo SBS.** `<model>_sbs.mp4` is a 3840×1080 left|right pair rendered offline in
+`tools/vr/build_vr_media.py`. That script does z-buffered forward warping on the GPU
+with background-side hole filling. The total disparity range is 3% of the width, and
+the convergence plane sits behind the musicians. In WebXR each half goes only to the
+matching eye (three.js layers 1/2). The same file plays in native SBS players.
+
+## Depth model comparison
+
+`compare.html` shows a synchronized depth grid per clip, the metrics, and links that
+open each model in VR. All models ran locally on the RTX 5090 (torch 2.14 + cu130):
+
+| id | Model | Type |
+| --- | --- | --- |
+| `vda_l` | [Video Depth Anything](https://github.com/DepthAnything/Video-Depth-Anything) ViT-L | video (temporal head) |
+| `depthcrafter` | [DepthCrafter](https://github.com/Tencent/DepthCrafter) | video diffusion (SVD) |
+| `dvd` | [DVD](https://github.com/EnVision-Research/DVD) | deterministic video diffusion prior |
+| `da3` | [Depth Anything 3](https://github.com/ByteDance-Seed/Depth-Anything-3) | multi-view geometry |
+| `dav2_l` | Depth Anything V2 Large | per-frame baseline |
+| `depthpro` | Apple Depth Pro | per-frame, metric |
+
+Metrics are computed on clip-normalised disparity. There is no ground truth for this
+footage, so they are proxies:
+
+* **Flicker**: optical-flow-compensated temporal difference ×100. Lower is steadier. In VR, flicker reads as the scene breathing.
+* **Edge F1**: agreement between strong depth edges and image edges. Higher means cleaner silhouettes in stereo.
+
+| Model | Quartet (colour) flicker / edge | Quartet (b/w) flicker / edge | USA 1940s flicker / edge | Southampton 1944 flicker / edge | 1080p speed | peak VRAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Video Depth Anything L ★ | 0.29 / 0.37 | 0.47 / 0.45 | 0.69 / 0.40 | **0.26** / 0.36 | 6.7 fps | 22 GB |
+| DepthCrafter | **0.27** / 0.43 | **0.38** / 0.41 | 0.81 / 0.36 | 0.45 / 0.27 | 2.9 fps | 27 GB |
+| DVD | 0.32 / 0.47 | 0.50 / 0.52 | **0.65** / 0.41 | 0.31 / 0.27 | 3.9 fps | 13 GB |
+| Depth Anything 3 | 0.46 / 0.30 | 0.96 / 0.39 | 1.07 / 0.26 | 0.39 / 0.30 | 2.9 fps | 18 GB |
+| Depth Anything V2 L | 3.98 / 0.39 | 2.21 / 0.48 | 0.80 / 0.38 | 0.43 / 0.34 | 14.9 fps | 10 GB |
+| Depth Pro | 4.78 / 0.36 | 9.11 / 0.32 | 6.16 / 0.21 | 2.35 / 0.30 | 6.7 fps | 4 GB |
+
+Bold marks the steadiest model on each clip. Speed and VRAM are for the 1080p quartet clip. The archival clips
+are 720×540, and VDA runs on them at about 21 fps.
+
+**Recommendation: Video Depth Anything L (`vda_l`) on every clip.** It is the default in the viewer, and its SBS
+files are pre-rendered.
+
+* It is the steadiest or close to it on all four clips (0.26–0.69). The per-frame models flicker 5–20× more
+  on the quartet clips; Depth Pro reaches 4.8–9.1. In a headset that reads as the room breathing.
+* It is the only diffusion-free video model, and the fastest of them (6.7 fps at 1080p). It handles any length.
+* Visually it is the most robust. It keeps the carriage windows deep, and it mostly ignores the burned-in
+  timecode and "shutterstock" watermarks. DepthCrafter pushes those watermarks forward as floating text, and it
+  flattens the windows onto the wall plane.
+
+Runners-up:
+
+* **DepthCrafter** is the steadiest on the quartet clips and has crisp silhouettes. It is weaker on grainy
+  archival film (watermarks pop out, the tree is too near), and it needs 27–30 GB of VRAM.
+* **DVD** has the cleanest depth edges on the quartet clips (edge F1 up to 0.52). Its 81-frame windows drift
+  in scale (quartet_bw, europe_1944), and it jumps once in usa_1940s.
+* **Depth Anything 3** produces metric multi-view depth with little contrast on this footage. The quartet
+  scene spans only 4–5 m, and on the river shots it is nearly flat.
+* **Depth Anything V2 / Depth Pro** are per-frame only. They are good stills but flicker as video.
+
+Every model stays switchable in the headset (Model ◀ ▶), so you can judge them yourself.
+
+## Direct stereo without a depth map (StereoPilot)
+
+Every model above makes a depth map, and the stereo is then derived from it. For comparison,
+[StereoPilot](https://github.com/KlingTeam/StereoPilot) (Kling Team, Dec 2025, MIT) skips depth entirely. It is
+Wan2.1-T2V-1.3B, a video diffusion transformer, fine-tuned on 3D films and Stereo4D. It maps the source
+(left-eye) video to the **right-eye video in one forward pass**, with no depth estimation, warping, inpainting,
+or iterative denoising. It ran locally on the 5090 with about 12 GB of VRAM, at roughly 5–7 frames/s at 480p.
+
+| id | Model | Output |
+| --- | --- | --- |
+| `stereopilot` | StereoPilot, "3D movie" domain (converged rigs, the reference default) | right eye; the subject sits on the screen plane and the background behind it |
+| `stereopilot_par` | StereoPilot, "Stereo4D" domain (parallel rig) | right eye; zero disparity at infinity, re-converged with one constant shift so the median depth sits on the screen |
+
+Both appear in the viewer's model list as **stereo only**. They have no depth map, so there is no Depth 6DoF
+mode, no head-motion parallax, and no Depth −/+ strength control. The stereo strength is whatever the model
+learned. The measured disparity range is about 0.8–2% of the frame width, gentler than the 3% the
+depth-based SBS uses. Each clip's `public/vr/media/<clip>/stereopilot*.json` records the measured disparity
+percentiles, the runner timings, and the prompt.
+
+What this changes compared with depth → warp:
+
+* The model paints the disoccluded side of every silhouette itself (cello necks, bows, heads against windows),
+  so there are no stretched "rubber sheet" fills.
+* Reflections, glass, and smoke get plausible stereo. A single depth value per pixel can't represent these.
+* The trade-off: the right eye is generated at 848×480 (16:9) or 640–656×480 (4:3).
+  `tools/vr/build_direct_sbs.py` upscales it and borrows only the high-frequency texture of the 1080p left eye
+  through dense optical flow. Pixels that fail a forward/backward check, such as disocclusions, keep the
+  model's own pixels. The model's geometry and fills are unchanged, and both eyes are equally sharp.
+
+How the runner differs from the reference `sample.py` (which takes exactly 81 frames at 16 fps, center-cropped):
+it keeps every frame at the native frame rate, runs 81-frame windows with 20-frame cross-fades for long clips,
+resizes instead of cropping, frees the T5 text encoder before the DiT loads, and replaces flash-attn with
+PyTorch SDPA. The right eye's motion-compensated flicker is within about 0.5 grey levels of the source's,
+with no spikes at window joins.
+
+```
+python tools/vr/runners/run_stereopilot.py <work>/clips/*.mp4 [--domain 0 --tag stereopilot_par]
+python tools/vr/build_direct_sbs.py --clip <work>/clips/<clip>.mp4 \
+       --right <work>/stereo/stereopilot/<clip>_right.mp4 --meta <work>/stereo/stereopilot/<clip>.json \
+       --model stereopilot --out public/vr/media                      # add --hit median for stereopilot_par
+```
+
+StereoPilot setup: clone the repo into `<work>/models/StereoPilot`, then put `StereoPilot.safetensors`
+(KlingTeam/StereoPilot) into `ckpt/`. Into `ckpt/Wan2.1-T2V-1.3B/`, put `Wan2.1_VAE.pth`,
+`models_t5_umt5-xxl-enc-bf16.pth`, `config.json`, and `google/umt5-xxl/` from Wan-AI/Wan2.1-T2V-1.3B. The
+5.7 GB base DiT is not needed, because the StereoPilot checkpoint contains the full transformer.
+
+## Rebuild from scratch
+
+Python 3.12 with CUDA PyTorch. Each third-party model has its own venv. The runner
+scripts are in `tools/vr/runners/`, and each writes `depth/<model>/<clip>.npz` with
+`disp` as float16 (T, H, W), larger = nearer.
+
+```
+python tools/vr/prepare_clips.py <downloads> <work>/clips          # trim, deinterlace, crop bars
+python tools/vr/runners/run_<model>.py <clips...>                   # per-model venv; see DEPTH_SPEC.md
+python tools/vr/build_vr_media.py --clip <work>/clips/<clip>.mp4 \
+       --depth <work>/depth/<model>/<clip>.npz --model <model> --out public/vr/media [--sbs]
+python tools/vr/compare_depth.py --clip <work>/clips/<clip>.mp4 --depth-root <work>/depth \
+       --models vda_l depthcrafter dvd da3 dav2_l depthpro --out public/vr/media
+python tools/vr/make_manifest.py public/vr/media
+node tools/vr/check_vr.mjs http://localhost:3880                    # browser smoke test
+```
+
+Clip definitions (titles, sources, trims, recommended model) live in `tools/vr/clips.json`.

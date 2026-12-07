@@ -1,0 +1,19 @@
+import { defineConfig } from 'vite';
+import { resolve } from 'node:path';
+import basicSsl from '@vitejs/plugin-basic-ssl';
+
+// `vite --mode https` serves over HTTPS (self-signed) so Quest 3 / Vision Pro
+// browsers on the LAN get a secure context, which WebXR requires.
+export default defineConfig(({ mode }) => ({
+  plugins: mode === 'https' ? [basicSsl({ name: 'different-trains-vr' })] : [],
+  build: {
+    target: 'es2022', // Quest Browser + visionOS Safari support top-level await
+    rollupOptions: {
+      input: {
+        main: resolve(import.meta.dirname, 'index.html'),
+        vr: resolve(import.meta.dirname, 'vr.html'),
+        compare: resolve(import.meta.dirname, 'compare.html'),
+      },
+    },
+  },
+}));

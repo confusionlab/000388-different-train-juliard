@@ -1,0 +1,17 @@
+{
+  "clip": "quartet_bw",
+  "model": "da3",
+  "frames": 300,
+  "fps": 29.97002997002997,
+  "shots": [
+    [
+      0,
+      300,
+      0.1273193359375,
+      0.27734375
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

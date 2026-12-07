@@ -1,0 +1,47 @@
+{
+  "clip": "europe_1944",
+  "model": "stereopilot_par",
+  "frames": 390,
+  "fps": 29.97002997002997,
+  "sbs": true,
+  "sbsOnly": true,
+  "right_eye_resolution": [
+    656,
+    480
+  ],
+  "detail_transfer": true,
+  "hit_px": 12.53,
+  "detail_confidence": 0.928,
+  "disparity_frac_p2_p50_p98": [
+    -0.0056,
+    0.0002,
+    0.0065
+  ],
+  "disparity_range_frac": 0.0121,
+  "runner": {
+    "model_id": "stereopilot_par",
+    "model_name": "StereoPilot (Wan2.1-T2V-1.3B, feed-forward)",
+    "checkpoint": "KlingTeam/StereoPilot StereoPilot.safetensors",
+    "native_output": "right_eye_rgb",
+    "domain": "stereo4d (parallel)",
+    "input_resolution": [
+      686,
+      506
+    ],
+    "output_resolution": [
+      656,
+      480
+    ],
+    "frames": 390,
+    "fps": 29.97002997002997,
+    "window": 81,
+    "overlap": 20,
+    "windows": 7,
+    "seconds_total": 68.58,
+    "fps_throughput": 5.69,
+    "load_seconds": 15.4,
+    "peak_vram_gb": 10.49,
+    "prompt": "Archival black and white film from 1944 of wounded soldiers getting off a hospital train at a railway station in England.",
+    "notes": "Depth-free: right eye generated directly from the left (source) video in one DiT pass."
+  }
+}

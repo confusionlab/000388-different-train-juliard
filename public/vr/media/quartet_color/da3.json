@@ -1,0 +1,17 @@
+{
+  "clip": "quartet_color",
+  "model": "da3",
+  "frames": 297,
+  "fps": 29.97002997002997,
+  "shots": [
+    [
+      0,
+      297,
+      0.21337890625,
+      0.339111328125
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

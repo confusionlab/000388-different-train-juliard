@@ -1,0 +1,17 @@
+{
+  "clip": "usa_1940s",
+  "model": "depthcrafter",
+  "frames": 504,
+  "fps": 23.976023976023978,
+  "shots": [
+    [
+      0,
+      504,
+      0.2286376953125,
+      0.7783203125
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

@@ -1,0 +1,17 @@
+{
+  "clip": "quartet_bw",
+  "model": "depthpro",
+  "frames": 300,
+  "fps": 29.97002997002997,
+  "shots": [
+    [
+      0,
+      300,
+      0.2059326171875,
+      0.72998046875
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

@@ -1,0 +1,56 @@
+{
+  "clips": [
+    {
+      "id": "quartet_color",
+      "title": "Quartet in the carriage (colour)",
+      "subtitle": "FSF3 DT sample 287_0880",
+      "source": "FSF3_DT_Sample_287_0880_261122_v1.mp4",
+      "depthRange": [
+        1.3,
+        7
+      ],
+      "recommended": "vda_l"
+    },
+    {
+      "id": "quartet_bw",
+      "title": "Quartet in the carriage (b/w)",
+      "subtitle": "FSF3 DT sample 287_0886",
+      "source": "FSF3_DT_Sample_287_0886_261122_v1.mp4",
+      "depthRange": [
+        1.3,
+        7
+      ],
+      "recommended": "vda_l"
+    },
+    {
+      "id": "usa_1940s",
+      "title": "1940s USA mainline",
+      "subtitle": "AF 3010 \u00b7 Association of American Railroads, 07:17\u201307:38",
+      "source": "SAMPLE_AF_3010_PF_Mainline USA Association of American Railroads_1940s.mov",
+      "trim": [
+        "07:17",
+        "07:38"
+      ],
+      "depthRange": [
+        2.2,
+        60
+      ],
+      "recommended": "vda_l"
+    },
+    {
+      "id": "europe_1944",
+      "title": "1944 Southampton hospital train",
+      "subtitle": "AF 3011 \u00b7 England 1944, 00:00\u201300:13",
+      "source": "SAMPLE_AF_3011_ST_England - 1944 - wounded allied soldiers get off hospital train in southampton during ww2._1944.mp4",
+      "trim": [
+        "00:00",
+        "00:13"
+      ],
+      "depthRange": [
+        2.2,
+        60
+      ],
+      "recommended": "vda_l"
+    }
+  ]
+}

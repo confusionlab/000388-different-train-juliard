@@ -1,0 +1,17 @@
+{
+  "clip": "usa_1940s",
+  "model": "vda_l",
+  "frames": 504,
+  "fps": 23.976023976023978,
+  "shots": [
+    [
+      0,
+      504,
+      0.0,
+      1941.0
+    ]
+  ],
+  "sbs": true,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

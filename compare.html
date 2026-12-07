@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Different Trains — depth model comparison</title>
+    <style>
+      :root { color-scheme: dark; --ink:#ece6d6; --muted:#9a958a; --line:rgba(236,230,214,.14); --accent:#d9b26a;
+        font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; }
+      body { margin:0; background:#0b0d0c; color:var(--ink); }
+      main { max-width: 1240px; margin: 0 auto; padding: 32px 20px 64px; }
+      .eyebrow { font-size: 11px; letter-spacing: .16em; color: var(--accent); }
+      h1 { font-weight: 600; margin: 6px 0 4px; font-size: 28px; }
+      h2 { font-weight: 600; font-size: 20px; margin: 44px 0 4px; }
+      p.lede, .sub { color: var(--muted); max-width: 820px; line-height: 1.5; }
+      video { width: 100%; border-radius: 12px; border: 1px solid var(--line); background: #000; display: block; }
+      table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; font-variant-numeric: tabular-nums; }
+      th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+      th { color: var(--muted); font-weight: 500; font-size: 12px; letter-spacing: .04em; }
+      td.num { text-align: right; } th.num { text-align: right; }
+      tr.best td:first-child::after { content: ' ★ recommended'; color: var(--accent); font-size: 12px; }
+      .bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); vertical-align: middle; margin-left: 8px; opacity: .8; }
+      a { color: var(--accent); }
+      .actions { display:flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+      .actions a { text-decoration: none; border: 1px solid var(--line); border-radius: 9px; padding: 7px 12px; font-size: 13px; }
+      .note { font-size: 13px; color: var(--muted); margin-top: 28px; line-height: 1.55; max-width: 900px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="eyebrow">DIFFERENT TRAINS / VR</span>
+      <h1>Depth model comparison</h1>
+      <p class="lede">Every model ran locally on the RTX 5090 against the same footage. The grids show each model's
+        disparity (near = warm), normalised once per clip, so flicker you see is flicker you would feel in the headset.
+        Open any row in VR to compare stereo directly.</p>
+      <div id="clips"></div>
+      <p class="note"><b>Flicker</b>: frame-to-frame change of depth after compensating motion with optical flow
+        (×100, lower is steadier). <b>Edge F1</b>: how well the strongest depth edges coincide with image edges (higher
+        = cleaner silhouettes, fewer halos). Throughput and peak VRAM are measured on the RTX 5090. No ground truth
+        exists for archival footage, so these are proxies; the recommendation also weighs a visual check in the headset.</p>
+    </main>
+    <script type="module">
+      const MEDIA = '/vr/media';
+      const m = await (await fetch(`${MEDIA}/manifest.json`)).json();
+      const root = document.querySelector('#clips');
+      for (const c of m.clips) {
+        const rows = c.models.map((id) => ({ id, ...(c.metrics[id] || {}) }));
+        const maxFl = Math.max(...rows.map((r) => r.flicker || 0), 1e-6);
+        const sec = document.createElement('section');
+        sec.innerHTML = `
+          <h2>${c.title}</h2><div class="sub">${c.subtitle || ''}</div>
+          ${c.grid ? `<video src="${MEDIA}/${c.id}/compare_grid.mp4" controls loop muted playsinline autoplay></video>` : ''}
+          <table><thead><tr><th>Model</th><th>Type</th><th class="num">Flicker ↓</th><th class="num">Edge F1 ↑</th>
+            <th class="num">Throughput</th><th class="num">Peak VRAM</th><th>Open in VR</th></tr></thead><tbody>
+          ${rows.map((r) => `<tr class="${r.id === c.recommended ? 'best' : ''}">
+            <td>${m.models[r.id].label}</td><td>${m.models[r.id].kind}</td>
+            <td class="num">${r.flicker?.toFixed(2) ?? '–'}<span class="bar" style="width:${r.flicker ? (60 * r.flicker) / maxFl : 0}px"></span></td>
+            <td class="num">${r.edge_f1?.toFixed(3) ?? '–'}</td>
+            <td class="num">${r.fps_throughput ? r.fps_throughput + ' fps' : '–'}</td>
+            <td class="num">${r.peak_vram_gb ? r.peak_vram_gb + ' GB' : '–'}</td>
+            <td>${[
+              ...((c.sbsOnly || []).includes(r.id) ? [] : [`<a href="/vr.html?clip=${c.id}&model=${r.id}&mode=depth">depth</a>`]),
+              ...(c.sbs.includes(r.id) ? [`<a href="/vr.html?clip=${c.id}&model=${r.id}&mode=sbs">SBS</a>`, `<a href="${MEDIA}/${c.id}/${r.id}_sbs.mp4" download>⇣ SBS file</a>`] : []),
+            ].join(' · ')}</td>
+          </tr>`).join('')}
+          </tbody></table>`;
+        root.append(sec);
+      }
+    </script>
+  </body>
+</html>

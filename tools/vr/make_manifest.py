@@ -1,0 +1,60 @@
+"""Scan public/vr/media and write manifest.json for the viewer + comparison page.
+
+  python make_manifest.py public/vr/media
+Clip titles / order / recommended model come from clips.json next to this script.
+"""
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+MODEL_LABELS = {
+    "dav2_l": "Depth Anything V2 Large",
+    "depthpro": "Apple Depth Pro",
+    "vda_l": "Video Depth Anything Large",
+    "da3": "Depth Anything 3",
+    "depthcrafter": "DepthCrafter",
+    "dvd": "DVD (video diffusion prior)",
+    "stereopilot": "StereoPilot direct · 3D film",
+    "stereopilot_par": "StereoPilot direct · parallel",
+}
+MODEL_KIND = {
+    "dav2_l": "per-frame", "depthpro": "per-frame (metric)", "vda_l": "video", "da3": "multi-view",
+    "depthcrafter": "video diffusion", "dvd": "video diffusion",
+    "stereopilot": "depth-free video DiT (right eye generated)",
+    "stereopilot_par": "depth-free video DiT (right eye generated)",
+}
+ORDER = ["vda_l", "depthcrafter", "dvd", "da3", "dav2_l", "depthpro"]
+# Depth-free models: they output a stereo pair (<model>_sbs.mp4), never a depth map, so no _rgbd.mp4.
+# The viewer offers them in Stereo (and Flat) mode only.
+SBS_ONLY = ["stereopilot", "stereopilot_par"]
+
+
+def main():
+    media = Path(sys.argv[1])
+    cfg = json.loads((HERE / "clips.json").read_text())
+    metrics = json.loads((media / "metrics.json").read_text()) if (media / "metrics.json").exists() else {}
+    clips = []
+    for c in cfg["clips"]:
+        d = media / c["id"]
+        if not d.exists():
+            continue
+        models = [m for m in ORDER if (d / f"{m}_rgbd.mp4").exists()]
+        if not models:
+            continue
+        sbs = [m for m in models if (d / f"{m}_sbs.mp4").exists()]
+        sbs_only = [m for m in SBS_ONLY if (d / f"{m}_sbs.mp4").exists()]
+        models += sbs_only
+        sbs += sbs_only
+        rec = c.get("recommended") if c.get("recommended") in models else models[0]
+        clips.append(dict(id=c["id"], title=c["title"], subtitle=c.get("subtitle", ""), models=models, sbs=sbs, sbsOnly=sbs_only,
+                          recommended=rec, depthRange=c.get("depthRange", [1.3, 7]), grid=(d / "compare_grid.mp4").exists(),
+                          metrics=metrics.get(c["id"], {})))
+    used = sorted({m for c in clips for m in c["models"]}, key=(ORDER + SBS_ONLY).index)
+    out = dict(clips=clips, models={m: dict(label=MODEL_LABELS[m], kind=MODEL_KIND[m]) for m in used})
+    (media / "manifest.json").write_text(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2)[:1500])
+
+
+if __name__ == "__main__":
+    main()

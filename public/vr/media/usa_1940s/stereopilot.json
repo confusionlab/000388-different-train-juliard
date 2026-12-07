@@ -1,0 +1,46 @@
+{
+  "clip": "usa_1940s",
+  "model": "stereopilot",
+  "frames": 504,
+  "fps": 23.976023976023978,
+  "sbs": true,
+  "sbsOnly": true,
+  "right_eye_resolution": [
+    640,
+    480
+  ],
+  "detail_transfer": true,
+  "detail_confidence": 0.846,
+  "disparity_frac_p2_p50_p98": [
+    -0.0193,
+    -0.0118,
+    0.0015
+  ],
+  "disparity_range_frac": 0.0208,
+  "runner": {
+    "model_id": "stereopilot",
+    "model_name": "StereoPilot (Wan2.1-T2V-1.3B, feed-forward)",
+    "checkpoint": "KlingTeam/StereoPilot StereoPilot.safetensors",
+    "native_output": "right_eye_rgb",
+    "domain": "3dmovie (converged)",
+    "input_resolution": [
+      720,
+      540
+    ],
+    "output_resolution": [
+      640,
+      480
+    ],
+    "frames": 504,
+    "fps": 23.976023976023978,
+    "window": 81,
+    "overlap": 20,
+    "windows": 8,
+    "seconds_total": 72.29,
+    "fps_throughput": 6.97,
+    "load_seconds": 10.4,
+    "peak_vram_gb": 10.41,
+    "prompt": "Archival black and white film from the 1940s of a steam train on an American mainline railway.",
+    "notes": "Depth-free: right eye generated directly from the left (source) video in one DiT pass."
+  }
+}

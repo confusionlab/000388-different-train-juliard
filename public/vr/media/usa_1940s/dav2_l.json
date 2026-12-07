@@ -1,0 +1,17 @@
+{
+  "clip": "usa_1940s",
+  "model": "dav2_l",
+  "frames": 504,
+  "fps": 23.976023976023978,
+  "shots": [
+    [
+      0,
+      504,
+      0.0,
+      630.0
+    ]
+  ],
+  "sbs": false,
+  "max_disp": 0.03,
+  "convergence": 0.3
+}

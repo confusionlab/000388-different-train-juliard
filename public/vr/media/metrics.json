@@ -1,0 +1,298 @@
+{
+  "quartet_color": {
+    "vda_l": {
+      "label": "Video Depth Anything L",
+      "flicker": 0.294,
+      "edge_f1": 0.372,
+      "fps_throughput": 6.74,
+      "peak_vram_gb": 21.61,
+      "output_resolution": [
+        1344,
+        756
+      ],
+      "checkpoint": "depth-anything/Video-Depth-Anything-Large/video_depth_anything_vitl.pth"
+    },
+    "depthcrafter": {
+      "label": "DepthCrafter",
+      "flicker": 0.268,
+      "edge_f1": 0.427,
+      "fps_throughput": 2.944,
+      "peak_vram_gb": 27.06,
+      "output_resolution": [
+        1024,
+        576
+      ],
+      "checkpoint": "tencent/DepthCrafter (UNet, fp16) + stabilityai/stable-video-diffusion-img2vid-xt (VAE, CLIP image encoder, fp16 variant)"
+    },
+    "dvd": {
+      "label": "DVD",
+      "flicker": 0.322,
+      "edge_f1": 0.47,
+      "fps_throughput": 3.9,
+      "peak_vram_gb": 13.21,
+      "output_resolution": [
+        1024,
+        576
+      ],
+      "checkpoint": "FayeHongfeiZhang/DVD:dvd_1.1.safetensors + Wan-AI/Wan2.1-T2V-1.3B (DiT + Wan2.1_VAE)"
+    },
+    "dav2_l": {
+      "label": "Depth Anything V2 L (per-frame)",
+      "flicker": 3.982,
+      "edge_f1": 0.388,
+      "fps_throughput": 14.88,
+      "peak_vram_gb": 9.87,
+      "output_resolution": [
+        1316,
+        742
+      ],
+      "checkpoint": "depth-anything/Depth-Anything-V2-Large-hf"
+    },
+    "depthpro": {
+      "label": "Apple Depth Pro (per-frame)",
+      "flicker": 4.78,
+      "edge_f1": 0.36,
+      "fps_throughput": 6.72,
+      "peak_vram_gb": 3.98,
+      "output_resolution": [
+        960,
+        540
+      ],
+      "checkpoint": "apple/DepthPro-hf"
+    },
+    "da3": {
+      "label": "Depth Anything 3",
+      "flicker": 0.455,
+      "edge_f1": 0.3,
+      "fps_throughput": 2.92,
+      "peak_vram_gb": 17.95,
+      "output_resolution": [
+        896,
+        504
+      ],
+      "checkpoint": "depth-anything/DA3NESTED-GIANT-LARGE-1.1"
+    }
+  },
+  "quartet_bw": {
+    "vda_l": {
+      "label": "Video Depth Anything L",
+      "flicker": 0.465,
+      "edge_f1": 0.452,
+      "fps_throughput": 6.56,
+      "peak_vram_gb": 21.61,
+      "output_resolution": [
+        1344,
+        756
+      ],
+      "checkpoint": "depth-anything/Video-Depth-Anything-Large/video_depth_anything_vitl.pth"
+    },
+    "depthcrafter": {
+      "label": "DepthCrafter",
+      "flicker": 0.384,
+      "edge_f1": 0.41,
+      "fps_throughput": 2.86,
+      "peak_vram_gb": 29.98,
+      "output_resolution": [
+        1024,
+        576
+      ],
+      "checkpoint": "tencent/DepthCrafter (UNet, fp16) + stabilityai/stable-video-diffusion-img2vid-xt (VAE, CLIP image encoder, fp16 variant)"
+    },
+    "dvd": {
+      "label": "DVD",
+      "flicker": 0.501,
+      "edge_f1": 0.523,
+      "fps_throughput": 3.805,
+      "peak_vram_gb": 13.21,
+      "output_resolution": [
+        1024,
+        576
+      ],
+      "checkpoint": "FayeHongfeiZhang/DVD:dvd_1.1.safetensors + Wan-AI/Wan2.1-T2V-1.3B (DiT + Wan2.1_VAE)"
+    },
+    "dav2_l": {
+      "label": "Depth Anything V2 L (per-frame)",
+      "flicker": 2.207,
+      "edge_f1": 0.476,
+      "fps_throughput": 14.83,
+      "peak_vram_gb": 9.88,
+      "output_resolution": [
+        1316,
+        742
+      ],
+      "checkpoint": "depth-anything/Depth-Anything-V2-Large-hf"
+    },
+    "depthpro": {
+      "label": "Apple Depth Pro (per-frame)",
+      "flicker": 9.113,
+      "edge_f1": 0.323,
+      "fps_throughput": 6.31,
+      "peak_vram_gb": 3.97,
+      "output_resolution": [
+        960,
+        540
+      ],
+      "checkpoint": "apple/DepthPro-hf"
+    },
+    "da3": {
+      "label": "Depth Anything 3",
+      "flicker": 0.958,
+      "edge_f1": 0.392,
+      "fps_throughput": 2.96,
+      "peak_vram_gb": 17.95,
+      "output_resolution": [
+        896,
+        504
+      ],
+      "checkpoint": "depth-anything/DA3NESTED-GIANT-LARGE-1.1"
+    }
+  },
+  "usa_1940s": {
+    "vda_l": {
+      "label": "Video Depth Anything L",
+      "flicker": 0.69,
+      "edge_f1": 0.396,
+      "fps_throughput": 22.68,
+      "peak_vram_gb": 9.09,
+      "output_resolution": [
+        686,
+        518
+      ],
+      "checkpoint": "depth-anything/Video-Depth-Anything-Large/video_depth_anything_vitl.pth"
+    },
+    "depthcrafter": {
+      "label": "DepthCrafter",
+      "flicker": 0.814,
+      "edge_f1": 0.365,
+      "fps_throughput": 3.988,
+      "peak_vram_gb": 25.86,
+      "output_resolution": [
+        768,
+        576
+      ],
+      "checkpoint": "tencent/DepthCrafter (UNet, fp16) + stabilityai/stable-video-diffusion-img2vid-xt (VAE, CLIP image encoder, fp16 variant)"
+    },
+    "dvd": {
+      "label": "DVD",
+      "flicker": 0.65,
+      "edge_f1": 0.406,
+      "fps_throughput": 5.294,
+      "peak_vram_gb": 10.97,
+      "output_resolution": [
+        768,
+        576
+      ],
+      "checkpoint": "FayeHongfeiZhang/DVD:dvd_1.1.safetensors + Wan-AI/Wan2.1-T2V-1.3B (DiT + Wan2.1_VAE)"
+    },
+    "dav2_l": {
+      "label": "Depth Anything V2 L (per-frame)",
+      "flicker": 0.795,
+      "edge_f1": 0.38,
+      "fps_throughput": 22.73,
+      "peak_vram_gb": 9.86,
+      "output_resolution": [
+        1008,
+        756
+      ],
+      "checkpoint": "depth-anything/Depth-Anything-V2-Large-hf"
+    },
+    "depthpro": {
+      "label": "Apple Depth Pro (per-frame)",
+      "flicker": 6.155,
+      "edge_f1": 0.213,
+      "fps_throughput": 6.78,
+      "peak_vram_gb": 3.97,
+      "output_resolution": [
+        360,
+        270
+      ],
+      "checkpoint": "apple/DepthPro-hf"
+    },
+    "da3": {
+      "label": "Depth Anything 3",
+      "flicker": 1.071,
+      "edge_f1": 0.264,
+      "fps_throughput": 4.48,
+      "peak_vram_gb": 15.18,
+      "output_resolution": [
+        672,
+        504
+      ],
+      "checkpoint": "depth-anything/DA3NESTED-GIANT-LARGE-1.1"
+    }
+  },
+  "europe_1944": {
+    "vda_l": {
+      "label": "Video Depth Anything L",
+      "flicker": 0.26,
+      "edge_f1": 0.356,
+      "fps_throughput": 20.55,
+      "peak_vram_gb": 9.22,
+      "output_resolution": [
+        700,
+        518
+      ],
+      "checkpoint": "depth-anything/Video-Depth-Anything-Large/video_depth_anything_vitl.pth"
+    },
+    "depthcrafter": {
+      "label": "DepthCrafter",
+      "flicker": 0.446,
+      "edge_f1": 0.266,
+      "fps_throughput": 3.952,
+      "peak_vram_gb": 29.72,
+      "output_resolution": [
+        768,
+        576
+      ],
+      "checkpoint": "tencent/DepthCrafter (UNet, fp16) + stabilityai/stable-video-diffusion-img2vid-xt (VAE, CLIP image encoder, fp16 variant)"
+    },
+    "dvd": {
+      "label": "DVD",
+      "flicker": 0.313,
+      "edge_f1": 0.271,
+      "fps_throughput": 5.432,
+      "peak_vram_gb": 13.08,
+      "output_resolution": [
+        784,
+        576
+      ],
+      "checkpoint": "FayeHongfeiZhang/DVD:dvd_1.1.safetensors + Wan-AI/Wan2.1-T2V-1.3B (DiT + Wan2.1_VAE)"
+    },
+    "dav2_l": {
+      "label": "Depth Anything V2 L (per-frame)",
+      "flicker": 0.433,
+      "edge_f1": 0.336,
+      "fps_throughput": 22.53,
+      "peak_vram_gb": 9.98,
+      "output_resolution": [
+        1022,
+        756
+      ],
+      "checkpoint": "depth-anything/Depth-Anything-V2-Large-hf"
+    },
+    "depthpro": {
+      "label": "Apple Depth Pro (per-frame)",
+      "flicker": 2.349,
+      "edge_f1": 0.304,
+      "fps_throughput": 6.82,
+      "peak_vram_gb": 3.97,
+      "output_resolution": [
+        343,
+        253
+      ],
+      "checkpoint": "apple/DepthPro-hf"
+    },
+    "da3": {
+      "label": "Depth Anything 3",
+      "flicker": 0.385,
+      "edge_f1": 0.299,
+      "fps_throughput": 4.1,
+      "peak_vram_gb": 15.35,
+      "output_resolution": [
+        686,
+        504
+      ],
+      "checkpoint": "depth-anything/DA3NESTED-GIANT-LARGE-1.1"
+    }
+  }
+}
