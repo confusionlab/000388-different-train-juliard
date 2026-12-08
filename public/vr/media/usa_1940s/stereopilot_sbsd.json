@@ -1,0 +1,20 @@
+{
+  "src": "stereopilot_sbs.mp4",
+  "frames": 503,
+  "eye": [
+    1440,
+    1080
+  ],
+  "strip_h": 540,
+  "dmax_px": 64.0,
+  "guide": "vda_l_rgbd.mp4",
+  "fit_a_b_mean": [
+    14.346,
+    -19.829
+  ],
+  "disp_px_p2_p50_p98": [
+    -20.17,
+    -17.41,
+    -9.34
+  ]
+}

@@ -46,10 +46,18 @@ def main():
             continue
         sbs = [m for m in models if (d / f"{m}_sbs.mp4").exists()]
         sbs_only = [m for m in SBS_ONLY if (d / f"{m}_sbs.mp4").exists()]
+        sbsd = [m for m in list(dict.fromkeys(sbs + SBS_ONLY)) if (d / f"{m}_sbsd.mp4").exists()]
+        sbsd_stats = {}
+        for m in sbsd:
+            jp = d / f"{m}_sbsd.json"
+            if jp.exists():
+                j = json.loads(jp.read_text(encoding="utf-8"))
+                p2, p50, p98 = j["disp_px_p2_p50_p98"]
+                sbsd_stats[m] = dict(p2=p2, p50=p50, p98=p98, w=j["eye"][0])
         models += sbs_only
         sbs += sbs_only
         rec = c.get("recommended") if c.get("recommended") in models else models[0]
-        clips.append(dict(id=c["id"], title=c["title"], subtitle=c.get("subtitle", ""), models=models, sbs=sbs, sbsOnly=sbs_only,
+        clips.append(dict(id=c["id"], title=c["title"], subtitle=c.get("subtitle", ""), models=models, sbs=sbs, sbsd=sbsd, sbsdStats=sbsd_stats, sbsOnly=sbs_only,
                           recommended=rec, depthRange=c.get("depthRange", [1.3, 7]), grid=(d / "compare_grid.mp4").exists(),
                           env=(f"/vr/env/{c['id']}.jpg" if (media.parent / "env" / f"{c['id']}.jpg").exists() else None),
                           metrics=metrics.get(c["id"], {})))

@@ -88,12 +88,31 @@ with background-side hole filling. The total disparity range is 3% of the width,
 the convergence plane sits behind the musicians. In WebXR each half goes only to the
 matching eye (three.js layers 1/2). The same file plays in native SBS players.
 
+**Stereo depth and Pop-out (live).** Every stereo source (StereoPilot, its parallel and AI-upscale variants,
+and the depth-warped VDA pair) also has a `<model>_sbsd.mp4`. It is the same pair plus a strip below it with
+each eye's disparity (x_left − x_right, ±64 px, `tools/vr/make_sbsd.py`). Flow disparity between the two eyes
+gives the scale and offset. The sharp, temporally stable Video Depth Anything map gives the shape, fitted
+robustly frame by frame and re-projected for the right eye. In the headset, each eye is resampled so that the
+disparity becomes `gain · d + pop` (fixed-point backward warp in the fragment shader), so the depth can be
+turned up live:
+
+* **Stereo depth** (default 1.0, range 0.25–2.5) is normalised per source. At 1.0, every source spans the same
+  strong range, 2.2% of the image width between its far (p2) and near (p98) disparity. StereoPilot alone spans
+  only about 0.9%, which is why it felt subtle.
+* **Pop-out**: by default, convergence is set automatically so the nearest subjects sit about 1% of the width
+  in front of the screen and the rest of the scene recedes behind them. The slider shifts this from −3% to
+  +3%.
+* In VR: the panel's **Depth −/+** changes stereo depth in Stereo mode, and **Pop −/+** changes pop-out. On the
+  desktop page they are the **Stereo depth** and **Pop-out** sliders (URL `?sg=&pop=`).
+
 ## Presentation effects
 
 Both effects work in every mode (Depth 6DoF, Stereo SBS, Flat) and can be switched independently.
 
-**Edge.** In soft and splat modes, the outline is a wide rounded rectangle (corner radius 0.45 of the image
-height) rather than the frame rectangle, so the picture floats as a soft blob.
+**Edge.** In soft and splat modes, each side fades over its own band, rounded where two bands meet. **Edge
+crop** sets how far each band reaches in, in image-height units: default top 0.12 (so faces stay clear), and
+bottom, left and right 0.30. A value of 0 leaves that side crisp. On the desktop these are the four Edge crop
+sliders (URL `?crop=t,b,l,r`); in VR, the panel's Edge crop rows (Top/Bot/Left/Right −/+).
 
 * **Hard**: a thin 2% feather at the frame edge (the original look).
 * **Soft** (default): a Vision-Pro-style cloudy fade. Over a band 30% of the image height wide, a 16-tap
@@ -127,7 +146,17 @@ height) rather than the frame rectangle, so the picture floats as a soft blob.
   hand-written full-scene caption, taking the role of the model's own 18.8 GB prompt upsampler, which is
   skipped. Each panorama takes about 35 s at 2048×1024 and peaks at 28.5 GB of VRAM on the 5090.
   `make_env.py` wraps the seam, calms the poles, and upscales to 4096×2048. Seeds, captions and settings are
-  in `public/vr/env/prompts.json`. Limits: a clip with several shots (usa_1940s) gets one static scene that
+  in `public/vr/env/prompts.json`.
+
+  **Alignment.** FLUX re-renders the whole canvas, so it does not keep the frame where it was placed. The colour
+  quartet came back zoomed 1.28× and Southampton 1.35×, which made the surroundings fail to continue the video.
+  `tools/vr/align_env.py` renders each panorama through the reference frame's own camera (68°, same aspect),
+  fits a homography to the frame with SIFT and RANSAC, and remaps the panorama so the generated scene lands
+  exactly around the video. The correction is full up to 50° from straight ahead and eases out by 85°. The
+  script then pastes the real reference frame in with a multi-band blend. Match (NCC with the frame) went from
+  0.39 to 0.86 for the colour quartet and from 0.57 to 0.95 for Southampton; the b/w quartet and USA were
+  already aligned (0.96, 0.97). The viewer keeps the alignment when the image is resized: the front of the
+  panorama is zoomed by the same perspective factor. Limits: a clip with several shots (usa_1940s) gets one static scene that
   matches the shot it came from, and the backdrop has no stereo depth (it sits at the clip's far distance).
 
   ```

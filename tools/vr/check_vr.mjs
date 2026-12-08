@@ -47,14 +47,16 @@ for (const clip of manifest.clips) {
           v.camera.position.set(0.22, 1.66, 0.15);
           v.camera.lookAt(0, 1.6, -3);
           await new Promise((r) => setTimeout(r, 400));
-          return { w: vid.videoWidth, h: vid.videoHeight, dur: vid.duration };
+          return { w: vid.videoWidth, h: vid.videoHeight, dur: vid.duration, sbsd: (vid.dataset.src || '').endsWith('_sbsd.mp4') };
         },
         { clip: clip.id, model, mode },
       );
       // per-eye frames are at most 1920x1080 (4:3 clips: 1440x1080), so check the packing by aspect:
-      // SBS is two eyes side by side (w/h > 2), rgbd is colour over depth (w/h < 1)
+      // SBS is two eyes side by side (w/h > 2), SBS + disparity strip is 1.5x taller (w/h > 1.6),
+      // rgbd is colour over depth (w/h < 1)
       const isSbs = mode === 'sbs' || sbsOnly;
-      const packedOk = ok.h > 0 && (isSbs ? ok.w / ok.h > 2 : ok.w / ok.h < 1);
+      const minSbs = ok.sbsd ? 1.6 : 2;
+      const packedOk = ok.h > 0 && (isSbs ? ok.w / ok.h > minSbs : ok.w / ok.h < 1);
       if (!packedOk) problems.push(`${clip.id}/${model}/${mode}: video ${ok.w}x${ok.h}`);
       await page.screenshot({ path: `${out}/${clip.id}__${model}__${mode}.jpg`, quality: 80 });
       shots++;

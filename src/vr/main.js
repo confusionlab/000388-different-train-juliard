@@ -49,6 +49,13 @@ const params = {
   near: 1.3, // metres for disparity = 1 (closest thing in the clip)
   far: 7.0, // metres for disparity = 0
   edge: 'soft', // 'hard' | 'soft' | 'splat'
+  // soft/splat edge: how far the fade reaches in from each side (image-height units; 0 = crisp edge)
+  crop: { t: 0.12, b: 0.3, l: 0.3, r: 0.3 },
+  // stereo (SBS) depth. sbsGain 1 = every stereo source scaled to the same strong depth range (2.2% of the
+  // width); pop = extra convergence shift (fraction of eye width) on top of the automatic one, which puts
+  // the nearest subjects ~1% in front of the screen
+  sbsGain: 1.0,
+  pop: 0.0,
   backdrop: 'void', // 'void' | 'extend' | 'env'
 };
 const EDGE_MODES = ['hard', 'soft', 'splat'];
@@ -133,12 +140,14 @@ const edgeUniforms = {
   edgeW: { value: 0.3 }, // fade band width in units of image height (set per mode in layout)
   cornerR: { value: 0.45 }, // corner radius of the rounded "blob" outline, image-height units (max 0.5)
   blurR: { value: 0.05 }, // max blur radius at the outer edge, image-height units
+  edgeWs: { value: new THREE.Vector4(0.3, 0.3, 0.3, 0.12) }, // per-side band width L, R, B, T (image-height units)
   uTime: { value: 0 },
   vAspect: { value: 16 / 9 },
 };
 // SAMPLE(uv) must be #defined by the including shader (colour lookup in [0,1]² image space).
 const EDGE_GLSL = /* glsl */ `
   uniform float edgeMode, edgeW, cornerR, blurR, uTime, vAspect;
+  uniform vec4 edgeWs;
   float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -154,6 +163,15 @@ const EDGE_GLSL = /* glsl */ `
     vec2 d = abs(uv * vec2(vAspect, 1.0) - b) - b + r;
     return -(length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r);
   }
+  // 1 inside, 0 at the frame edge; each side has its own band width (edgeWs = L, R, B, T), the corners
+  // round off where two bands meet. pull (fraction of the band) moves the fade inward, k scales the ramp.
+  float bandT(vec2 uv, float pull, float k) {
+    vec2 q = uv * vec2(vAspect, 1.0);
+    vec4 d = vec4(q.x, vAspect - q.x, uv.y, 1.0 - uv.y);
+    vec4 w = max(edgeWs, vec4(0.004));
+    vec4 u = clamp(1.0 - (d - pull * w) / (k * w), 0.0, 1.0);
+    return clamp(1.0 - length(vec2(max(u.x, u.y), max(u.z, u.w))), 0.0, 1.0);
+  }
   // x = alpha, y = blur amount (0..1), z = haze amount (0..1)
   vec3 edgeFade(vec2 uv) {
     if (edgeMode < 0.5) return vec3(smoothstep(0.0, 0.018, edgeDist(uv)), 0.0, 0.0);
@@ -163,13 +181,13 @@ const EDGE_GLSL = /* glsl */ `
       // soft: cloudy boundary (slowly drifting fbm, it only ever pulls the fade inward so alpha is 0 at the
       // frame edge), blur ramps up and alpha ramps down toward the edge
       float n = fbm(q * 1.5 + vec2(uTime * 0.018, -uTime * 0.014));
-      float t = clamp((e - n * edgeW * 0.4) / (edgeW * 0.8), 0.0, 1.0);
+      float t = bandT(uv, n * 0.4, 0.8);
       float a = t * t * (3.0 - 2.0 * t);
       return vec3(a, 1.0 - smoothstep(0.0, 0.9, t), 1.0 - t);
     }
     // splat: the image itself breaks up in blotches halfway into the band; particles carry the rest
     float n = fbm(q * 7.0 + vec2(0.0, uTime * 0.05)) * 0.7 + fbm(q * 1.5 + uTime * 0.015) * 0.3;
-    float t = clamp(e / edgeW, 0.0, 1.0);
+    float t = bandT(uv, 0.0, 1.0);
     return vec3(smoothstep(0.12, 0.5, t + (n - 0.5) * 0.4) * smoothstep(0.0, 0.2, t), 0.0, 0.0);
   }
   vec3 blurColor(vec2 uv, float amt) {
@@ -325,9 +343,61 @@ function screenMaterial(uvRect) {
     depthWrite: false, // faded border must not hide what is behind it
   });
 }
+// Stereo screen with live depth scaling. <model>_sbsd.mp4 carries each eye's disparity (x_left - x_right,
+// eye px, 128 + d * 127 / 64) in a strip under the pair (see tools/vr/make_sbsd.py). Each eye is resampled
+// so the disparity becomes gain * d + pop: left eye x_src = x - (a * d(x_src) + pop / 2), right eye
+// x_src = x + (a * d(x_src) + pop / 2), a = (gain - 1) / 2, solved by fixed-point iteration.
+const SBS_DMAX_PX = 64;
+const SBS_TARGET_RANGE = 0.022; // disparity range (p2..p98) at sbsGain 1, fraction of eye width
+const SBS_NEAR_TARGET = 0.01; // nearest subjects (p98) sit this far in front of the screen
+let sbsStats = null; // { p2, p50, p98, w } of the loaded _sbsd video (from the manifest)
+function stereoGainPop() {
+  if (!sbsStats || !stereoUniforms.useDisp.value) return { gain: 1, pop: params.pop };
+  const w = sbsStats.w;
+  const range = Math.max(sbsStats.p98 - sbsStats.p2, 4);
+  const gain = Math.min(8, Math.max(0.25, (params.sbsGain * SBS_TARGET_RANGE * w) / range));
+  const pop = (SBS_NEAR_TARGET * w - gain * sbsStats.p98) / w + params.pop;
+  return { gain, pop };
+}
+const stereoUniforms = { gain: { value: 2 }, pop: { value: 0 }, dmaxU: { value: SBS_DMAX_PX / 1920 }, useDisp: { value: 0 } };
+function stereoMaterial(eyeSign) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      map: { value: videoTex },
+      rect: { value: new THREE.Vector4(eyeSign > 0 ? 0 : 0.5, 0, 0.5, 1) },
+      drect: { value: new THREE.Vector4(eyeSign > 0 ? 0 : 0.5, 0, 0.5, 1 / 3) },
+      eyeSign: { value: eyeSign },
+      ...stereoUniforms,
+      ...edgeUniforms,
+    },
+    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D map; uniform vec4 rect, drect; uniform float eyeSign, gain, pop, dmaxU, useDisp; varying vec2 vUv;
+      #define SAMPLE(uv) texture2D(map, rect.xy + clamp(uv, vec2(0.0005), vec2(0.9995)) * rect.zw).rgb
+      ${EDGE_GLSL}
+      float dispU(float x, float y) {
+        vec2 uv = drect.xy + vec2(clamp(x, 0.001, 0.999), clamp(y, 0.01, 0.99)) * drect.zw;
+        return (texture2D(map, uv).r * 255.0 - 128.0) / 127.0 * dmaxU;
+      }
+      void main(){
+        vec2 uv = vUv;
+        if (useDisp > 0.5) {
+          float a = (gain - 1.0) * 0.5;
+          float xs = uv.x;
+          for (int i = 0; i < 4; i++) xs = vUv.x - eyeSign * (a * dispU(xs, vUv.y) + pop * 0.5);
+          uv.x = xs;
+        } else {
+          uv.x = vUv.x - eyeSign * pop * 0.5;
+        }
+        gl_FragColor = edgeShade(vUv, SAMPLE(uv), uv);
+      }`,
+    transparent: true,
+    depthWrite: false,
+  });
+}
 const screenGeo = new THREE.PlaneGeometry(1, 1);
-const sbsLeft = new THREE.Mesh(screenGeo, screenMaterial([0, 0, 0.5, 1]));
-const sbsRight = new THREE.Mesh(screenGeo, screenMaterial([0.5, 0, 0.5, 1]));
+const sbsLeft = new THREE.Mesh(screenGeo, stereoMaterial(1));
+const sbsRight = new THREE.Mesh(screenGeo, stereoMaterial(-1));
 sbsLeft.layers.set(1); // three.js WebXR: left eye camera renders layer 1, right eye layer 2
 sbsRight.layers.set(2);
 const flatScreen = new THREE.Mesh(screenGeo, screenMaterial([0, 0.5, 1, 0.5]));
@@ -435,11 +505,37 @@ stage.add(splats);
 // ------------------------------------------------------------------ 360° environment
 const envLoader = new THREE.TextureLoader();
 const envTextures = new Map();
-const envMat = new THREE.MeshBasicMaterial({ color: 0xe6e6e6, depthTest: false, depthWrite: false, toneMapped: false });
+// The panoramas are registered to the clip at the default size (tools/vr/align_env.py, ENV_FOV wide,
+// straight ahead). When the image is resized, the front of the panorama is zoomed by the same perspective
+// factor so it keeps continuing the frame exactly; the correction eases out by ~85° (the back is untouched).
+const ENV_FOV = 68;
+const envMat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: null }, zoom: { value: 1 }, tint: { value: 0.79 } },
+  vertexShader: /* glsl */ `varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D map; uniform float zoom, tint; varying vec3 vDir;
+    void main() {
+      vec3 d = normalize(vDir);            // stage space: x right, y up, -z ahead
+      vec3 f = vec3(d.x, d.y, -d.z);       // z forward
+      if (f.z > 0.02 && zoom != 1.0) {
+        float ang = degrees(acos(clamp(f.z, -1.0, 1.0)));
+        float t = clamp((ang - 50.0) / 35.0, 0.0, 1.0);
+        float w = 1.0 - t * t * (3.0 - 2.0 * t);
+        vec3 g = normalize(vec3(f.xy / f.z * zoom, 1.0));
+        f = normalize(mix(f, g, w));
+      }
+      float lon = atan(f.x, f.z);
+      float lat = asin(clamp(f.y, -1.0, 1.0));
+      vec2 uv = vec2(lon / 6.2831853 + 0.5, 0.5 + lat / 3.1415927);
+      gl_FragColor = vec4(textureLod(map, uv, 0.0).rgb * tint, 1.0);
+      #include <colorspace_fragment>
+    }`,
+  side: THREE.BackSide,
+  depthTest: false,
+  depthWrite: false,
+});
 const envGeo = new THREE.SphereGeometry(1, 96, 48);
-envGeo.scale(-1, 1, 1); // view from inside
 const envSphere = new THREE.Mesh(envGeo, envMat);
-envSphere.rotation.y = -Math.PI / 2; // equirect centre (u = 0.5) straight ahead (-Z), where the video sits
 envSphere.renderOrder = -10;
 envSphere.frustumCulled = false;
 envSphere.visible = false;
@@ -533,8 +629,8 @@ function updateEnv() {
     tex.anisotropy = 4;
     envTextures.set(url, tex);
   }
-  envMat.map = tex;
-  envMat.needsUpdate = true;
+  envMat.uniforms.map.value = tex;
+  envMat.uniforms.zoom.value = Math.tan(THREE.MathUtils.degToRad(ENV_FOV) / 2) / Math.tan(THREE.MathUtils.degToRad(params.fov) / 2);
 }
 
 function layout() {
@@ -561,11 +657,17 @@ function layout() {
   edgeUniforms.edgeMode.value = EDGE_MODES.indexOf(params.edge);
   edgeUniforms.edgeW.value = params.edge === 'splat' ? 0.24 : 0.3;
   edgeUniforms.vAspect.value = params.aspect;
-  const sbsSrc = (video.dataset.src || '').endsWith('_sbs.mp4');
+  const ck = params.edge === 'splat' ? 0.8 : 1;
+  edgeUniforms.edgeWs.value.set(params.crop.l * ck, params.crop.r * ck, params.crop.b * ck, params.crop.t * ck);
+  const gp = stereoGainPop();
+  stereoUniforms.gain.value = gp.gain;
+  stereoUniforms.pop.value = gp.pop;
+  const sbsSrc = /_sbsd?\.mp4$/.test(video.dataset.src || '');
+  const sbsdSrc = (video.dataset.src || '').endsWith('_sbsd.mp4');
   splats.visible = params.edge === 'splat';
   splatUniforms.opacity.value = 1;
   splatUniforms.useDepth.value = params.mode === 'depth' ? 1 : 0;
-  splatUniforms.colorRect.value.set(...(sbsSrc ? [0, 0, 0.5, 1] : [0, 0.5, 1, 0.5]));
+  splatUniforms.colorRect.value.set(...(sbsdSrc ? [0, 1 / 3, 0.5, 2 / 3] : sbsSrc ? [0, 0, 0.5, 1] : [0, 0.5, 1, 0.5]));
   ambDownMat.uniforms.rect.value.copy(splatUniforms.colorRect.value);
   ambUniforms.halfH.value = Math.atan(tanX);
   ambUniforms.halfV.value = Math.atan(tanY);
@@ -583,6 +685,9 @@ function clipInfo() {
 function hasSbs(clip = clipInfo(), model = params.model) {
   return clip.sbs.includes(model);
 }
+function hasSbsd(clip = clipInfo(), model = params.model) {
+  return (clip.sbsd || []).includes(model);
+}
 function hasRgbd(clip = clipInfo(), model = params.model) {
   return !(clip.sbsOnly || []).includes(model);
 }
@@ -592,7 +697,7 @@ function fixMode() {
 }
 function currentSrc() {
   const sbs = params.mode === 'sbs' || !hasRgbd();
-  return `${MEDIA}/${params.clip}/${params.model}_${sbs ? 'sbs' : 'rgbd'}.mp4`;
+  return `${MEDIA}/${params.clip}/${params.model}_${sbs ? (hasSbsd() ? 'sbsd' : 'sbs') : 'rgbd'}.mp4`;
 }
 let loadToken = 0;
 function loadVideo({ keepTime = true } = {}) {
@@ -608,9 +713,18 @@ function loadVideo({ keepTime = true } = {}) {
     'loadedmetadata',
     () => {
       if (token !== loadToken) return;
-      const sbs = src.endsWith('_sbs.mp4');
-      params.aspect = sbs ? video.videoWidth / 2 / video.videoHeight : video.videoWidth / (video.videoHeight / 2);
-      flatScreen.material.uniforms.rect.value.set(...(sbs ? [0, 0, 0.5, 1] : [0, 0.5, 1, 0.5]));
+      const sbsd = src.endsWith('_sbsd.mp4');
+      const sbs = sbsd || src.endsWith('_sbs.mp4');
+      const eyeH = sbsd ? (video.videoHeight * 2) / 3 : sbs ? video.videoHeight : video.videoHeight / 2;
+      params.aspect = (sbs ? video.videoWidth / 2 : video.videoWidth) / eyeH;
+      const colorY = sbsd ? 1 / 3 : 0;
+      const colorH = sbsd ? 2 / 3 : 1;
+      sbsLeft.material.uniforms.rect.value.set(0, colorY, 0.5, colorH);
+      sbsRight.material.uniforms.rect.value.set(0.5, colorY, 0.5, colorH);
+      stereoUniforms.useDisp.value = sbsd ? 1 : 0;
+      sbsStats = sbsd ? (clipInfo().sbsdStats || {})[params.model] || null : null;
+      stereoUniforms.dmaxU.value = SBS_DMAX_PX / (video.videoWidth / 2);
+      flatScreen.material.uniforms.rect.value.set(...(sbs ? [0, colorY, 0.5, colorH] : [0, 0.5, 1, 0.5]));
       depthUniforms.texel.value.set(1 / video.videoWidth, 1 / video.videoHeight);
       layout();
       if (keepTime && t > 0 && t < video.duration) video.currentTime = t;
@@ -622,8 +736,8 @@ function loadVideo({ keepTime = true } = {}) {
 
 // ------------------------------------------------------------------ in-VR panel
 const PANEL_W = 640;
-const PANEL_H = 1480;
-const PANEL_WIDTH_M = 0.44; // ~0.69 mm per canvas px: 112 px buttons are ~7.7 cm tall
+const PANEL_H = 1690;
+const PANEL_WIDTH_M = 0.42; // ~0.66 mm per canvas px: 104 px buttons are ~6.8 cm tall
 const panelCanvas = document.createElement('canvas');
 panelCanvas.width = PANEL_W;
 panelCanvas.height = PANEL_H;
@@ -676,8 +790,8 @@ function drawPanel() {
 
   const X = 32;
   const W = PANEL_W - 2 * X;
-  const H = 112;
-  const GAP = 14;
+  const H = 104;
+  const GAP = 12;
   let y = 40;
   buttons = [];
   const btn = (id, label, x, w, on = false, disabled = false) => buttons.push({ id, label, x, y, w, h: H, on, disabled });
@@ -712,22 +826,41 @@ function drawPanel() {
   btn('model+', '▶', X + W - 96, 96);
   nextRow();
 
-  section('VIEW');
+  const sbsMode = params.mode === 'sbs';
+  const depthLabel = sbsMode ? `VIEW  ·  stereo depth ${params.sbsGain.toFixed(1)}  ·  pop ${params.pop >= 0 ? '+' : ''}${(params.pop * 100).toFixed(1)}%`
+    : params.mode === 'depth' ? `VIEW  ·  depth ${params.strength.toFixed(1)}` : 'VIEW';
+  section(depthLabel);
   btn('mode-depth', 'Depth 6DoF', colX(0, 3), cols(3), params.mode === 'depth', !hasRgbd());
   btn('mode-sbs', 'Stereo', colX(1, 3), cols(3), params.mode === 'sbs', !hasSbs());
   btn('mode-flat', 'Flat', colX(2, 3), cols(3), params.mode === 'flat');
   nextRow();
-  btn('depth-', 'Depth −', colX(0, 2), cols(2), false, params.mode !== 'depth');
-  btn('depth+', 'Depth +', colX(1, 2), cols(2), false, params.mode !== 'depth');
+  btn('depth-', 'Depth −', colX(0, 2), cols(2), false, params.mode === 'flat');
+  btn('depth+', 'Depth +', colX(1, 2), cols(2), false, params.mode === 'flat');
   nextRow();
-  btn('dist-', 'Farther', colX(0, 2), cols(2));
-  btn('dist+', 'Closer', colX(1, 2), cols(2));
+  btn('pop-', 'Pop −', colX(0, 4), cols(4), false, !sbsMode);
+  btn('pop+', 'Pop +', colX(1, 4), cols(4), false, !sbsMode);
+  btn('dist-', 'Farther', colX(2, 4), cols(4));
+  btn('dist+', 'Closer', colX(3, 4), cols(4));
   nextRow();
 
   section('EDGES');
   btn('edge-hard', 'Hard', colX(0, 3), cols(3), params.edge === 'hard');
   btn('edge-soft', 'Soft', colX(1, 3), cols(3), params.edge === 'soft');
   btn('edge-splat', 'Splat', colX(2, 3), cols(3), params.edge === 'splat');
+  nextRow();
+
+  const c = params.crop;
+  const noCrop = params.edge === 'hard';
+  section(`EDGE CROP  ·  T ${c.t.toFixed(2)}  B ${c.b.toFixed(2)}  L ${c.l.toFixed(2)}  R ${c.r.toFixed(2)}`);
+  btn('crop-t-', 'Top −', colX(0, 4), cols(4), false, noCrop);
+  btn('crop-t+', 'Top +', colX(1, 4), cols(4), false, noCrop);
+  btn('crop-b-', 'Bot −', colX(2, 4), cols(4), false, noCrop);
+  btn('crop-b+', 'Bot +', colX(3, 4), cols(4), false, noCrop);
+  nextRow();
+  btn('crop-l-', 'Left −', colX(0, 4), cols(4), false, noCrop);
+  btn('crop-l+', 'Left +', colX(1, 4), cols(4), false, noCrop);
+  btn('crop-r-', 'Right −', colX(2, 4), cols(4), false, noCrop);
+  btn('crop-r+', 'Right +', colX(3, 4), cols(4), false, noCrop);
   nextRow();
 
   section('BACKDROP');
@@ -846,8 +979,23 @@ function act(id) {
     case 'mode-depth': setMode('depth'); break;
     case 'mode-sbs': setMode('sbs'); break;
     case 'mode-flat': setMode('flat'); break;
-    case 'depth-': params.strength = Math.max(0, +(params.strength - 0.2).toFixed(2)); break;
-    case 'depth+': params.strength = Math.min(2, +(params.strength + 0.2).toFixed(2)); break;
+    case 'depth-':
+      if (params.mode === 'sbs') params.sbsGain = Math.max(0.25, +(params.sbsGain - 0.1).toFixed(2));
+      else params.strength = Math.max(0, +(params.strength - 0.2).toFixed(2));
+      break;
+    case 'depth+':
+      if (params.mode === 'sbs') params.sbsGain = Math.min(2.5, +(params.sbsGain + 0.1).toFixed(2));
+      else params.strength = Math.min(2, +(params.strength + 0.2).toFixed(2));
+      break;
+    case 'pop-': params.pop = Math.max(-0.03, +(params.pop - 0.004).toFixed(3)); break;
+    case 'pop+': params.pop = Math.min(0.03, +(params.pop + 0.004).toFixed(3)); break;
+    case 'crop-t-': case 'crop-t+': case 'crop-b-': case 'crop-b+':
+    case 'crop-l-': case 'crop-l+': case 'crop-r-': case 'crop-r+': {
+      const side = id[5];
+      const v = params.crop[side] + (id.endsWith('+') ? 0.04 : -0.04);
+      params.crop[side] = +Math.min(0.5, Math.max(0, v)).toFixed(2);
+      break;
+    }
     case 'dist-': params.distance = Math.min(2.5, +(params.distance + 0.15).toFixed(2)); break;
     case 'dist+': params.distance = Math.max(0.5, +(params.distance - 0.15).toFixed(2)); break;
     case 'recenter': recenterPending = true; break;
@@ -1250,6 +1398,11 @@ function syncDom() {
   $('#distance-v').textContent = params.distance.toFixed(2);
   $('#fov').value = params.fov;
   $('#fov-v').textContent = `${params.fov}°`;
+  $('#sbsgain').value = params.sbsGain;
+  $('#sbsgain-v').textContent = params.sbsGain.toFixed(2);
+  $('#pop').value = params.pop;
+  $('#pop-v').textContent = `${params.pop >= 0 ? '+' : ''}${(params.pop * 100).toFixed(1)}%`;
+  for (const k of ['t', 'b', 'l', 'r']) $(`#crop-${k}`).value = params.crop[k];
   $('#play').textContent = video.paused ? 'Play' : 'Pause';
   $('#edge').value = params.edge;
   $('#backdrop').value = params.backdrop;
@@ -1260,6 +1413,9 @@ function syncDom() {
   u.searchParams.set('mode', params.mode);
   u.searchParams.set('edge', params.edge);
   u.searchParams.set('backdrop', params.backdrop);
+  u.searchParams.set('sg', params.sbsGain);
+  u.searchParams.set('pop', params.pop);
+  u.searchParams.set('crop', ['t', 'b', 'l', 'r'].map((k) => params.crop[k]).join(','));
   history.replaceState(null, '', u);
   drawPanel();
 }
@@ -1272,6 +1428,11 @@ for (const [id, key] of [['strength', 'strength'], ['distance', 'distance'], ['f
     layout();
     syncDom();
   });
+}
+$('#sbsgain').addEventListener('input', (e) => { params.sbsGain = +e.target.value; layout(); syncDom(); });
+$('#pop').addEventListener('input', (e) => { params.pop = +e.target.value; layout(); syncDom(); });
+for (const k of ['t', 'b', 'l', 'r']) {
+  $(`#crop-${k}`).addEventListener('input', (e) => { params.crop[k] = +e.target.value; layout(); syncDom(); });
 }
 $('#edgecut').addEventListener('change', (e) => { params.layered = e.target.checked; layout(); });
 $('#wiggle').addEventListener('change', (e) => { params.wiggle = e.target.checked; });
@@ -1353,6 +1514,12 @@ async function boot() {
   else if (mode === 'flat') params.mode = 'flat';
   fixMode();
   if (EDGE_MODES.includes(q.get('edge'))) params.edge = q.get('edge');
+  if (q.has('sg') && Number.isFinite(+q.get('sg'))) params.sbsGain = Math.min(2.5, Math.max(0.25, +q.get('sg')));
+  if (q.has('pop') && Number.isFinite(+q.get('pop'))) params.pop = Math.min(0.03, Math.max(-0.03, +q.get('pop')));
+  if (q.has('crop')) {
+    const v = q.get('crop').split(',').map(Number);
+    ['t', 'b', 'l', 'r'].forEach((k, i) => { if (Number.isFinite(v[i])) params.crop[k] = Math.min(0.5, Math.max(0, v[i])); });
+  }
   if (BACKDROPS.includes(q.get('backdrop'))) params.backdrop = q.get('backdrop');
   loadVideo({ keepTime: false });
   layout();

@@ -21,6 +21,38 @@
         "stereopilot_sr",
         "stereopilot_par"
       ],
+      "sbsd": [
+        "vda_l",
+        "stereopilot",
+        "stereopilot_sr",
+        "stereopilot_par"
+      ],
+      "sbsdStats": {
+        "vda_l": {
+          "p2": -15.25,
+          "p50": 9.05,
+          "p98": 37.19,
+          "w": 1920
+        },
+        "stereopilot": {
+          "p2": -11.79,
+          "p50": -6.58,
+          "p98": -0.55,
+          "w": 1920
+        },
+        "stereopilot_sr": {
+          "p2": -11.22,
+          "p50": -6.34,
+          "p98": -0.69,
+          "w": 1920
+        },
+        "stereopilot_par": {
+          "p2": -8.21,
+          "p50": -0.92,
+          "p98": 7.53,
+          "w": 1920
+        }
+      },
       "sbsOnly": [
         "stereopilot",
         "stereopilot_sr",
@@ -129,6 +161,38 @@
         "stereopilot_sr",
         "stereopilot_par"
       ],
+      "sbsd": [
+        "vda_l",
+        "stereopilot",
+        "stereopilot_sr",
+        "stereopilot_par"
+      ],
+      "sbsdStats": {
+        "vda_l": {
+          "p2": -16.05,
+          "p50": 9.82,
+          "p98": 34.5,
+          "w": 1920
+        },
+        "stereopilot": {
+          "p2": -17.96,
+          "p50": -12.52,
+          "p98": -7.36,
+          "w": 1920
+        },
+        "stereopilot_sr": {
+          "p2": -17.55,
+          "p50": -12.06,
+          "p98": -6.86,
+          "w": 1920
+        },
+        "stereopilot_par": {
+          "p2": -5.39,
+          "p50": 0.43,
+          "p98": 5.88,
+          "w": 1920
+        }
+      },
       "sbsOnly": [
         "stereopilot",
         "stereopilot_sr",
@@ -237,6 +301,38 @@
         "stereopilot_sr",
         "stereopilot_par"
       ],
+      "sbsd": [
+        "vda_l",
+        "stereopilot",
+        "stereopilot_sr",
+        "stereopilot_par"
+      ],
+      "sbsdStats": {
+        "vda_l": {
+          "p2": -12.23,
+          "p50": -3.2,
+          "p98": 19.34,
+          "w": 1440
+        },
+        "stereopilot": {
+          "p2": -20.17,
+          "p50": -17.41,
+          "p98": -9.34,
+          "w": 1440
+        },
+        "stereopilot_sr": {
+          "p2": -19.63,
+          "p50": -16.98,
+          "p98": -9.43,
+          "w": 1440
+        },
+        "stereopilot_par": {
+          "p2": -3.44,
+          "p50": -1.22,
+          "p98": 5.5,
+          "w": 1440
+        }
+      },
       "sbsOnly": [
         "stereopilot",
         "stereopilot_sr",
@@ -345,6 +441,38 @@
         "stereopilot_sr",
         "stereopilot_par"
       ],
+      "sbsd": [
+        "vda_l",
+        "stereopilot",
+        "stereopilot_sr",
+        "stereopilot_par"
+      ],
+      "sbsdStats": {
+        "vda_l": {
+          "p2": -11.97,
+          "p50": 7.92,
+          "p98": 27.56,
+          "w": 1464
+        },
+        "stereopilot": {
+          "p2": -22.9,
+          "p50": -14.42,
+          "p98": -6.04,
+          "w": 1464
+        },
+        "stereopilot_sr": {
+          "p2": -22.91,
+          "p50": -14.35,
+          "p98": -5.88,
+          "w": 1464
+        },
+        "stereopilot_par": {
+          "p2": -6.83,
+          "p50": 0.04,
+          "p98": 6.97,
+          "w": 1464
+        }
+      },
       "sbsOnly": [
         "stereopilot",
         "stereopilot_sr",
