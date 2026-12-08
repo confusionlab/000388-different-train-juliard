@@ -37,9 +37,21 @@ Tailscale IP also works.
 
 ### Inside VR
 
-A control panel floats below the image. On Quest, point and pull the trigger, or
-pinch with hand tracking. On Vision Pro, look and pinch. Select empty space to hide
-or show the panel.
+A control panel floats below the image. Select empty space to hide or show it.
+
+* **Quest 3:** point and pull the trigger, or pinch with hand tracking. A ray and a
+  cursor show where you are pointing.
+* **Vision Pro:** this works like a mouse pointer, with no rays. Look at a button and
+  pinch, and a cursor appears there. Move your pinched hand to nudge the cursor, and
+  release to click whatever is under it. visionOS shares where you are looking only
+  at the moment you pinch, so the cursor can't hover before that. Hand tracking is
+  deliberately not requested on visionOS: hand sources there would draw rays that
+  cannot click.
+* **Magic Mouse / trackpad (Vision Pro):** if visionOS treats a mouse click as a
+  pinch, the cursor above handles it. If it delivers ordinary mouse movement to the
+  page instead, moving the mouse steers a virtual cursor across the panel and a click
+  presses the button under it. Duplicate clicks are filtered out, and the cursor hides
+  after 8 s idle.
 
 * **Play / ⟲**: play, pause, or restart. Audio is the clip's own soundtrack.
 * **Clip ◀ ▶**: the four clips.

@@ -791,50 +791,183 @@ function act(id) {
 }
 
 // ------------------------------------------------------------------ XR controllers / hands / transient pointers
+// Input model
+//   Quest controllers / hands ('tracked-pointer'): a short ray plus a cursor on the panel; click on trigger/pinch.
+//   Vision Pro ('transient-pointer', look + pinch): no rays. Works like a mouse pointer: pinch to show the
+//   cursor where you look, move the pinched hand to nudge it, release to click under the cursor.
+//   visionOS only reveals gaze at pinch time (privacy), so the cursor can't hover before you pinch.
+// visionOS Safari reports a Mac UA with touch points (iPadOS does too, but it has no immersive-vr).
+const IS_VISIONOS = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
 const raycaster = new THREE.Raycaster();
 const tmpMat = new THREE.Matrix4();
-const controllers = [0, 1].map((i) => {
+const panelQuat = new THREE.Quaternion();
+const panelNormal = new THREE.Vector3();
+
+function makeCursor() {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.0085, 0.012, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }),
+  );
+  const dot = new THREE.Mesh(
+    new THREE.CircleGeometry(0.0045, 24),
+    new THREE.MeshBasicMaterial({ color: 0xd9b26a, transparent: true, opacity: 0.95, depthTest: false }),
+  );
+  ring.renderOrder = dot.renderOrder = 999; // always on top of the panel
+  g.add(ring, dot);
+  g.visible = false;
+  g.userData = { ring, dot };
+  scene.add(g);
+  return g;
+}
+
+// four slots: on visionOS with hands enabled, transient pointers arrive after the two hand sources
+const controllers = [0, 1, 2, 3].map((i) => {
   const c = renderer.xr.getController(i);
   const ray = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]),
-    new THREE.LineBasicMaterial({ color: 0xd9b26a, transparent: true, opacity: 0.7 }),
+    new THREE.LineBasicMaterial({ color: 0xd9b26a, transparent: true, opacity: 0.55 }),
   );
   ray.scale.z = 3;
   ray.visible = false;
   c.add(ray);
-  c.userData = { ray, source: null, pressedHit: undefined, pressed: false };
+  c.userData = { ray, cursor: makeCursor(), source: null, pressed: false, pressedHit: undefined, last: null };
   c.addEventListener('connected', (e) => {
     c.userData.source = e.data;
-    // Vision Pro gaze+pinch arrives as 'transient-pointer': no visible ray for it
-    ray.visible = e.data.targetRayMode === 'tracked-pointer';
+    ray.visible = !IS_VISIONOS && e.data.targetRayMode === 'tracked-pointer';
   });
   c.addEventListener('disconnected', () => {
     c.userData.source = null;
+    c.userData.pressed = false;
     ray.visible = false;
+    c.userData.cursor.visible = false;
   });
   c.addEventListener('selectstart', () => {
     c.userData.pressed = true;
     c.userData.pressedHit = undefined; // resolved in the next frame, when the pose is valid
   });
   c.addEventListener('select', () => {
-    const hit = c.userData.pressedHit ?? hitTest(c);
-    if (hit) act(hit.id);
-    else panel.visible = !panel.visible; // select empty space toggles the panel
+    if (performance.now() - mouse.lastClick < 350) return; // same click already handled as a DOM mouse click
+    const transient = c.userData.source?.targetRayMode === 'transient-pointer';
+    // mouse-like: transient pointers click where the cursor is on release; controllers where they pressed
+    const last = c.userData.last ?? pointerHit(c);
+    const btn = transient ? last?.button ?? c.userData.pressedHit?.button : c.userData.pressedHit?.button ?? last?.button;
+    const onPanel = !!(last?.onPanel || c.userData.pressedHit?.onPanel);
+    if (btn) act(btn.id);
+    else if (!onPanel) panel.visible = !panel.visible; // select empty space toggles the panel
+    mouse.lastClick = performance.now();
     c.userData.pressed = false;
   });
-  c.addEventListener('selectend', () => (c.userData.pressed = false));
+  c.addEventListener('selectend', () => {
+    c.userData.pressed = false;
+  });
   scene.add(c);
   return c;
 });
-function hitTest(c) {
+function pointerHit(c) {
   if (!panel.visible || !c.userData.source) return null;
   tmpMat.identity().extractRotation(c.matrixWorld);
   raycaster.ray.origin.setFromMatrixPosition(c.matrixWorld);
   raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tmpMat);
   const hit = raycaster.intersectObject(panel, false)[0];
   if (!hit) return null;
-  return buttonAt(hit.uv);
+  return { onPanel: true, point: hit.point, distance: hit.distance, button: buttonAt(hit.uv) };
 }
+function updatePointers() {
+  let newHover = null;
+  panel.getWorldQuaternion(panelQuat);
+  panelNormal.set(0, 0, 1).applyQuaternion(panelQuat);
+  for (const c of controllers) {
+    const { source, cursor, ray } = c.userData;
+    if (!source) continue;
+    const transient = source.targetRayMode === 'transient-pointer';
+    const hit = pointerHit(c);
+    c.userData.last = hit;
+    if (c.userData.pressed && c.userData.pressedHit === undefined) c.userData.pressedHit = hit;
+    // transient pointers only exist while pinched; tracked pointers hover continuously
+    const show = !!hit && (!transient || c.userData.pressed);
+    cursor.visible = show;
+    if (show) {
+      cursor.position.copy(hit.point).addScaledVector(panelNormal, 0.002);
+      cursor.quaternion.copy(panelQuat);
+      const s = c.userData.pressed ? 0.8 : 1; // shrink while pressed, like a click
+      cursor.scale.setScalar(s);
+      if (hit.button) newHover = hit.button.id;
+    }
+    if (ray.visible) ray.scale.z = hit ? hit.distance : 3;
+  }
+  newHover = updateMouse() ?? newHover;
+  if (newHover !== hoverId) {
+    hoverId = newHover;
+    drawPanel();
+  }
+}
+
+// ------------------------------------------------------------------ mouse / trackpad in VR (e.g. Magic Mouse on Vision Pro)
+// If the headset delivers ordinary pointer events to the page during the immersive session, they drive a
+// virtual cursor like a desktop mouse: movement steers a ray from the head (relative to the stage, so it stays
+// put when you turn your head), click presses the panel button under it, click on empty space toggles the panel.
+const mouse = { active: false, az: 0, el: -0.53, pressed: false, lastMove: 0, lastClick: 0, hit: null, cursor: makeCursor() };
+const mouseDir = new THREE.Vector3();
+const mouseOrigin = new THREE.Vector3();
+const stageQuat = new THREE.Quaternion();
+const mouseEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const MOUSE_GAIN = 0.0022; // radians per CSS pixel of movement
+function onMouseMove(e) {
+  if (!renderer.xr.isPresenting || e.pointerType === 'touch') return;
+  const dx = e.movementX || 0;
+  const dy = e.movementY || 0;
+  if (!dx && !dy) return;
+  mouse.active = true;
+  mouse.lastMove = performance.now();
+  mouse.az = THREE.MathUtils.clamp(mouse.az - dx * MOUSE_GAIN, -1.4, 1.4);
+  mouse.el = THREE.MathUtils.clamp(mouse.el - dy * MOUSE_GAIN, -1.2, 1.0);
+}
+function mouseRayHit() {
+  renderer.xr.getCamera().getWorldPosition(mouseOrigin);
+  stage.getWorldQuaternion(stageQuat);
+  mouseEuler.set(mouse.el, mouse.az, 0, 'YXZ');
+  mouseDir.set(0, 0, -1).applyEuler(mouseEuler).applyQuaternion(stageQuat);
+  raycaster.ray.origin.copy(mouseOrigin);
+  raycaster.ray.direction.copy(mouseDir);
+  const hit = panel.visible ? raycaster.intersectObject(panel, false)[0] : null;
+  return hit ? { onPanel: true, point: hit.point, button: buttonAt(hit.uv) } : null;
+}
+function updateMouse() {
+  const idle = performance.now() - mouse.lastMove > 8000;
+  if (!mouse.active || idle) {
+    mouse.cursor.visible = false;
+    return null;
+  }
+  mouse.hit = mouseRayHit();
+  const cur = mouse.cursor;
+  cur.visible = true;
+  if (mouse.hit) {
+    cur.position.copy(mouse.hit.point).addScaledVector(panelNormal, 0.002);
+    cur.quaternion.copy(panelQuat);
+  } else {
+    // floating cursor 1.2 m out along the ray so it can always be found
+    cur.position.copy(mouseOrigin).addScaledVector(mouseDir, 1.2);
+    cur.lookAt(mouseOrigin);
+  }
+  cur.scale.setScalar(mouse.pressed ? 0.8 : 1.15);
+  return mouse.hit?.button?.id ?? null;
+}
+window.addEventListener('pointermove', onMouseMove);
+window.addEventListener('pointerdown', (e) => {
+  if (!renderer.xr.isPresenting || e.pointerType === 'touch' || e.button !== 0) return;
+  mouse.pressed = true;
+});
+window.addEventListener('pointerup', (e) => {
+  if (!renderer.xr.isPresenting || e.pointerType === 'touch' || e.button !== 0) return;
+  mouse.pressed = false;
+  if (!mouse.active) return; // no movement seen yet: let the XR select path handle this click
+  if (performance.now() - mouse.lastClick < 350) return; // already handled as an XR select
+  mouse.lastClick = performance.now();
+  const hit = mouseRayHit();
+  if (hit?.button) act(hit.button.id);
+  else if (!hit) panel.visible = !panel.visible;
+});
 
 // ------------------------------------------------------------------ recentering
 const headPos = new THREE.Vector3();
@@ -871,7 +1004,8 @@ async function initXR() {
     video.dataset.wantPlay = '1';
     video.play().catch(() => {});
     const session = await navigator.xr.requestSession('immersive-vr', {
-      optionalFeatures: ['local-floor', 'hand-tracking'],
+      // no hand-tracking on visionOS: hand sources there draw rays but never click; look + pinch is the input
+      optionalFeatures: IS_VISIONOS ? ['local-floor'] : ['local-floor', 'hand-tracking'],
     });
     // some runtimes don't grant local-floor; 'local' works everywhere (we recenter on the head anyway)
     const space = await session.requestReferenceSpace('local-floor').then(() => 'local-floor', () => 'local');
@@ -887,6 +1021,9 @@ async function initXR() {
       stage.rotation.set(0, 0, 0);
       floor.position.y = -1.6;
       panel.visible = false;
+      for (const c of controllers) c.userData.cursor.visible = false;
+      mouse.active = false;
+      mouse.cursor.visible = false;
     });
   });
 }
@@ -980,17 +1117,7 @@ renderer.setAnimationLoop(() => {
       recenter();
       recenterPending = false;
     }
-    let newHover = null;
-    for (const c of controllers) {
-      if (!c.userData.source) continue;
-      const hit = hitTest(c);
-      if (c.userData.pressed && c.userData.pressedHit === undefined) c.userData.pressedHit = hit;
-      if (hit && c.userData.source.targetRayMode !== 'transient-pointer') newHover = hit.id;
-    }
-    if (newHover !== hoverId) {
-      hoverId = newHover;
-      drawPanel();
-    }
+    updatePointers();
   } else {
     if (params.wiggle) {
       // gentle sway so the depth reads on a flat monitor
@@ -1034,7 +1161,7 @@ async function boot() {
   initXR();
   const hint = $('#hint');
   hint.innerHTML = isSecureContext
-    ? 'Quest 3 / Vision Pro: open this page in the headset browser and press <b>Enter VR</b>. In VR, point + trigger (or pinch) on the panel; select empty space to show it.'
+    ? 'Quest 3 / Vision Pro: open this page in the headset browser and press <b>Enter VR</b>. In VR, Quest: point + trigger (or pinch). Vision Pro: look at a button and pinch &mdash; a cursor appears; move your hand to adjust, release to click. Select empty space to show/hide the panel.'
     : `WebXR needs a secure context. On the headset open <code>https://&lt;this-PC-IP&gt;:3881/vr.html</code> (run <code>npm run dev:vr</code>) and accept the certificate.`;
 }
 boot();
