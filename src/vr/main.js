@@ -648,6 +648,8 @@ function placePanel() {
 
 let buttons = [];
 let hoverId = null;
+let pressId = null; // button under an active press (pinch / trigger held)
+const tapFlash = { id: null, until: 0 }; // keeps a brief highlight after a quick tap
 function fitText(g, text, maxW, size, weight = 600) {
   let px = size;
   g.font = `${weight} ${px}px system-ui, sans-serif`;
@@ -746,10 +748,24 @@ function drawPanel() {
 
   for (const b of buttons) {
     g.globalAlpha = b.disabled ? 0.3 : 1;
-    g.fillStyle = b.on ? 'rgba(217,178,106,0.92)' : hoverId === b.id ? 'rgba(236,230,214,0.26)' : 'rgba(236,230,214,0.09)';
+    const pressed = !b.disabled && (pressId === b.id || tapFlash.id === b.id);
+    const hovered = !b.disabled && hoverId === b.id;
+    g.fillStyle = pressed
+      ? 'rgba(255,236,190,0.95)'
+      : b.on
+        ? 'rgba(217,178,106,0.92)'
+        : hovered
+          ? 'rgba(236,230,214,0.30)'
+          : 'rgba(236,230,214,0.09)';
     roundRect(g, b.x, b.y, b.w, b.h, 26);
     g.fill();
-    g.fillStyle = b.on ? '#17130b' : '#ece6d6';
+    if (hovered || pressed) {
+      g.strokeStyle = pressed ? '#ffffff' : 'rgba(217,178,106,0.95)';
+      g.lineWidth = 6;
+      roundRect(g, b.x + 3, b.y + 3, b.w - 6, b.h - 6, 23);
+      g.stroke();
+    }
+    g.fillStyle = b.on || pressed ? '#17130b' : '#ece6d6';
     const text = fitText(g, b.label, b.w - 24, b.label.length <= 2 ? 52 : 38);
     g.textAlign = 'center';
     g.textBaseline = 'middle';
@@ -970,7 +986,11 @@ const controllers = [0, 1, 2, 3].map((i) => {
     const btn = c.userData.pressedHit?.button ?? last?.button; // what you looked at when you pinched
     const onPanel = !!(last?.onPanel || c.userData.pressedHit?.onPanel);
     vlog('xr-select', { slot: i, mode: c.userData.source?.targetRayMode, btn: btn?.id ?? null, onPanel, hadLast: !!c.userData.last });
-    if (btn) act(btn.id);
+    if (btn) {
+      tapFlash.id = btn.id;
+      tapFlash.until = performance.now() + 260;
+      act(btn.id);
+    }
     else if (!onPanel) panel.visible = !panel.visible; // select empty space toggles the panel
     mouse.lastClick = performance.now();
     c.userData.pressed = false;
@@ -1014,6 +1034,21 @@ function updatePointers() {
     if (ray.visible) ray.scale.z = hit ? hit.distance : 3;
   }
   newHover = updateMouse() ?? newHover;
+  let newPress = null;
+  for (const c of controllers) {
+    if (!c.userData.source || !c.userData.pressed) continue;
+    // visionOS exposes gaze only once a tap starts: highlight what you looked at as soon as it does
+    const h = c.userData.pressedHit ?? c.userData.last;
+    if (h?.button) newPress = h.button.id;
+  }
+  if (tapFlash.id && performance.now() > tapFlash.until) {
+    tapFlash.id = null;
+    drawPanel();
+  }
+  if (newPress !== pressId) {
+    pressId = newPress;
+    drawPanel();
+  }
   if (useHeadCursor()) {
     headHit = headRayHit();
     headCursor.visible = true;
@@ -1331,7 +1366,21 @@ async function boot() {
 boot();
 
 // test hook (used by tools/vr/check_vr.mjs)
-window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, panelCanvas, panel, drawPanel, get manifest() { return manifest; } };
+window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, panelCanvas, panel, drawPanel,
+  // test helper: panel crop with one button hovered and one pressed
+  debugPanelStates() {
+    hoverId = 'mode-sbs';
+    pressId = 'dist+';
+    drawPanel();
+    const c = document.createElement('canvas');
+    c.width = PANEL_W;
+    c.height = 700;
+    c.getContext('2d').drawImage(panelCanvas, 0, 560, PANEL_W, 700, 0, 0, PANEL_W, 700);
+    hoverId = pressId = null;
+    drawPanel();
+    return c.toDataURL('image/png');
+  },
+  get manifest() { return manifest; } };
 
 document.addEventListener('pointerlockchange', () => vlog('pointerlock', { locked: !!document.pointerLockElement }));
 document.addEventListener('pointerlockerror', () => vlog('pointerlock-error', { msg: 'pointerlockerror event' }));
