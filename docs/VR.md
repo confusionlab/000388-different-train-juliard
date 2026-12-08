@@ -47,11 +47,17 @@ A control panel floats below the image. Select empty space to hide or show it.
   at the moment you pinch, so the cursor can't hover before that. Hand tracking is
   deliberately not requested on visionOS: hand sources there would draw rays that
   cannot click.
-* **Magic Mouse / trackpad (Vision Pro):** if visionOS treats a mouse click as a
-  pinch, the cursor above handles it. If it delivers ordinary mouse movement to the
-  page instead, moving the mouse steers a virtual cursor across the panel and a click
-  presses the button under it. Duplicate clicks are filtered out, and the cursor hides
-  after 8 s idle.
+* **Cursor: Head (default on Vision Pro; toggle on the panel or use `?pointer=eyes`):**
+  a cursor that is always visible, follows your head, and highlights the button under
+  it. Pinch (or click) to press that button.
+* **Magic Mouse / trackpad (Vision Pro):** measured on visionOS 26.5 Safari, the mouse
+  sends pointer events to the page before you enter VR and none during the immersive
+  WebXR session. visionOS also has no Pointer Lock API. A mouse-moved cursor is
+  therefore not possible in VR. If a future visionOS forwards pointer events, the
+  built-in mouse path (a cursor steered by mouse movement, click to press) takes over
+  automatically.
+* **Debugging input:** while the dev server runs, headsets POST their input and error
+  events to `/__vrlog`, which appends them to `.work/vrlog.jsonl`.
 
 * **Play / ⟲**: play, pause, or restart. Audio is the clip's own soundtrack.
 * **Clip ◀ ▶**: the four clips.
