@@ -1065,14 +1065,27 @@ window.addEventListener('pointerup', (e) => {
 const headPos = new THREE.Vector3();
 const headQuat = new THREE.Quaternion();
 const euler = new THREE.Euler();
+let recenterTries = 0;
+// Read the head pose straight from this frame's XRViewerPose. renderer.xr.getCamera() only gets this
+// frame's pose inside renderer.render(), so on the first XR frame it still sits at the origin (floor
+// level in local-floor), which anchored the whole scene ~1.6 m too low.
 function recenter() {
-  const xrCam = renderer.xr.getCamera();
-  xrCam.getWorldPosition(headPos);
-  xrCam.getWorldQuaternion(headQuat);
+  const frame = renderer.xr.getFrame();
+  const ref = renderer.xr.getReferenceSpace();
+  const pose = frame && ref ? frame.getViewerPose(ref) : null;
+  if (!pose) return false;
+  const { position: p, orientation: o } = pose.transform;
+  // local-floor: a head below 0.5 m is not a real pose yet (tracking still settling) -- retry next frame
+  if (xrSpace === 'local-floor' && p.y < 0.5 && recenterTries++ < 90) return false;
+  headPos.set(p.x, p.y, p.z);
+  headQuat.set(o.x, o.y, o.z, o.w);
   euler.setFromQuaternion(headQuat, 'YXZ');
   stage.position.copy(headPos);
   stage.rotation.set(0, euler.y, 0);
-  floor.position.y = xrSpace === "local-floor" ? -headPos.y + 0.001 : -1.4;
+  floor.position.y = xrSpace === 'local-floor' ? -headPos.y + 0.001 : -1.4;
+  vlog('recenter', { x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +euler.y.toFixed(3), tries: recenterTries, space: xrSpace });
+  recenterTries = 0;
+  return true;
 }
 
 // ------------------------------------------------------------------ enter VR
@@ -1217,10 +1230,7 @@ renderer.setAnimationLoop(() => {
     splatUniforms.viewportH.value = renderer.getDrawingBufferSize(drawSize).y;
   }
   if (renderer.xr.isPresenting) {
-    if (recenterPending) {
-      recenter();
-      recenterPending = false;
-    }
+    if (recenterPending && recenter()) recenterPending = false; // retried each frame until a valid pose exists
     updatePointers();
   } else {
     if (params.wiggle) {
