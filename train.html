@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d0c" />
+    <title>Different Trains — the carriage (VR)</title>
+  </head>
+  <body>
+    <canvas id="xr-canvas" aria-label="3D railway carriage with the string quartet in stereo. Drag to look around."></canvas>
+    <header class="bar">
+      <div class="brand">
+        <span class="eyebrow">DIFFERENT TRAINS / CARRIAGE</span>
+        <strong>The quartet in a 3D coach</strong>
+      </div>
+      <label class="field slider">Grade <input id="grade" type="range" min="0" max="1" step="0.05" value="1" /><output id="grade-v">1.00</output></label>
+      <label class="field slider">Exposure <input id="exposure" type="range" min="0.4" max="2" step="0.05" value="1" /><output id="exposure-v">1.00</output></label>
+      <label class="field slider">Speed <input id="speed" type="range" min="0" max="40" step="1" value="22" /><output id="speed-v">22 m/s</output></label>
+      <label class="field check"><input id="people" type="checkbox" checked /> Quartet</label>
+      <button id="play" class="btn">Play</button>
+      <button id="enter-vr" class="btn primary" disabled>Checking WebXR…</button>
+      <a class="btn ghost" href="/vr.html">Footage viewer ↗</a>
+    </header>
+    <p id="hint" class="hint"></p>
+    <script type="module" src="/src/train/main.js"></script>
+  </body>
+</html>

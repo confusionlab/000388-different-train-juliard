@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
         main: resolve(import.meta.dirname, 'index.html'),
         vr: resolve(import.meta.dirname, 'vr.html'),
         compare: resolve(import.meta.dirname, 'compare.html'),
+        train: resolve(import.meta.dirname, 'train.html'),
       },
     },
   },

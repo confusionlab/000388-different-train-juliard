@@ -25,6 +25,12 @@ See "Direct stereo without a depth map" in docs/VR.md. The viewer also has edge 
 (hard / soft cloudy blur / Gaussian splat particles) and backdrops (void / extended edge colour /
 360° environment); see "Presentation effects".
 
+## The quartet in a 3D carriage (VR)
+
+train.html puts the green-screen quartet into a photoreal 3D railway coach. The musicians are keyed with
+CorridorKey (chairs removed with SAM 2) and made stereoscopic with StereoPilot wide. The coach is built in
+Blender, with Cycles-baked lighting. On the headset, open https://<PC-IP>:3881/train.html. See docs/TRAIN.md.
+
 ## Open the model
 
 All deliverables are in public/models/:
