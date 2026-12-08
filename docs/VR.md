@@ -299,6 +299,37 @@ StereoPilot setup: clone the repo into `<work>/models/StereoPilot`, then put `St
 `models_t5_umt5-xxl-enc-bf16.pth`, `config.json`, and `google/umt5-xxl/` from Wan-AI/Wan2.1-T2V-1.3B. The
 5.7 GB base DiT is not needed, because the StereoPilot checkpoint contains the full transformer.
 
+### Wider stereo from StereoPilot itself (`stereopilot_wide`, the default view)
+
+StereoPilot has no depth or baseline input. Its only controls are the video, a caption and the domain switch,
+and it always produces one learned camera step to the right. A mirror trick doubles the baseline with the model
+painting every disocclusion, instead of warping:
+
+    right = SP(source)                  one step right of the original camera
+    left  = flip(SP(flip(source)))      one step left
+    pair  = (left, right)               2x baseline, centred on the original camera
+
+`tools/vr/build_wide_sbs.py` pairs the two generated eyes. Each is upscaled from 848×480 with the same flow-based
+detail transfer from the 1080p source (detail confidence 0.98). Measured disparity range is 1.6–3.1% of the width
+against 0.8–1.5% for the single-step pair. `make_sbsd.py` warps the Video Depth Anything guide into the generated
+left eye (flow left → source) before fitting, so the live depth strip lines up. At Stereo depth 1.0 the viewer
+then needs about half the warp the plain StereoPilot pair needs; the slider label shows the warp factor, e.g.
+`1.00 (×2.0)`. With no `mode`/`model` in the URL, the viewer opens in Stereo mode on this model.
+
+Both eyes were generated from the same cached caption embeddings (`--ctx-cache`, `<work>/stereo/_ctx/<clip>.pt`).
+The 11 GB T5 encoder had been removed to free disk space, so the captions were encoded once with Kijai's fp8 T5
+(`--t5 …/umt5-xxl-enc-fp8_e4m3fn.safetensors`, then deleted). Against the original bf16 run that reproduces the
+right eye at 42 dB PSNR; a zero caption only reaches 36 dB and gives about 10% less disparity. With the cache in
+place the runner never loads T5.
+
+```
+ffmpeg -i <work>/clips/<clip>.mp4 -vf hflip <work>/clips_mirror/<clip>.mp4
+run_stereopilot.py <work>/clips/<clip>.mp4        --tag stereopilot_wide_r
+run_stereopilot.py <work>/clips_mirror/<clip>.mp4 --tag stereopilot_mirror
+python tools/vr/build_wide_sbs.py --clip <work>/clips/<clip>.mp4     --right <work>/stereo/stereopilot_wide_r/<clip>_right.mp4     --mirror-right <work>/stereo/stereopilot_mirror/<clip>_right.mp4 --model stereopilot_wide --out public/vr/media
+python tools/vr/make_sbsd.py public/vr/media/<clip>/stereopilot_wide_sbs.mp4
+```
+
 ## Rebuild from scratch
 
 Python 3.12 with CUDA PyTorch. Each third-party model has its own venv. The runner

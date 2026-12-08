@@ -69,13 +69,23 @@ def eye_disparities(L, R, dis):
     return fill_invalid(dL, okL), fill_invalid(dR, okR), gl, gr
 
 
-def read_guide(cap, size):
+def read_guide(cap, size, left_gray, dis):
+    """Depth (near = 1) from the rgbd guide, aligned to the stereo pair's left eye.
+
+    The guide is aligned with the source frame (its top half). When the left eye is not the source (e.g. the
+    double-baseline pair, whose left eye is a generated view one step left), the depth is warped into the left
+    eye with optical flow left -> source; for a source left eye the flow is ~0 and this is a no-op.
+    """
     ok, f = cap.read()
     if not ok:
         return None
     h = f.shape[0] // 2
-    d = f[h:, :, 0].astype(np.float32) / 255.0  # rgbd: depth (near = 1) in the bottom half
-    return cv2.resize(d, size, interpolation=cv2.INTER_AREA)
+    d = cv2.resize(f[h:, :, 0].astype(np.float32) / 255.0, size, interpolation=cv2.INTER_AREA)
+    src = cv2.cvtColor(cv2.resize(f[:h], size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    fl = dis.calc(left_gray, src, None)
+    hh, ww = d.shape
+    xs, ys = np.meshgrid(np.arange(ww, dtype=np.float32), np.arange(hh, dtype=np.float32))
+    return cv2.remap(d, xs + fl[..., 0], ys + fl[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 def robust_fit(depth, disp, valid):
@@ -121,7 +131,7 @@ def process(src, use_guide=True):
         Rs = cv2.resize(R, (aw, ah), interpolation=cv2.INTER_AREA)
         dL, dR, gl, gr = eye_disparities(Ls, Rs, dis)
         scale = W / aw  # analysis px -> eye px
-        depth = read_guide(gcap, (aw, ah)) if gcap is not None else None
+        depth = read_guide(gcap, (aw, ah), gl, dis) if gcap is not None else None
         if depth is not None:
             # consistency mask again (cheap) for the fit
             fit = robust_fit(depth, dL * scale, np.isfinite(dL))

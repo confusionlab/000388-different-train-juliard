@@ -727,6 +727,7 @@ function loadVideo({ keepTime = true } = {}) {
       flatScreen.material.uniforms.rect.value.set(...(sbs ? [0, colorY, 0.5, colorH] : [0, 0.5, 1, 0.5]));
       depthUniforms.texel.value.set(1 / video.videoWidth, 1 / video.videoHeight);
       layout();
+      syncDom();
       if (keepTime && t > 0 && t < video.duration) video.currentTime = t;
       if (wasPlaying) video.play().catch(() => {});
     },
@@ -827,7 +828,7 @@ function drawPanel() {
   nextRow();
 
   const sbsMode = params.mode === 'sbs';
-  const depthLabel = sbsMode ? `VIEW  ·  stereo depth ${params.sbsGain.toFixed(1)}  ·  pop ${params.pop >= 0 ? '+' : ''}${(params.pop * 100).toFixed(1)}%`
+  const depthLabel = sbsMode ? `VIEW  ·  depth ${params.sbsGain.toFixed(1)} (×${stereoGainPop().gain.toFixed(1)})  ·  pop ${params.pop >= 0 ? '+' : ''}${(params.pop * 100).toFixed(1)}%`
     : params.mode === 'depth' ? `VIEW  ·  depth ${params.strength.toFixed(1)}` : 'VIEW';
   section(depthLabel);
   btn('mode-depth', 'Depth 6DoF', colX(0, 3), cols(3), params.mode === 'depth', !hasRgbd());
@@ -1399,7 +1400,8 @@ function syncDom() {
   $('#fov').value = params.fov;
   $('#fov-v').textContent = `${params.fov}°`;
   $('#sbsgain').value = params.sbsGain;
-  $('#sbsgain-v').textContent = params.sbsGain.toFixed(2);
+  const warp = stereoGainPop().gain;
+  $('#sbsgain-v').textContent = params.mode === 'sbs' && stereoUniforms.useDisp.value ? `${params.sbsGain.toFixed(2)} (×${warp.toFixed(1)})` : params.sbsGain.toFixed(2);
   $('#pop').value = params.pop;
   $('#pop-v').textContent = `${params.pop >= 0 ? '+' : ''}${(params.pop * 100).toFixed(1)}%`;
   for (const k of ['t', 'b', 'l', 'r']) $(`#crop-${k}`).value = params.crop[k];
@@ -1510,7 +1512,12 @@ async function boot() {
   depthUniforms.near.value = params.near;
   depthUniforms.far.value = params.far;
   const mode = q.get('mode');
-  if (mode === 'sbs' && hasSbs()) params.mode = 'sbs';
+  // default experience: stereo with StereoPilot wide (both eyes generated, 2x baseline), when available
+  const DEFAULT_STEREO = 'stereopilot_wide';
+  if (!mode && !q.get('model') && clip.models.includes(DEFAULT_STEREO)) {
+    params.model = DEFAULT_STEREO;
+    params.mode = 'sbs';
+  } else if (mode === 'sbs' && hasSbs()) params.mode = 'sbs';
   else if (mode === 'flat') params.mode = 'flat';
   fixMode();
   if (EDGE_MODES.includes(q.get('edge'))) params.edge = q.get('edge');

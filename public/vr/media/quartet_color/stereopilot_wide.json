@@ -1,0 +1,20 @@
+{
+  "clip": "quartet_color",
+  "model": "stereopilot_wide",
+  "frames": 297,
+  "fps": 29.97002997002997,
+  "sbs": true,
+  "sbsOnly": true,
+  "method": "StereoPilot run on the source (right eye) and on the mirrored source (flipped back: left eye); 2x baseline, both eyes generated, detail transfer from the 1080p source",
+  "eye_resolution": [
+    848,
+    480
+  ],
+  "detail_confidence": 0.98,
+  "disparity_frac_p2_p50_p98": [
+    -0.0166,
+    -0.0061,
+    -0.0009
+  ],
+  "disparity_range_frac": 0.0157
+}

@@ -16,6 +16,7 @@ MODEL_LABELS = {
     "depthcrafter": "DepthCrafter",
     "dvd": "DVD (video diffusion prior)",
     "stereopilot": "StereoPilot direct · 3D film",
+    "stereopilot_wide": "StereoPilot direct · wide (2× baseline)",
     "stereopilot_par": "StereoPilot direct · parallel",
     "stereopilot_sr": "StereoPilot direct · 3D film · AI upscale",
 }
@@ -23,13 +24,14 @@ MODEL_KIND = {
     "dav2_l": "per-frame", "depthpro": "per-frame (metric)", "vda_l": "video", "da3": "multi-view",
     "depthcrafter": "video diffusion", "dvd": "video diffusion",
     "stereopilot": "depth-free video DiT (right eye generated)",
+    "stereopilot_wide": "depth-free video DiT, both eyes generated (mirror trick, 2× baseline)",
     "stereopilot_par": "depth-free video DiT (right eye generated)",
     "stereopilot_sr": "depth-free video DiT + SeedVR2-7B upscaled right eye",
 }
 ORDER = ["vda_l", "depthcrafter", "dvd", "da3", "dav2_l", "depthpro"]
 # Depth-free models: they output a stereo pair (<model>_sbs.mp4), never a depth map, so no _rgbd.mp4.
 # The viewer offers them in Stereo (and Flat) mode only.
-SBS_ONLY = ["stereopilot", "stereopilot_sr", "stereopilot_par"]
+SBS_ONLY = ["stereopilot_wide", "stereopilot", "stereopilot_sr", "stereopilot_par"]
 
 
 def main():

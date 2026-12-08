@@ -103,6 +103,9 @@ def main():
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--tag", default="stereopilot")
     ap.add_argument("--max-frames", type=int, default=0, help="debug: only the first N frames")
+    ap.add_argument("--ctx-cache", default=f"{DT_WORK}/stereo/_ctx", help="cache of T5 prompt embeddings (<name>.pt); when every clip has one, the 11 GB T5 encoder is never loaded")
+    ap.add_argument("--no-text", action="store_true", help="experiment: zero text context instead of the prompt")
+    ap.add_argument("--t5", default=None, help="T5 checkpoint (.pth, or Kijai/Comfy .safetensors incl. fp8) if the default is missing")
     args = ap.parse_args()
     assert (args.window - 1) % 4 == 0
     args.clips = [os.path.normpath(os.path.join(CWD0, c)) for c in args.clips]
@@ -124,15 +127,40 @@ def main():
     with FileLock(GPU_LOCK):
         torch.cuda.reset_peak_memory_stats()
         t0 = time.time()
-        pipe = StereoPilot.StereoPilotPipeline(config)  # T5 + VAE on CPU
-        # 1) text: encode every prompt once, then drop T5 (11 GB) before the DiT goes to the GPU
-        pipe.text_encoder.model.to(dev)
+        os.makedirs(args.ctx_cache, exist_ok=True)
+        cache_of = lambda n: os.path.join(args.ctx_cache, f"{n}.pt")
+        need_t5 = not args.no_text and not all(os.path.exists(cache_of(n)) for n in clip_names)
+        import models.wan as wanmod
+        if not need_t5:  # skip loading the 11 GB encoder entirely
+            class _NoT5:
+                def __init__(self, *a, **k):
+                    self.model = torch.nn.Identity()
+            wanmod.T5EncoderModel = _NoT5
+        elif args.t5:
+            _T5 = wanmod.T5EncoderModel
+            class _T5Cast(_T5):  # fp8 checkpoints: load, then cast to the compute dtype
+                def __init__(self, *a, checkpoint_path=None, **k):
+                    super().__init__(*a, checkpoint_path=args.t5, **k)
+                    self.model.to(torch.bfloat16)
+            wanmod.T5EncoderModel = _T5Cast
+        pipe = StereoPilot.StereoPilotPipeline(config)  # T5 (unless cached) + VAE on CPU
+        # 1) text: encode every prompt once (cached on disk), then drop T5 before the DiT goes to the GPU
         ctx = {}
-        with torch.no_grad():
+        if args.no_text:
             for name in clip_names:
-                ctx[name] = pipe.text_encoder([PROMPTS.get(name, DEFAULT_PROMPT)], dev)[0].cpu()
-        pipe.text_encoder.model.to("cpu")
-        del pipe.text_encoder
+                ctx[name] = torch.zeros(1, 4096, dtype=torch.bfloat16)
+        elif need_t5:
+            pipe.text_encoder.model.to(dev)
+            with torch.no_grad():
+                for name in clip_names:
+                    ctx[name] = pipe.text_encoder([PROMPTS.get(name, DEFAULT_PROMPT)], dev)[0].cpu()
+                    torch.save(ctx[name], cache_of(name))
+            pipe.text_encoder.model.to("cpu")
+        else:
+            for name in clip_names:
+                ctx[name] = torch.load(cache_of(name))
+        if hasattr(pipe, "text_encoder"):
+            del pipe.text_encoder
         torch.cuda.empty_cache()
         # 2) DiT + VAE
         pipe.load_diffusion_model()
