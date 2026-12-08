@@ -32,7 +32,7 @@
         7
       ],
       "grid": true,
-      "env": null,
+      "env": "/vr/env/quartet_color.jpg",
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -140,7 +140,7 @@
         7
       ],
       "grid": true,
-      "env": null,
+      "env": "/vr/env/quartet_bw.jpg",
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -248,7 +248,7 @@
         60
       ],
       "grid": true,
-      "env": null,
+      "env": "/vr/env/usa_1940s.jpg",
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",
@@ -356,7 +356,7 @@
         60
       ],
       "grid": true,
-      "env": null,
+      "env": "/vr/env/europe_1944.jpg",
       "metrics": {
         "vda_l": {
           "label": "Video Depth Anything L",

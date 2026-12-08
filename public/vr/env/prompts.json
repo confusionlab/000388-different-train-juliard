@@ -1,0 +1,67 @@
+{
+  "quartet_color": {
+    "model": "FLUX 3 Image Klein (distilled, bf16 diffusers)",
+    "weights": "unsloth/flux-3-image-klein-FP8 diffusers folders",
+    "mode": "edit/outpaint from equirect canvas",
+    "reference": "tools/vr/env_refs/quartet_color.jpg",
+    "fov": 68.0,
+    "size": [
+      2048,
+      1024
+    ],
+    "steps": 16,
+    "seed": 1,
+    "caption": "Outpaint the first image into one complete 360-degree equirectangular panorama of the inside of the same vintage railway passenger carriage, in the same modern colour film look with warm soft light and fine grain. Keep the photograph in the centre exactly where and how large it is: the string quartet seated on olive velvet high-back bench seats in front of cream-framed windows with a motion-blurred teal landscape outside. Replace the blurred colour field around it with the continuation of the carriage: the same row of windows and seats running left and right along the wall, the aisle and a matching row of empty seats and windows behind the viewer, a curved cream ceiling with small round lamps and luggage racks overhead, and a worn brown wooden floor below. The horizon runs straight across the vertical middle, verticals bend as in an equirectangular projection, and the left and right edges of the image join seamlessly. No additional people in the new areas.",
+    "seconds": 34.8,
+    "peak_vram_gb": 28.5
+  },
+  "quartet_bw": {
+    "model": "FLUX 3 Image Klein (distilled, bf16 diffusers)",
+    "weights": "unsloth/flux-3-image-klein-FP8 diffusers folders",
+    "mode": "edit/outpaint from equirect canvas",
+    "reference": "tools/vr/env_refs/quartet_bw.jpg",
+    "fov": 68.0,
+    "size": [
+      2048,
+      1024
+    ],
+    "steps": 16,
+    "seed": 1,
+    "caption": "Outpaint the first image into one complete 360-degree equirectangular panorama of the inside of the same old railway carriage, in the same high-contrast black-and-white film look with heavy coarse grain and deep blacks. Keep the photograph in the centre exactly where and how large it is: dark silhouetted musicians and seats against blown-out white windows. Replace the blurred field around it with the continuation of the carriage: silhouetted high-back seats and thick dark window frames with glowing white daylight running left and right, the opposite row of seats and bright windows behind the viewer, a dim curved ceiling with luggage racks above, and a dark floor below. Monochrome only. The horizon runs straight across the vertical middle, the projection is equirectangular, and the left and right edges join seamlessly. No additional people in the new areas.",
+    "seconds": 34.2,
+    "peak_vram_gb": 28.5
+  },
+  "usa_1940s": {
+    "model": "FLUX 3 Image Klein (distilled, bf16 diffusers)",
+    "weights": "unsloth/flux-3-image-klein-FP8 diffusers folders",
+    "mode": "edit/outpaint from equirect canvas",
+    "reference": "tools/vr/env_refs/usa_1940s.jpg",
+    "fov": 68.0,
+    "size": [
+      2048,
+      1024
+    ],
+    "steps": 16,
+    "seed": 2,
+    "feather": 0.35,
+    "caption": "Outpaint the first image into one complete 360-degree equirectangular panorama of the same place, in the same faded 1940s Kodachrome 16mm look with a teal-cyan cast, soft contrast and fine grain. Keep the photograph in the centre exactly where and how large it is: a river and flat green fields with a leafy tree and a distant streamlined train under a pale blue sky. Replace the blurred colour field around it with the continuation of the landscape: a double-track mainline on grey ballast running left to right in the foreground, flat fields and lines of dark trees to both sides, rolling grassland with telegraph poles along a gravel road behind the viewer, a big pale blue sky with white cumulus clouds overhead, and gravel and dry grass below. The horizon runs straight across the vertical middle, the projection is equirectangular, and the left and right edges join seamlessly. The photograph has no frame or border: its sky, fields and trees continue directly into the new areas with the same colour and brightness. No text, no people.",
+    "seconds": 35.1,
+    "peak_vram_gb": 28.5
+  },
+  "europe_1944": {
+    "model": "FLUX 3 Image Klein (distilled, bf16 diffusers)",
+    "weights": "unsloth/flux-3-image-klein-FP8 diffusers folders",
+    "mode": "edit/outpaint from equirect canvas",
+    "reference": "tools/vr/env_refs/europe_1944.jpg",
+    "fov": 68.0,
+    "size": [
+      2048,
+      1024
+    ],
+    "steps": 16,
+    "seed": 1,
+    "caption": "Outpaint the first image into one complete 360-degree equirectangular panorama of the same railway yard, in the same black-and-white 1944 newsreel look with soft focus and film grain. Keep the photograph in the centre exactly where and how large it is: a long dark passenger coach on the tracks with soldiers at its windows and door, a pale classical station building behind it, and rubble and stacked stone blocks in the foreground. Replace the blurred field around it with the continuation of the yard: the coach and further coaches running off to the left and right, curving sidings and ballast, a brick wall, a signal post and a few bare trees behind the viewer, an overcast pale grey sky above, and rails, sleepers and rubble below. Monochrome only. The horizon runs straight across the vertical middle, the projection is equirectangular, and the left and right edges join seamlessly. No text or watermark, no additional people in the new areas.",
+    "seconds": 34.3,
+    "peak_vram_gb": 28.5
+  }
+}

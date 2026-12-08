@@ -119,7 +119,23 @@ height) rather than the frame rectangle, so the picture floats as a soft blob.
   sized just beyond the clip's far depth. `make_manifest.py` adds `env` to a clip when its image exists, and the
   option stays greyed out until then.
 
-  The panoramas are generated with **Blockade Labs Skybox AI** by `tools/vr/skybox_ai.py`. In the default mode,
+  The shipped panoramas come from a **general-purpose image model, FLUX 3 Image Klein** (Black Forest Labs, open
+  weights, run locally; FLUX Kommunity License). No panorama-specialised model is involved. For each clip,
+  `tools/vr/runners/run_flux3_env.py` builds a 2:1 equirect canvas: the reference frame is projected at its
+  viewer size (68° wide, centred), the rest of the sphere is filled with its blurred edge colours, and the
+  frame's border is feathered for the USA clip. FLUX's editing mode then outpaints the canvas from a
+  hand-written full-scene caption, taking the role of the model's own 18.8 GB prompt upsampler, which is
+  skipped. Each panorama takes about 35 s at 2048×1024 and peaks at 28.5 GB of VRAM on the 5090.
+  `make_env.py` wraps the seam, calms the poles, and upscales to 4096×2048. Seeds, captions and settings are
+  in `public/vr/env/prompts.json`. Limits: a clip with several shots (usa_1940s) gets one static scene that
+  matches the shot it came from, and the backdrop has no stereo depth (it sits at the clip's far distance).
+
+  ```
+  <work>/envs/flux3/Scripts/python.exe tools/vr/runners/run_flux3_env.py [clip ...] [--seed N] [--feather 0.35]
+  ```
+
+  Alternative, panorama-specialised and hosted: **Blockade Labs Skybox AI**, via `tools/vr/skybox_ai.py` (needs an
+  API key). In the default mode,
   Model 4 "Image2Pano" takes each clip's reference frame (`tools/vr/env_refs/<clip>.jpg`) and builds the full
   360° scene around it. Without Model 4 access, it falls back to the text prompts in `tools/vr/env_prompts.json`
   on Model 3. The API key comes from `BLOCKADE_API_KEY`: the environment variable, `setx` (the Windows user
