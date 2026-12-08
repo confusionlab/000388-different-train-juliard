@@ -41,6 +41,9 @@ const params = {
   distance: 1, // uniform world scale around the viewer
   fov: 68, // horizontal angular size of the image, degrees
   layered: true, // front layer + background fill layer for disocclusions
+  // Vision Pro cursor: 'head' = always-visible cursor that follows your head (click with pinch / mouse click);
+  // 'eyes' = native look + pinch. visionOS gives WebXR pages no mouse movement in immersive mode.
+  pointer: /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? 'head' : 'eyes',
   wiggle: true,
   aspect: 16 / 9, // of one eye / the colour image; read from the video
   near: 1.3, // metres for disparity = 1 (closest thing in the clip)
@@ -664,6 +667,7 @@ function drawPanel() {
   const row2 = 262;
   const h = 72;
   const btn = (id, label, x, y, w, on = false, disabled = false) => buttons.push({ id, label, x, y, w, h, on, disabled });
+  if (IS_VISIONOS) btn('pointer', params.pointer === 'head' ? 'Cursor: Head' : 'Cursor: Eyes', 960, 70, 280, params.pointer === 'head');
   btn('play', video.paused ? '▶  Play' : '❚❚  Pause', 40, row1, 190);
   btn('restart', '⟲', 240, row1, 80);
   btn('clip-', '◀', 340, row1, 70);
@@ -783,6 +787,7 @@ function act(id) {
     case 'dist+': params.distance = Math.max(0.5, +(params.distance - 0.15).toFixed(2)); break;
     case 'recenter': recenterPending = true; break;
     case 'exit': renderer.xr.getSession()?.end(); break;
+    case 'pointer': params.pointer = params.pointer === 'head' ? 'eyes' : 'head'; vlog('pointer-mode', { mode: params.pointer }); break;
     case 'edge-hard': case 'edge-soft': case 'edge-splat': params.edge = id.slice(5); break;
     case 'bg-void': case 'bg-extend': case 'bg-env': params.backdrop = id.slice(3); break;
   }
@@ -798,6 +803,44 @@ function act(id) {
 //   visionOS only reveals gaze at pinch time (privacy), so the cursor can't hover before you pinch.
 // visionOS Safari reports a Mac UA with touch points (iPadOS does too, but it has no immersive-vr).
 const IS_VISIONOS = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+
+// --- remote input log (dev server only): POSTs to /__vrlog -> .work/vrlog.jsonl on the PC
+const vlogQueue = [];
+function vlog(type, data = {}) {
+  vlogQueue.push({ t: Math.round(performance.now()), type, ...data });
+}
+setInterval(() => {
+  if (!vlogQueue.length) return;
+  const batch = vlogQueue.splice(0, vlogQueue.length);
+  fetch('/__vrlog', { method: 'POST', body: JSON.stringify(batch), keepalive: true }).catch(() => {});
+}, 1000);
+const srcInfo = (src) => src && {
+  mode: src.targetRayMode, hand: src.handedness, profiles: src.profiles, isHand: !!src.hand, gamepad: !!src.gamepad,
+};
+vlog('boot', { ua: navigator.userAgent, touch: navigator.maxTouchPoints, visionos: IS_VISIONOS, pointerLock: 'pointerLockElement' in document });
+addEventListener('error', (e) => vlog('error', { msg: String(e.message), at: `${e.filename}:${e.lineno}` }));
+addEventListener('unhandledrejection', (e) => vlog('rejection', { msg: String(e.reason) }));
+{
+  // throttle noisy DOM events: first 5 of each kind in full, then a per-second count
+  const counts = {};
+  const seen = {};
+  const domLog = (e) => {
+    const k = e.type;
+    seen[k] = (seen[k] || 0) + 1;
+    if (seen[k] <= 5) {
+      vlog('dom', { ev: k, xr: renderer.xr.isPresenting, ptype: e.pointerType, btn: e.button, mx: e.movementX, my: e.movementY,
+        cx: e.clientX, cy: e.clientY, dx: e.deltaX, dy: e.deltaY, key: e.key, target: e.target?.id || e.target?.tagName });
+    } else counts[k] = (counts[k] || 0) + 1;
+  };
+  for (const ev of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'pointerrawupdate', 'mousemove', 'mousedown',
+    'mouseup', 'click', 'wheel', 'keydown', 'touchstart', 'gesturestart']) {
+    addEventListener(ev, domLog, { capture: true, passive: true });
+  }
+  setInterval(() => {
+    if (Object.keys(counts).length) vlog('dom-counts', { ...counts, xr: renderer.xr.isPresenting });
+    for (const k in counts) delete counts[k];
+  }, 1000);
+}
 const raycaster = new THREE.Raycaster();
 const tmpMat = new THREE.Matrix4();
 const panelQuat = new THREE.Quaternion();
@@ -821,6 +864,24 @@ function makeCursor() {
   return g;
 }
 
+const headCursor = makeCursor();
+const headOrigin = new THREE.Vector3();
+const headDir = new THREE.Vector3();
+const headQ = new THREE.Quaternion();
+const headSmooth = new THREE.Vector3();
+let headHit = null;
+function headRayHit() {
+  const cam = renderer.xr.getCamera();
+  cam.getWorldPosition(headOrigin);
+  cam.getWorldQuaternion(headQ);
+  headDir.set(0, 0, -1).applyQuaternion(headQ);
+  raycaster.ray.origin.copy(headOrigin);
+  raycaster.ray.direction.copy(headDir);
+  const hit = panel.visible ? raycaster.intersectObject(panel, false)[0] : null;
+  return hit ? { onPanel: true, point: hit.point, button: buttonAt(hit.uv) } : null;
+}
+const useHeadCursor = () => IS_VISIONOS && params.pointer === 'head' && !mouse.active;
+
 // four slots: on visionOS with hands enabled, transient pointers arrive after the two hand sources
 const controllers = [0, 1, 2, 3].map((i) => {
   const c = renderer.xr.getController(i);
@@ -834,6 +895,7 @@ const controllers = [0, 1, 2, 3].map((i) => {
   c.userData = { ray, cursor: makeCursor(), source: null, pressed: false, pressedHit: undefined, last: null };
   c.addEventListener('connected', (e) => {
     c.userData.source = e.data;
+    vlog('xr-connected', { slot: i, ...srcInfo(e.data) });
     ray.visible = !IS_VISIONOS && e.data.targetRayMode === 'tracked-pointer';
   });
   c.addEventListener('disconnected', () => {
@@ -843,6 +905,7 @@ const controllers = [0, 1, 2, 3].map((i) => {
     c.userData.cursor.visible = false;
   });
   c.addEventListener('selectstart', () => {
+    vlog('xr-selectstart', { slot: i, mode: c.userData.source?.targetRayMode });
     c.userData.pressed = true;
     c.userData.pressedHit = undefined; // resolved in the next frame, when the pose is valid
   });
@@ -850,9 +913,14 @@ const controllers = [0, 1, 2, 3].map((i) => {
     if (performance.now() - mouse.lastClick < 350) return; // same click already handled as a DOM mouse click
     const transient = c.userData.source?.targetRayMode === 'transient-pointer';
     // mouse-like: transient pointers click where the cursor is on release; controllers where they pressed
-    const last = c.userData.last ?? pointerHit(c);
+    let last = c.userData.last ?? pointerHit(c);
+    if (transient && useHeadCursor()) {
+      last = headRayHit();
+      c.userData.pressedHit = last;
+    }
     const btn = transient ? last?.button ?? c.userData.pressedHit?.button : c.userData.pressedHit?.button ?? last?.button;
     const onPanel = !!(last?.onPanel || c.userData.pressedHit?.onPanel);
+    vlog('xr-select', { slot: i, mode: c.userData.source?.targetRayMode, btn: btn?.id ?? null, onPanel, hadLast: !!c.userData.last });
     if (btn) act(btn.id);
     else if (!onPanel) panel.visible = !panel.visible; // select empty space toggles the panel
     mouse.lastClick = performance.now();
@@ -885,7 +953,7 @@ function updatePointers() {
     c.userData.last = hit;
     if (c.userData.pressed && c.userData.pressedHit === undefined) c.userData.pressedHit = hit;
     // transient pointers only exist while pinched; tracked pointers hover continuously
-    const show = !!hit && (!transient || c.userData.pressed);
+    const show = !!hit && (!transient || c.userData.pressed) && !(transient && useHeadCursor());
     cursor.visible = show;
     if (show) {
       cursor.position.copy(hit.point).addScaledVector(panelNormal, 0.002);
@@ -897,6 +965,22 @@ function updatePointers() {
     if (ray.visible) ray.scale.z = hit ? hit.distance : 3;
   }
   newHover = updateMouse() ?? newHover;
+  if (useHeadCursor()) {
+    headHit = headRayHit();
+    headCursor.visible = true;
+    const pressed = controllers.some((c) => c.userData.pressed);
+    if (headHit) {
+      headSmooth.lerp(headHit.point, headSmooth.lengthSq() ? 0.5 : 1); // damp head jitter
+      headCursor.position.copy(headSmooth).addScaledVector(panelNormal, 0.002);
+      headCursor.quaternion.copy(panelQuat);
+      if (headHit.button) newHover = headHit.button.id;
+    } else {
+      headSmooth.set(0, 0, 0);
+      headCursor.position.copy(headOrigin).addScaledVector(headDir, 1.5); // floats ahead when off the panel
+      headCursor.lookAt(headOrigin);
+    }
+    headCursor.scale.setScalar((headHit ? 1 : 1.6) * (pressed ? 0.8 : 1));
+  } else headCursor.visible = false;
   if (newHover !== hoverId) {
     hoverId = newHover;
     drawPanel();
@@ -913,10 +997,16 @@ const mouseOrigin = new THREE.Vector3();
 const stageQuat = new THREE.Quaternion();
 const mouseEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const MOUSE_GAIN = 0.0022; // radians per CSS pixel of movement
+let lastClient = null;
 function onMouseMove(e) {
   if (!renderer.xr.isPresenting || e.pointerType === 'touch') return;
-  const dx = e.movementX || 0;
-  const dy = e.movementY || 0;
+  let dx = e.movementX || 0;
+  let dy = e.movementY || 0;
+  if (!dx && !dy && lastClient && Number.isFinite(e.clientX)) {
+    dx = e.clientX - lastClient.x; // no movementX (no pointer lock): fall back to client deltas
+    dy = e.clientY - lastClient.y;
+  }
+  if (Number.isFinite(e.clientX)) lastClient = { x: e.clientX, y: e.clientY };
   if (!dx && !dy) return;
   mouse.active = true;
   mouse.lastMove = performance.now();
@@ -954,6 +1044,8 @@ function updateMouse() {
   return mouse.hit?.button?.id ?? null;
 }
 window.addEventListener('pointermove', onMouseMove);
+// some browsers only send legacy mouse events
+window.addEventListener('mousemove', (e) => { if (!window.PointerEvent) onMouseMove(e); });
 window.addEventListener('pointerdown', (e) => {
   if (!renderer.xr.isPresenting || e.pointerType === 'touch' || e.button !== 0) return;
   mouse.pressed = true;
@@ -1000,6 +1092,14 @@ async function initXR() {
   enterBtn.addEventListener('click', async () => {
     const s = renderer.xr.getSession();
     if (s) return s.end();
+    if (IS_VISIONOS && canvas.requestPointerLock) {
+      try {
+        const r = canvas.requestPointerLock();
+        if (r && r.catch) r.catch((err) => vlog('pointerlock-error', { msg: String(err) }));
+      } catch (err) {
+        vlog('pointerlock-error', { msg: String(err) });
+      }
+    }
     video.muted = false;
     video.dataset.wantPlay = '1';
     video.play().catch(() => {});
@@ -1012,6 +1112,9 @@ async function initXR() {
     renderer.xr.setReferenceSpaceType(space);
     xrSpace = space;
     await renderer.xr.setSession(session);
+    vlog('xr-session', { space, features: session.enabledFeatures ? [...session.enabledFeatures] : null, sources: [...session.inputSources].map(srcInfo) });
+    session.addEventListener('inputsourceschange', (e) => vlog('xr-sources', { added: e.added.map(srcInfo), removed: e.removed.map(srcInfo) }));
+    session.addEventListener('visibilitychange', () => vlog('xr-visibility', { state: session.visibilityState }));
     recenterPending = true;
     panel.visible = true;
     enterBtn.textContent = 'Exit VR';
@@ -1024,6 +1127,7 @@ async function initXR() {
       for (const c of controllers) c.userData.cursor.visible = false;
       mouse.active = false;
       mouse.cursor.visible = false;
+      headCursor.visible = false;
     });
   });
 }
@@ -1143,6 +1247,7 @@ async function boot() {
   manifest = await (await fetch(`${MEDIA}/manifest.json`)).json();
   clipSel.innerHTML = manifest.clips.map((c) => `<option value="${c.id}">${c.title}</option>`).join('');
   const q = new URLSearchParams(location.search);
+  if (['head', 'eyes'].includes(q.get('pointer'))) params.pointer = q.get('pointer');
   const clip = manifest.clips.find((c) => c.id === q.get('clip')) || manifest.clips[0];
   params.clip = clip.id;
   params.model = clip.models.includes(q.get('model')) ? q.get('model') : clip.recommended || clip.models[0];
@@ -1168,3 +1273,6 @@ boot();
 
 // test hook (used by tools/vr/check_vr.mjs)
 window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, get manifest() { return manifest; } };
+
+document.addEventListener('pointerlockchange', () => vlog('pointerlock', { locked: !!document.pointerLockElement }));
+document.addEventListener('pointerlockerror', () => vlog('pointerlock-error', { msg: 'pointerlockerror event' }));
