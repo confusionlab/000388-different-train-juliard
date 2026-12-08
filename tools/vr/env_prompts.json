@@ -1,0 +1,22 @@
+{
+  "_comment": "Per-clip prompts for the 360° backdrops (tools/vr/skybox_ai.py). 'ref' is the video frame used for Image2Pano (Model 4) or as an init image (Model 3). Keep prompts under ~400 characters: some styles cap prompt length.",
+  "negative": "people, person, crowd, text, letters, watermark, logo, timecode, signature, frame, border, blurry, distorted",
+  "clips": {
+    "quartet_color": {
+      "ref": "env_refs/quartet_color.jpg",
+      "prompt": "Interior of an empty vintage mid-century railway passenger carriage seen from the aisle. Rows of large windows with cream painted frames, motion-blurred teal landscape outside, worn olive velvet high-back bench seats, brown wood-grain lower panels, curved cream ceiling with small round lamps and luggage racks, scuffed wooden floor. Warm soft light, modern colour film, fine grain."
+    },
+    "quartet_bw": {
+      "ref": "env_refs/quartet_bw.jpg",
+      "prompt": "Black and white high-contrast film photograph of an empty old railway passenger carriage interior seen from the aisle. Very dark silhouetted seats and window frames, blown-out white windows on both sides, dim curved ceiling with luggage racks, dark floor. Heavy coarse black-and-white film grain, deep blacks, monochrome."
+    },
+    "usa_1940s": {
+      "ref": "env_refs/usa_1940s.jpg",
+      "prompt": "Faded 1940s Kodachrome 16mm film of open American countryside beside a double-track mainline railway on grey ballast. Flat green fields, a line of dark leafy trees, a calm river reflecting the sky, telegraph poles along a gravel road, big pale-blue sky with white cumulus clouds. Teal-cyan colour cast, soft contrast, film grain."
+    },
+    "europe_1944": {
+      "ref": "env_refs/europe_1944.jpg",
+      "prompt": "Black and white 1944 newsreel photograph of a railway yard in an English port town. A long dark 1940s passenger coach on the tracks, a large pale three-storey classical station building behind it, rubble and stacked stone blocks between the rails, curving sidings, a brick wall and a signal post, overcast grey sky. Monochrome, 1940s film grain, soft focus."
+    }
+  }
+}

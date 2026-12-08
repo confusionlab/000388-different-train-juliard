@@ -113,9 +113,25 @@ height) rather than the frame rectangle, so the picture floats as a soft blob.
 * **360° Env**: a static equirectangular panorama per clip (`public/vr/env/<clip>.jpg`), generated with an
   image model to extend the place shown in the footage. It is oriented with its centre behind the video, and
   sized just beyond the clip's far depth. `make_manifest.py` adds `env` to a clip when its image exists, and the
-  option stays greyed out until then. Status: not generated yet. The prompts are written, but the Codex image
-  tool wasn't available to T3 sessions when this was built. Once an image exists, run
-  `python tools/vr/make_env.py --in <image> --clip <clip>` (2:1 crop, seam wrap, pole fix), then `make_manifest.py`.
+  option stays greyed out until then.
+
+  The panoramas are generated with **Blockade Labs Skybox AI** by `tools/vr/skybox_ai.py`. In the default mode,
+  Model 4 "Image2Pano" takes each clip's reference frame (`tools/vr/env_refs/<clip>.jpg`) and builds the full
+  360° scene around it. Without Model 4 access, it falls back to the text prompts in `tools/vr/env_prompts.json`
+  on Model 3. The API key comes from `BLOCKADE_API_KEY`: the environment variable, `setx` (the Windows user
+  environment is read directly), or `C:/Users/Kiha Ahn/code/dt-work/secrets/blockade_api_key.txt`.
+
+  ```
+  python tools/vr/skybox_ai.py check                # key + plan check, lists styles, no credits used
+  python tools/vr/skybox_ai.py generate --dry-run   # show what would be sent
+  python tools/vr/skybox_ai.py generate             # all four clips: generate, download, install, manifest
+  python tools/vr/skybox_ai.py generate usa_1940s --mode prompt --style <id>
+  ```
+
+  Each result goes through `make_env.py` into `public/vr/env/<clip>.jpg`. What was generated, and from what, is
+  recorded in `public/vr/env/prompts.json`. The Skybox depth map is kept in `.work/env_gen/`. Any other
+  panorama image can be installed with `python tools/vr/make_env.py --in <image> --clip <clip>` (2:1 crop,
+  seam wrap, pole fix).
 
 ## Depth model comparison
 

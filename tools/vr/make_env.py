@@ -66,6 +66,7 @@ def main():
     ap.add_argument("--width", type=int, default=4096)
     ap.add_argument("--crop-only")
     ap.add_argument("--quality", type=int, default=90)
+    ap.add_argument("--no-fix", action="store_true", help="skip seam/pole fixes (input is already a clean equirect, e.g. Skybox AI)")
     a = ap.parse_args()
     img = cv2.imread(a.src, cv2.IMREAD_COLOR)
     if img is None:
@@ -78,7 +79,8 @@ def main():
     if img.shape[1] != a.width:
         interp = cv2.INTER_LANCZOS4 if a.width > img.shape[1] else cv2.INTER_AREA
         img = cv2.resize(img, (a.width, a.width // 2), interpolation=interp)
-    img = calm_poles(wrap_seam(img))
+    if not a.no_fix:
+        img = calm_poles(wrap_seam(img))
     ENV_DIR.mkdir(parents=True, exist_ok=True)
     out = ENV_DIR / f"{a.clip}.jpg"
     cv2.imwrite(str(out), img, [cv2.IMWRITE_JPEG_QUALITY, a.quality, cv2.IMWRITE_JPEG_PROGRESSIVE, 1])
