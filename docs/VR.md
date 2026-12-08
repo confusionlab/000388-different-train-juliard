@@ -37,19 +37,17 @@ Tailscale IP also works.
 
 ### Inside VR
 
-A control panel floats below the image. Select empty space to hide or show it.
+A tall control panel sits to the right of the image, vertically centred at eye level and
+turned to face you. Its buttons are about 8 cm tall. Select empty space to hide or show it.
 
 * **Quest 3:** point and pull the trigger, or pinch with hand tracking. A ray and a
   cursor show where you are pointing.
-* **Vision Pro:** this works like a mouse pointer, with no rays. Look at a button and
-  pinch, and a cursor appears there. Move your pinched hand to nudge the cursor, and
-  release to click whatever is under it. visionOS shares where you are looking only
-  at the moment you pinch, so the cursor can't hover before that. Hand tracking is
-  deliberately not requested on visionOS: hand sources there would draw rays that
-  cannot click.
-* **Cursor: Head (default on Vision Pro; toggle on the panel or use `?pointer=eyes`):**
-  a cursor that is always visible, follows your head, and highlights the button under
-  it. Pinch (or click) to press that button.
+* **Vision Pro (default):** native visionOS look + tap. Look at a button and tap your
+  fingers together, and the button you were looking at is pressed. No custom cursor
+  is drawn.
+* **Head pointer (optional, Vision Pro):** the *Look+tap / Head ptr* button, or
+  `?pointer=head`, switches to a cursor that is always visible and follows your head.
+  Tap to press the button under it.
 * **Magic Mouse / trackpad (Vision Pro):** measured on visionOS 26.5 Safari, the mouse
   sends pointer events to the page before you enter VR and none during the immersive
   WebXR session. visionOS also has no Pointer Lock API. A mouse-moved cursor is

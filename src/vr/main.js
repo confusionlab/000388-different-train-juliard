@@ -43,7 +43,7 @@ const params = {
   layered: true, // front layer + background fill layer for disocclusions
   // Vision Pro cursor: 'head' = always-visible cursor that follows your head (click with pinch / mouse click);
   // 'eyes' = native look + pinch. visionOS gives WebXR pages no mouse movement in immersive mode.
-  pointer: /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? 'head' : 'eyes',
+  pointer: 'eyes', // native visionOS look + tap by default; 'head' cursor is opt-in (panel or ?pointer=head)
   wiggle: true,
   aspect: 16 / 9, // of one eye / the colour image; read from the video
   near: 1.3, // metres for disparity = 1 (closest thing in the clip)
@@ -556,7 +556,7 @@ function layout() {
   depthMesh.visible = params.mode === 'depth';
   sbsLeft.visible = sbsRight.visible = params.mode === 'sbs';
   flatScreen.visible = params.mode === 'flat';
-  panel.position.set(0, -0.62, -1.05);
+  placePanel();
   // edge treatment + splats
   edgeUniforms.edgeMode.value = EDGE_MODES.indexOf(params.edge);
   edgeUniforms.edgeW.value = params.edge === 'splat' ? 0.24 : 0.3;
@@ -621,90 +621,139 @@ function loadVideo({ keepTime = true } = {}) {
 }
 
 // ------------------------------------------------------------------ in-VR panel
-const PANEL_W = 1280;
-const PANEL_H = 450;
+const PANEL_W = 640;
+const PANEL_H = 1480;
+const PANEL_WIDTH_M = 0.44; // ~0.69 mm per canvas px: 112 px buttons are ~7.7 cm tall
 const panelCanvas = document.createElement('canvas');
 panelCanvas.width = PANEL_W;
 panelCanvas.height = PANEL_H;
 const pctx = panelCanvas.getContext('2d');
 const panelTex = new THREE.CanvasTexture(panelCanvas);
 panelTex.colorSpace = THREE.SRGBColorSpace;
-panelTex.anisotropy = 4;
+panelTex.anisotropy = 8;
 const panel = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.72, (0.72 * PANEL_H) / PANEL_W),
+  new THREE.PlaneGeometry(PANEL_WIDTH_M, (PANEL_WIDTH_M * PANEL_H) / PANEL_W),
   new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }),
 );
-panel.rotation.x = -0.55;
 panel.renderOrder = 10;
 panel.visible = false;
 stage.add(panel);
+// to the right of the image, vertically centred at eye level, turned to face the viewer
+function placePanel() {
+  const a = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(params.fov / 2 + 10, 35, 55));
+  const d = 1.3;
+  panel.position.set(Math.sin(a) * d, 0, -Math.cos(a) * d);
+  panel.rotation.set(0, -a, 0);
+}
 
 let buttons = [];
 let hoverId = null;
+function fitText(g, text, maxW, size, weight = 600) {
+  let px = size;
+  g.font = `${weight} ${px}px system-ui, sans-serif`;
+  while (px > 18 && g.measureText(text).width > maxW) {
+    px -= 2;
+    g.font = `${weight} ${px}px system-ui, sans-serif`;
+  }
+  if (g.measureText(text).width <= maxW) return text;
+  let t = text;
+  while (t.length > 1 && g.measureText(t + '…').width > maxW) t = t.slice(0, -1);
+  return t + '…';
+}
 function drawPanel() {
   const g = pctx;
   g.clearRect(0, 0, PANEL_W, PANEL_H);
-  g.fillStyle = 'rgba(12,14,13,0.86)';
-  roundRect(g, 4, 4, PANEL_W - 8, PANEL_H - 8, 34);
+  g.fillStyle = 'rgba(12,14,13,0.88)';
+  roundRect(g, 4, 4, PANEL_W - 8, PANEL_H - 8, 48);
   g.fill();
   g.strokeStyle = 'rgba(236,230,214,0.18)';
-  g.lineWidth = 2;
+  g.lineWidth = 3;
   g.stroke();
   const clip = clipInfo();
   const model = manifest.models[params.model];
-  g.fillStyle = '#d9b26a';
-  g.font = '600 24px system-ui, sans-serif';
-  g.fillText('DIFFERENT TRAINS', 40, 52);
-  g.fillStyle = '#ece6d6';
-  g.font = '600 34px system-ui, sans-serif';
-  g.fillText(clip.title, 40, 96);
-  g.fillStyle = '#9a958a';
-  g.font = '26px system-ui, sans-serif';
-  g.fillText(`${model.label}`, 40, 134);
 
+  const X = 32;
+  const W = PANEL_W - 2 * X;
+  const H = 112;
+  const GAP = 14;
+  let y = 40;
   buttons = [];
-  const row1 = 170;
-  const row2 = 262;
-  const h = 72;
-  const btn = (id, label, x, y, w, on = false, disabled = false) => buttons.push({ id, label, x, y, w, h, on, disabled });
-  if (IS_VISIONOS) btn('pointer', params.pointer === 'head' ? 'Cursor: Head' : 'Cursor: Eyes', 960, 70, 280, params.pointer === 'head');
-  btn('play', video.paused ? '▶  Play' : '❚❚  Pause', 40, row1, 190);
-  btn('restart', '⟲', 240, row1, 80);
-  btn('clip-', '◀', 340, row1, 70);
-  btn('clip', 'Clip', 418, row1, 150);
-  btn('clip+', '▶', 576, row1, 70);
-  btn('model-', '◀', 666, row1, 70);
-  btn('model', 'Model', 744, row1, 170);
-  btn('model+', '▶', 922, row1, 70);
-  btn('recenter', 'Recenter', 1012, row1, 228);
+  const btn = (id, label, x, w, on = false, disabled = false) => buttons.push({ id, label, x, y, w, h: H, on, disabled });
+  const cols = (n) => (W - GAP * (n - 1)) / n;
+  const colX = (i, n) => X + i * (cols(n) + GAP);
+  const nextRow = () => (y += H + GAP);
+  const section = (label) => {
+    g.fillStyle = '#9a958a';
+    g.font = '600 26px system-ui, sans-serif';
+    g.fillText(label, X + 6, y + 26);
+    y += 40;
+  };
 
-  btn('mode-depth', 'Depth 6DoF', 40, row2, 230, params.mode === 'depth', !hasRgbd());
-  btn('mode-sbs', 'Stereo', 278, row2, 160, params.mode === 'sbs', !hasSbs());
-  btn('mode-flat', 'Flat', 446, row2, 120, params.mode === 'flat');
-  btn('depth-', 'Depth −', 586, row2, 150, false, params.mode !== 'depth');
-  btn('depth+', 'Depth +', 744, row2, 150, false, params.mode !== 'depth');
-  btn('dist-', 'Far', 914, row2, 100);
-  btn('dist+', 'Near', 1022, row2, 100);
-  btn('exit', '✕', 1140, row2, 100);
+  g.fillStyle = '#d9b26a';
+  g.font = '600 28px system-ui, sans-serif';
+  g.fillText('DIFFERENT TRAINS', X + 6, y + 30);
+  y += 58;
 
-  const row3 = 354;
-  btn('edge-hard', 'Hard edge', 40, row3, 200, params.edge === 'hard');
-  btn('edge-soft', 'Soft edge', 248, row3, 200, params.edge === 'soft');
-  btn('edge-splat', 'Splat edge', 456, row3, 210, params.edge === 'splat');
-  btn('bg-void', 'Void', 690, row3, 150, params.backdrop === 'void');
-  btn('bg-extend', 'Extend', 848, row3, 170, params.backdrop === 'extend');
-  btn('bg-env', '360° Env', 1026, row3, 214, params.backdrop === 'env', !envUrl());
+  btn('play', video.paused ? '▶  Play' : '❚❚  Pause', X, W - 140 - GAP);
+  btn('restart', '⟲', X + W - 140, 140);
+  nextRow();
+
+  section('CLIP');
+  btn('clip-', '◀', X, 96);
+  btn('clip', clip.title, X + 96 + GAP, W - 2 * (96 + GAP));
+  btn('clip+', '▶', X + W - 96, 96);
+  nextRow();
+
+  section('DEPTH MODEL');
+  btn('model-', '◀', X, 96);
+  btn('model', model.label, X + 96 + GAP, W - 2 * (96 + GAP));
+  btn('model+', '▶', X + W - 96, 96);
+  nextRow();
+
+  section('VIEW');
+  btn('mode-depth', 'Depth 6DoF', colX(0, 3), cols(3), params.mode === 'depth', !hasRgbd());
+  btn('mode-sbs', 'Stereo', colX(1, 3), cols(3), params.mode === 'sbs', !hasSbs());
+  btn('mode-flat', 'Flat', colX(2, 3), cols(3), params.mode === 'flat');
+  nextRow();
+  btn('depth-', 'Depth −', colX(0, 2), cols(2), false, params.mode !== 'depth');
+  btn('depth+', 'Depth +', colX(1, 2), cols(2), false, params.mode !== 'depth');
+  nextRow();
+  btn('dist-', 'Farther', colX(0, 2), cols(2));
+  btn('dist+', 'Closer', colX(1, 2), cols(2));
+  nextRow();
+
+  section('EDGES');
+  btn('edge-hard', 'Hard', colX(0, 3), cols(3), params.edge === 'hard');
+  btn('edge-soft', 'Soft', colX(1, 3), cols(3), params.edge === 'soft');
+  btn('edge-splat', 'Splat', colX(2, 3), cols(3), params.edge === 'splat');
+  nextRow();
+
+  section('BACKDROP');
+  btn('bg-void', 'Void', colX(0, 3), cols(3), params.backdrop === 'void');
+  btn('bg-extend', 'Extend', colX(1, 3), cols(3), params.backdrop === 'extend');
+  btn('bg-env', '360°', colX(2, 3), cols(3), params.backdrop === 'env', !envUrl());
+  nextRow();
+
+  y += 10;
+  if (IS_VISIONOS) {
+    btn('recenter', 'Recenter', colX(0, 3), cols(3));
+    btn('pointer', params.pointer === 'head' ? 'Head ptr' : 'Look+tap', colX(1, 3), cols(3), params.pointer === 'head');
+    btn('exit', '✕ Exit', colX(2, 3), cols(3));
+  } else {
+    btn('recenter', 'Recenter', colX(0, 2), cols(2));
+    btn('exit', '✕ Exit', colX(1, 2), cols(2));
+  }
 
   for (const b of buttons) {
     g.globalAlpha = b.disabled ? 0.3 : 1;
-    g.fillStyle = b.on ? 'rgba(217,178,106,0.9)' : hoverId === b.id ? 'rgba(236,230,214,0.22)' : 'rgba(236,230,214,0.08)';
-    roundRect(g, b.x, b.y, b.w, b.h, 18);
+    g.fillStyle = b.on ? 'rgba(217,178,106,0.92)' : hoverId === b.id ? 'rgba(236,230,214,0.26)' : 'rgba(236,230,214,0.09)';
+    roundRect(g, b.x, b.y, b.w, b.h, 26);
     g.fill();
     g.fillStyle = b.on ? '#17130b' : '#ece6d6';
-    g.font = '600 28px system-ui, sans-serif';
+    const text = fitText(g, b.label, b.w - 24, b.label.length <= 2 ? 52 : 38);
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+    g.fillText(text, b.x + b.w / 2, b.y + b.h / 2 + 2);
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
   }
@@ -918,7 +967,7 @@ const controllers = [0, 1, 2, 3].map((i) => {
       last = headRayHit();
       c.userData.pressedHit = last;
     }
-    const btn = transient ? last?.button ?? c.userData.pressedHit?.button : c.userData.pressedHit?.button ?? last?.button;
+    const btn = c.userData.pressedHit?.button ?? last?.button; // what you looked at when you pinched
     const onPanel = !!(last?.onPanel || c.userData.pressedHit?.onPanel);
     vlog('xr-select', { slot: i, mode: c.userData.source?.targetRayMode, btn: btn?.id ?? null, onPanel, hadLast: !!c.userData.last });
     if (btn) act(btn.id);
@@ -953,7 +1002,7 @@ function updatePointers() {
     c.userData.last = hit;
     if (c.userData.pressed && c.userData.pressedHit === undefined) c.userData.pressedHit = hit;
     // transient pointers only exist while pinched; tracked pointers hover continuously
-    const show = !!hit && (!transient || c.userData.pressed) && !(transient && useHeadCursor());
+    const show = !!hit && !transient; // transient (look + tap) pointers draw no cursor, like native visionOS
     cursor.visible = show;
     if (show) {
       cursor.position.copy(hit.point).addScaledVector(panelNormal, 0.002);
@@ -1276,13 +1325,13 @@ async function boot() {
   initXR();
   const hint = $('#hint');
   hint.innerHTML = isSecureContext
-    ? 'Quest 3 / Vision Pro: open this page in the headset browser and press <b>Enter VR</b>. In VR, Quest: point + trigger (or pinch). Vision Pro: look at a button and pinch &mdash; a cursor appears; move your hand to adjust, release to click. Select empty space to show/hide the panel.'
+    ? 'Quest 3 / Vision Pro: open this page in the headset browser and press <b>Enter VR</b>. In VR, Quest: point + trigger (or pinch). Vision Pro: look at a button and tap your fingers together. The panel sits to the right of the image; select empty space to show/hide it.'
     : `WebXR needs a secure context. On the headset open <code>https://&lt;this-PC-IP&gt;:3881/vr.html</code> (run <code>npm run dev:vr</code>) and accept the certificate.`;
 }
 boot();
 
 // test hook (used by tools/vr/check_vr.mjs)
-window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, get manifest() { return manifest; } };
+window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, panelCanvas, panel, drawPanel, get manifest() { return manifest; } };
 
 document.addEventListener('pointerlockchange', () => vlog('pointerlock', { locked: !!document.pointerLockElement }));
 document.addEventListener('pointerlockerror', () => vlog('pointerlock-error', { msg: 'pointerlockerror event' }));
