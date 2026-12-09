@@ -125,3 +125,33 @@ minutes per frame; measure with one frame before committing.
   jacket hems are skinned to the legs, the sheer sleeves are painted texture.
 * The land outside is three flat picture layers.
 * `shaders` must be rerun after material changes (see above).
+
+## MetaHuman digital double (pilot: the cellist)
+
+A second, separate project for the pilot: `C:\Users\Kiha Ahn\Unreal\DifferentTrains_MH` (same engine; MetaHuman plugins on; the
+coach, looks and sequences are built into it by the same `tools/unreal/ue_build.py`, from a private copy of the exports in
+`T:\unreal\metahuman\src`). Scripts: `tools/unreal/metahuman/`. Work files, logs and `PROGRESS.md` (state + resume commands):
+`T:\unreal\metahuman\`. Nothing here touches the main project.
+
+Needs once per machine: the engine option **MetaHuman Creator Core Data** (Epic launcher > engine > Options; without it there is
+no texture synthesis, no grooms, no presets) and a sign-in to Epic's MetaHuman service (the first cloud call opens the Epic page
+in the browser; the token then lasts about six months). Everything else runs headless.
+
+```
+powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/mh.ps1 <ue_script.py> [-Cmd] [-Set "KEY=VAL;..."]   # one script in the hidden editor (-Cmd: commandlet)
+powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/mh_render.ps1 [-Map <level>] [-Res WxH] [-Shaders]   # render the queue a script wrote
+```
+
+| step | command | what it does |
+|---|---|---|
+| references | `python refs_gen.py`, `refs_check.py` | Nano Banana 3 edit on the sheet's face crop: 14-view head turnaround without the hat, hat views, 4K close-ups, flat-lit faces -> `refs/` (`index.json`, `contact_sheet.jpg`). |
+| metric | `python likeness.py compare|batch|calibrate` | MediaPipe landmarks (error in % of the eye distance), head / face-oval IoU, profile line, SFace embedding (OpenCV Zoo, Apache-2.0). |
+| body | `mh.ps1 ue_body.py` | Parametric body from `body/<player>_body.json` (Creator constraint names, cm). Proportions are chosen for the SEATED pose: hip joints, eyes and shoulders where the solved animation has them (legs shorter than a standing fit would give). |
+| head target | `python head_mesh_gen.py`, `python head_fit.py prep` | Meshy 7.5 head from four turnaround views; aligned to the MetaHuman head by 3D landmarks; target geometry + portrait + camera for the conform. |
+| face | `mh.ps1 ue_face_conform.py -Set "MH_VARIANT=B;MH_TARGET=a"` | MetaHuman 5.8 **From Custom Mesh**, head only, headless (`conform_to_target_meshes`, solver pipeline `head_only`, the engine's landmark tracker on the portrait). The body constraints are re-applied afterwards (the solve rescales the body). `face_fit_a.py` is the photo-only alternative / refinement (79 sculpt landmarks driven by landmark and profile residuals). |
+| character | `mh.ps1 ue_character.py -Set "MH_FROM=MHC_<player>_B;MH_STEPS=dup,body,look,rig,textures,assemble"` | Look (`look/<player>_look.json`: Epic preset for the skin variant, lashes, brow / peach-fuzz grooms), Epic auto-rig (joints + blend shapes), texture sources, cinematic assembly -> `/Game/MH/built/MHC_<player>/BP_MHC_<player>`. |
+| skin | `blender -b --factory-startup -P bl_bake_albedo.py -- ...`, `mh.ps1 ue_export_tex.py`, `python skin_compose.py`, `mh.ps1 ue_skin_apply.py -Cmd` | Colours of the textured head baked into the MetaHuman UV layout, the 4K flat-lit photo warped on top through 468 landmarks, Epic's synthesized map (gain-matched) for lids, nostrils and everything below the collar -> `Basecolor Baked VT` of face and body. Normal, cavity, roughness, scatter stay Epic's. |
+| animation | `blender -b <perf>/blend/<player>_anim.blend -P bl_retarget.py -- <player> --qa`, `mh.ps1 ue_anim.py -Cmd` | Retarget of the solved clip to the MetaHuman skeleton: rest-frame rotation transfer, hips on the seat, eyes on the source's eyes, two-bone IK for arms and legs, finger IK so the finger PADS sit where the source's skin pads are (string, bow). Keyed straight into an AnimSequence (no FBX round trip). |
+| face animation | `python face_anim.py --out face/<player>_face_anim.json --plot ... --preview ...` | Procedural control-board curves from `drivers.json` and the baked humaniser: blinks, saccades and glances, lids following gaze, cue breaths, brow / jaw tension with loudness and bow, idle drift. |
+| scene | `ue_build.py` in this project (see `PROGRESS.md`), `mh.ps1 ue_mh_scene.py` | MetaHuman at the seat; the old character draws only instrument and bow; `/Game/MH/Seq/SEQ_MH_<player>` (body animation + face control rig) added to every `SEQ_<Look>_<Camera>` as a subsequence. |
+| studio | `mh.ps1 ue_studio.py -Set "MH_QUALITY=pathtraced;MH_YAWS=0,30,60,90"`, `mh_render.ps1 -Map /Game/MH/Maps/MH_Studio -Res 1100x1466` | Neutral soft-light portraits at the reference angles for the likeness sheet (`compare/`). |

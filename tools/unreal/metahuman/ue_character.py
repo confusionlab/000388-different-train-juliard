@@ -87,9 +87,11 @@ def set_look(ch, s, look):
         item = unreal.load_asset(f"/MetaHumanCharacter/Optional/Grooms/Bindings/{folder}/{wi}")
         if item is None:
             log("missing wardrobe item", wi); continue
-        key = col.try_add_item_from_wardrobe_item(slot, item)
-        col.default_instance.try_add_slot_selection(unreal.MetaHumanPipelineSlotSelection(slot_name=slot, selected_item=key))
-        log("groom", slot, wi)
+        keys = list(col.get_item_keys_for_wardrobe_item(item))
+        key = keys[0] if keys else col.try_add_item_from_wardrobe_item(slot, item)
+        # REPLACE the slot's selection (try_add_slot_selection only appends, and the build then keeps the first one)
+        ok = col.default_instance.set_single_slot_selection(slot, key)
+        log("groom", slot, wi, "selected" if ok is not False else "selection FAILED")
     try:
         s.assemble_for_preview(character=ch)
         for slot in look.get("grooms", {}):

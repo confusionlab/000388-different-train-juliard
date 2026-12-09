@@ -12,12 +12,17 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--studio", required=True); ap.add_argument("--frames", required=True)
 ap.add_argument("--views", default="y000,y030,y090"); ap.add_argument("--carriage", default="")
 ap.add_argument("--out", default=f"{W}/compare/portrait_sheet.jpg"); ap.add_argument("--note", default="")
+ap.add_argument("--cols", default="", help="key|compare dir|label;... (default: mh|O1|Option 1;photo|O2|Option 2). A key without frames keeps the "
+                "existing compare/<dir> renders (e.g. round 1)")
+ap.add_argument("--carriage-title", default="carriage, Warm Close, path-traced (hat on)")
 a = ap.parse_args()
 views = a.views.split(",")
-opts = [("mh", "O1", "Option 1: MetaHuman skin"), ("photo", "O2", "Option 2: photo-mapped (delit)")]
+opts = [tuple(c.split("|")) for c in a.cols.split(";")] if a.cols else [("mh", "O1", "Option 1: MetaHuman skin"), ("photo", "O2", "Option 2: photo-mapped (delit)")]
 frames = {k: [int(x) for x in v.split(",")] for k, v in (s.split(":") for s in a.frames.split(";"))}
 pngs = sorted(glob.glob(os.path.join(a.studio, "*.png")))
 for skin, d, _ in opts:
+    if skin not in frames:
+        continue
     od = f"{W}/compare/{d}"
     os.makedirs(od, exist_ok=True)
     for v, fr in zip(views, frames[skin]):
@@ -30,7 +35,7 @@ H, PW, cap = 620, 465, 96
 font = ImageFont.truetype("arial.ttf", 17); big = ImageFont.truetype("arialbd.ttf", 22)
 rows = len(views) + (1 if car else 0)
 CH = 330
-sheet = Image.new("RGB", (PW * 3 + 40, 50 + len(views) * (H + cap) + ((CH + 60) if car else 0) + (30 if a.note else 0)), (245, 245, 245))
+sheet = Image.new("RGB", (PW * (len(opts) + 1) + 20 * len(opts), 50 + len(views) * (H + cap) + ((CH + 60) if car else 0) + (30 if a.note else 0)), (245, 245, 245))
 d = ImageDraw.Draw(sheet)
 d.text((10, 12), "reference (AI turnaround)", font=big, fill=(0, 0, 0))
 for j, (_, _, label) in enumerate(opts):
@@ -69,7 +74,7 @@ for i, v in enumerate(views):
             d.text((x + 8, y + H + 6 + n * 22), l, font=font, fill=(0, 0, 0))
 if car:
     y = 50 + len(views) * (H + cap)
-    d.text((8, y + 4), "carriage, Warm Close, path-traced (hat on)", font=big, fill=(0, 0, 0))
+    d.text((8, y + 4), a.carriage_title, font=big, fill=(0, 0, 0))
     sheet.paste(fit(Image.open(f"{W}/refs/head_hat_y000.png"), PW, CH), (0, y + 34))
     for j, (skin, k, label) in enumerate(opts):
         if skin in car:
