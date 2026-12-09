@@ -22,7 +22,9 @@
     "Aisle":   { "pos": [2.42, 1.22, -0.16], "look": [0.95, 0.98, 0.80], "focal": 24.0, "fstop": 2.8, "focus": [1.37, 1.05, 0.63],
                  "note": "three-quarter front view from the aisle, cellist nearest" },
     "Close":   { "pos": [1.92, 1.12, -0.38], "look": [1.42, 1.08, 0.72], "focal": 50.0, "fstop": 2.0, "focus": [1.45, 1.12, 0.63],
-                 "note": "cellist close-up against the window, violinist behind her out of focus" }
+                 "note": "cellist close-up against the window, violinist behind her out of focus" },
+    "Window":  { "pos": [5.0, 1.4, -1.8], "look": [1.0, 1.0, 0.9], "focal": 28.0, "fstop": 4.0, "focus": [1.37, 1.05, 0.63],
+                 "note": "from outside the aisle-side wall, through a window, looking back along the coach at the quartet (user reference view, 2026-12-10)" }
   },
   "still_frame": 200,
   "clip_range": [150, 300]
