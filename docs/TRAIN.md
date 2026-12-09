@@ -13,35 +13,47 @@ On the desktop page there are Grade, Exposure, Speed (landscape), Quartet and Fi
 
 ## The coach (`tools/train3d/build_coach.py`, Blender 5.2)
 
-The coach is procedural, modelled on the carriage in the quartet composite:
+The coach is procedural, modelled on the carriage of the quartet composite.
 
-* olive mohair high-back two-seat benches on greige steel frames, with aisle straps, armrests, chrome grab
-  handles, pedestal legs and wall rails
-* cream walls and window posts, and an olive-brown lower wall with louvred heater grilles
-* steel-framed windows with four-pane transoms and latches
-* luggage racks with canvas nets, a curved ceiling with globe lamps, end walls with doors
-* a worn plank floor
+**Geometry.**
+* Benches: crowned, lumpy mohair upholstery with seat dips and piped seams; flat-bar aisle brackets with
+  bolts; seat pans; pedestals with floor flanges; chrome grab handles.
+* Windows: steel frames with rounded pane openings, rubber gaskets, raised rims, four-pane transoms,
+  latches and screws.
+* Walls and ceiling: posts with pilasters, riveted seam strips, a heater duct with louvred grilles, sill
+  ledges, ceiling ribs and battens, lathe-turned globe lamps, luggage racks.
+* Floor and ends: individual planks with gaps over a dark sub-floor, and end doors.
+* Detail level: the 12 benches and 6 bays around the viewer are high detail; the rest are lighter. The
+  coach is about 357k triangles, 39 meshes, and about 55 draw calls for the whole scene.
 
-It is 14 m long with 26 benches, about 420k triangles, and textured with the repo's PBR textures
-(`public/textures`). Tints and contrast are baked into texture copies, so they survive glTF export.
+**Materials.** Six texture sets were generated with FLUX 3 Image Klein: worn mohair, greige, cream and
+olive paint, floor wood, aluminium. `gen_coach_textures.py` generates them and `make_coach_textures.py`
+makes them seamless and matches them to the reference palette. Each has an albedo and a packed
+normal + roughness map, as KTX2 (Basis, encoder in `tools/train3d/coach_basis`).
 
-**Photoreal lighting at headset frame rates.** All static surfaces are joined into one mesh with a second
-UV set. Cycles path-traces the coach's diffuse lighting (soft sky through the windows plus the lamps, four
-bounces, 384 samples) into a 4096² lightmap, `tools/train3d/encode_lightmap.py`. The headset draws
-albedo × baked irradiance with unlit materials, so it looks path-traced for almost no GPU cost.
+**Lighting.**
+* Five 3072² lightmap atlases (near seats ×2, near shell, other seats, other shell), unwrapped with
+  xatlas (`coach_xatlas.py`).
+* Path-traced in Cycles at 1536 samples with window portals, saved as raw linear data and denoised with
+  OIDN.
+* A second baked pass adds cavity dirt, worn edges and stains.
+* An HDR reflection probe (`coach_probe.exr`) gives chrome, paint, floor and glass their highlights, and
+  the mohair gets a grazing-angle sheen.
+* `encode_lightmap.py` denoises, applies the grime, encodes KTX2 and writes the probe.
+* Blender 5.2 `Image.save()` writes display-encoded EXR, so bakes are saved as `.npy`.
+
+**Windows.** Far panorama, tree line and trackside layers are intersected along each eye's view ray, with
+per-layer motion blur, behind dusty glass that reflects the interior. Soft shadow bands drift through
+the baked light with train speed. The camera and world never move.
 
 ```
-blender --background --factory-startup --python tools/train3d/build_coach.py -- --samples 384 --lm 4096
-python tools/train3d/encode_lightmap.py .work/train3d/coach_lightmap.exr public/train/coach_lightmap.jpg
-blender ... --python tools/train3d/build_coach.py -- --no-bake --preview   # quick Cycles still, no bake
+<work>/envs/flux3/Scripts/python tools/train3d/gen_coach_textures.py      # FLUX sources -> T:/dt-work/coach/tex_raw
+python tools/train3d/make_coach_textures.py --ktx                         # texture sets + exterior -> public/train/coach_tex
+blender --background --factory-startup --python tools/train3d/build_coach.py -- [--samples 1536] [--lm 3072] [--preview]
+python tools/train3d/encode_lightmap.py [--fast]                          # denoise, grime, KTX2, probe
 ```
-
-**Windows.** A motion-blurred countryside scrolls past. It is sampled along each view ray against a plane
-30 m outside each window wall, so it has parallax as you move. It is hazy and bluish-white like the
-composite's windows. The Speed slider sets the train speed.
-
-**Look.** One film print covers the coach, the windows and the players, on the desktop and in VR: see
-"The composite" below.
+Add `--dev` to the last two commands to write into `public/train/coach_dev` without touching the live page.
+The work venv needs `oidn` and `xatlas`.
 
 ## The quartet (green screen → stereo → key)
 

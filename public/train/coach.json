@@ -40,5 +40,217 @@
     5.1,
     6.1
   ],
-  "coach_triangles": 419000
+  "cushion_top": 0.465,
+  "view": [
+    0.95,
+    1.2,
+    -0.42
+  ],
+  "near_zone": [
+    -2.0,
+    4.0
+  ],
+  "groups": {
+    "S1": {
+      "mesh": "Coach_S1",
+      "lightmap": "coach_lm_S1.ktx2",
+      "triangles": 72648
+    },
+    "S2": {
+      "mesh": "Coach_S2",
+      "lightmap": "coach_lm_S2.ktx2",
+      "triangles": 72648
+    },
+    "N": {
+      "mesh": "Coach_N",
+      "lightmap": "coach_lm_N.ktx2",
+      "triangles": 105900
+    },
+    "B1": {
+      "mesh": "Coach_B1",
+      "lightmap": "coach_lm_B1.ktx2",
+      "triangles": 38556
+    },
+    "B2": {
+      "mesh": "Coach_B2",
+      "lightmap": "coach_lm_B2.ktx2",
+      "triangles": 62884
+    }
+  },
+  "coach_triangles": 352636,
+  "probe": "coach_probe.exr",
+  "materials": {
+    "Mohair": {
+      "tex": "mohair",
+      "tile": 0.5,
+      "color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "rough": 0.95,
+      "metal": 0.0,
+      "sheen": 0.55
+    },
+    "Piping": {
+      "tex": "mohair",
+      "tile": 0.5,
+      "color": [
+        1.25,
+        1.2,
+        1.1
+      ],
+      "rough": 0.9,
+      "metal": 0.0,
+      "sheen": 0.4
+    },
+    "PaintGreige": {
+      "tex": "paint_greige",
+      "tile": 0.6,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "rough": 0.45,
+      "metal": 0.0,
+      "nr": true
+    },
+    "WallCream": {
+      "tex": "paint_cream",
+      "tile": 1.0,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "rough": 0.5,
+      "metal": 0.0,
+      "nr": true
+    },
+    "Ceiling": {
+      "tex": "paint_cream",
+      "tile": 1.3,
+      "color": [
+        1.04,
+        1.03,
+        1.0
+      ],
+      "rough": 0.6,
+      "metal": 0.0
+    },
+    "WallOlive": {
+      "tex": "paint_olive",
+      "tile": 1.0,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "rough": 0.45,
+      "metal": 0.0,
+      "nr": true
+    },
+    "Aluminium": {
+      "tex": "aluminium",
+      "tile": 0.3,
+      "color": [
+        1.15,
+        1.15,
+        1.12
+      ],
+      "rough": 0.48,
+      "metal": 0.55
+    },
+    "Chrome": {
+      "color": [
+        0.8,
+        0.8,
+        0.77
+      ],
+      "rough": 0.16,
+      "metal": 1.0
+    },
+    "Brass": {
+      "color": [
+        0.7,
+        0.54,
+        0.3
+      ],
+      "rough": 0.32,
+      "metal": 1.0
+    },
+    "DarkSteel": {
+      "color": [
+        0.085,
+        0.082,
+        0.075
+      ],
+      "rough": 0.5,
+      "metal": 0.5
+    },
+    "Rubber": {
+      "color": [
+        0.025,
+        0.025,
+        0.024
+      ],
+      "rough": 0.75,
+      "metal": 0.0
+    },
+    "Black": {
+      "color": [
+        0.008,
+        0.008,
+        0.008
+      ],
+      "rough": 1.0,
+      "metal": 0.0
+    },
+    "Floor": {
+      "tex": "floor_wood",
+      "tile": 1.6,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "rough": 0.55,
+      "metal": 0.0,
+      "nr": true
+    },
+    "DoorGlass": {
+      "color": [
+        0.16,
+        0.18,
+        0.18
+      ],
+      "rough": 0.12,
+      "metal": 0.0
+    },
+    "Glass": {
+      "color": [
+        0.8,
+        0.85,
+        0.85
+      ],
+      "rough": 0.05,
+      "metal": 0.0
+    },
+    "LampGlobe": {
+      "color": [
+        1.0,
+        0.9,
+        0.75
+      ],
+      "rough": 0.3,
+      "metal": 0.0,
+      "emission": [
+        1.0,
+        0.86,
+        0.66
+      ],
+      "emission_strength": 4.0
+    }
+  }
 }
