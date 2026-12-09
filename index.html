@@ -80,7 +80,8 @@
         <article class="level">
           <p class="tag">Level 3</p>
           <h3>Converting video straight to stereo with local models</h3>
-          <figure><video data-src="stereo" autoplay muted loop playsinline preload="metadata"></video>
+          <figure><div class="vwrap"><video data-src="stereo" autoplay muted loop playsinline preload="metadata"></video>
+            <span class="vnote">The stereoscopic effect is only visible in VR headset.</span></div>
             <figcaption>On a flat screen, the left and right eye alternate. In the headset, each eye sees its own image.</figcaption></figure>
           <p class="verdict"><b class="ok">Works:</b> the best stereo result of the lot.</p>
           <p class="verdict"><b class="bad">Breaks:</b> the depth is weak. Turning it up brings the artifacts back, because the model has to guess more of what's hidden.</p>

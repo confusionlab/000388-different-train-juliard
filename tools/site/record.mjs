@@ -18,7 +18,7 @@ const VR = (q) => `/vr.html?ui=simple&clip=quartet_color&edge=soft&${q}`;
 const SHOTS = {
   // vr.html: the image is ~3 m in front of the viewer; swing the viewpoint around it to show what holds and what breaks
   flat: { url: VR('model=vda_l&mode=flat&backdrop=void'), page: 'vr', t0: 0.2, dur: 9.4, cam: 'arc' },
-  depth: { url: VR('model=vda_l&mode=depth&backdrop=void'), page: 'vr', t0: 0.2, dur: 9.4, cam: 'arc' },
+  depth: { url: VR('model=vda_l&mode=depth&backdrop=void'), page: 'vr', t0: 0.2, dur: 9.4, cam: 'sway' },
   pano: { url: VR('model=stereopilot_wide&mode=sbs&backdrop=env'), page: 'vr', t0: 0.2, dur: 9.4, cam: 'pan' },
   // train.html: walk along the aisle, looking at the quartet
   coach_video: { url: '/train.html?ui=simple&quartet=video', page: 'train', t0: 0.3, dur: 12.5, cam: 'aisle' },
@@ -103,6 +103,8 @@ for (const name of list) {
       if (cam === 'arc') { // vr.html: orbit around the image centre, +-32 degrees, a little up and down
         const a = 0.56 * s1, R = 2.3;
         k.target.set(0, 1.6, -3); c.position.set(Math.sin(a) * R, 1.6 + 0.25 * Math.sin(Math.PI * 4 * u), -3 + Math.cos(a) * R); k.update();
+      } else if (cam === 'sway') { // a seated viewer's head: at the viewing position, swaying +-8 cm, 2 cm up and down
+        k.target.set(0, 1.6, -3); c.position.set(0.08 * s1, 1.6 + 0.02 * Math.sin(Math.PI * 4 * u), 0); c.fov = 40; c.updateProjectionMatrix(); k.update();
       } else if (cam === 'pan') { // stand still, look around: +-110 degrees
         const a = 1.9 * s1;
         c.position.set(0, 1.6, 0); k.target.set(Math.sin(a) * 0.01, 1.6 + 0.002 * sw, -Math.cos(a) * 0.01); k.update();
