@@ -163,7 +163,7 @@ for person in PEOPLE:
         files = sorted(glob.glob(f'{BAKE}/{person}_{part}_irr_*.npy'))
         files = [f for f in files if os.path.exists(f.replace('_irr_', '_ao_')) and os.path.exists(f.replace('_irr_', '_nrm_'))]
         if not files: continue
-        frames = [f[-7:-4] for f in files]
+        frames = [os.path.basename(f)[:-4].rsplit('_', 1)[1] for f in files]   # any number of digits
         irr = np.mean([np.load(f).astype(np.float32) for f in files], 0)
         ao = np.mean([np.load(f'{BAKE}/{person}_{part}_ao_{k}.npy').astype(np.float32) for k in frames], 0).mean(-1)
         nrm = [np.load(f'{BAKE}/{person}_{part}_nrm_{k}.npy').astype(np.float32) for k in frames]

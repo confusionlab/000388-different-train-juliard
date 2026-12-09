@@ -368,7 +368,7 @@ off), `?lens=0` (ultra without depth of field and contact shading).
 
 **Baked light for the players.** They sit in fixed places under fixed light, so their light is path traced with the
 real coach around them (`look_bake.py`: Cycles, `.work/train3d/coach.blend`, the four animated players at their seats,
-five poses of the performance). For every texel of a player's UV0 the bake gives the diffuse irradiance; divided by
+six poses spread over the 57 s performance: frames 100, 400, ... 1600 of the humanised clip). For every texel of a player's UV0 the bake gives the diffuse irradiance; divided by
 what an unoccluded surface with the same normal would get from the coach's light at the player's chest (an SH9 of a
 panorama rendered there), that is a transfer map V. At run time light = V(uv) x SH(current normal): shadows, contact
 occlusion and the seats' bounce colour are path traced, and the shading still follows the motion. The baked AO (alpha)
@@ -426,8 +426,8 @@ humanizer; `.work/look_perf.mjs`). Headsets were not measured.
 | high | + detail normals, 4K tiles, 4 hair shells, dust | 2.33 | 92 | 1.03 M |
 | ultra | + 8 hair shells, depth pre-pass: depth of field, contact shading | 2.73 | 161 | 1.77 M |
 
-Noir adds about 0.2 ms. Downloads: `look/` is 57 MB in all; warm needs 39 MB on ultra / high (23 MB transfer maps and
-masks, 3.4 MB coach shadow, 12 MB 4K tiles) and 26 MB on quest; noir adds 18 MB when first chosen.
+Noir adds about 0.2 ms. Downloads: `look/` is 59 MB in all; warm needs 41 MB on ultra / high (24 MB transfer maps and
+masks, 3.5 MB coach shadow, 13 MB 4K tiles) and 28 MB on quest; noir adds 19 MB when first chosen.
 
 **Rebuild** (work files in `T:\dt-work\lookdev`; the bakes take a few minutes on the GPU and skip finished files):
 
@@ -435,13 +435,15 @@ masks, 3.4 MB coach shadow, 12 MB 4K tiles) and 26 MB on quest; noir adds 18 MB 
 copy <perf work>/blend/<person>_anim.blend -> T:/dt-work/lookdev/src/                                      (only when meshes, seats or poses change)
 blender --background --factory-startup --python tools/train3d/look_bake.py -- scene
 blender ... look_bake.py -- probes
-blender ... look_bake.py -- bake  --frames 40,130,220,310,400 --size 2048 --samples 320 --gpu --bake-dir T:/dt-work/lookdev/bake2
-blender ... look_bake.py -- coach --frames 40,130,220,310,400 --lm 1536 --samples 512 --groups S1,N,S2 --gpu --bake-dir T:/dt-work/lookdev/bake2
-blender ... look_bake.py -- probes|bake|coach --light noir --gpu --bake-dir T:/dt-work/lookdev/bake_noir   (scripts/run_noir.cmd has the exact lines)
+blender ... look_bake.py -- bake  --frames 100,400,700,1000,1300,1600 --size 2048 --samples 320 --kinds irr,nrm,ao --gpu --bake-dir T:/dt-work/lookdev/bake3
+blender ... look_bake.py -- coach --frames 100,400,700,1000,1300,1600 --lm 1536 --samples 512 --groups S1,N,S2 --gpu --bake-dir T:/dt-work/lookdev/bake3
+blender ... look_bake.py -- probes|bake|coach --light noir --gpu --bake-dir T:/dt-work/lookdev/bake_noir2  (T:/dt-work/lookdev/scripts/run_bake3.cmd has the exact lines, under the GPU lock)
 blender --background --factory-startup --python tools/train3d/look_dump.py                                 (textures, mesh, head renders)
 python tools/train3d/look_masks.py                                                                         (masks, eyes, regions)
-python tools/train3d/look_encode.py --preset warm --bake-dir T:/dt-work/lookdev/bake2                      (KTX2, look.json)
-python tools/train3d/look_encode.py --preset noir --bake-dir T:/dt-work/lookdev/bake_noir --no-masks
+python tools/train3d/look_encode.py --preset warm --bake-dir T:/dt-work/lookdev/bake3                      (KTX2, look.json)
+python tools/train3d/look_encode.py --preset noir --bake-dir T:/dt-work/lookdev/bake_noir2 --no-masks
+(look_encode.py takes the frame number from the file-name suffix, any number of digits; the thinness map comes from
+`bake/*_thick_*.npy`.)
 ```
 `blender ... look_bake.py -- preview --frames 200 [--light noir]` renders the path-traced reference picture.
 Checks: `.work/look_shot.mjs` (views; env `Q`, `VIEWS`, `FOV`), `.work/look_parity.mjs` (stills on a fake clock, for
