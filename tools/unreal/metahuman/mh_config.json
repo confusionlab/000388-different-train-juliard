@@ -1,0 +1,13 @@
+{
+  "_": "Paths of the MetaHuman pilot (tools/unreal/metahuman). The coach / looks / cameras come from ../dt_config.json and ../looks.json.",
+  "project": "C:/Users/Kiha Ahn/Unreal/DifferentTrains_MH/DifferentTrains_MH.uproject",
+  "engine": "C:/Users/Kiha Ahn/Epic Games/UE_5.8",
+  "blender": "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe",
+  "python": "C:/Users/Kiha Ahn/code/dt-work/venv/Scripts/python.exe",
+  "work": "T:/unreal/metahuman",
+  "logs": "T:/unreal/metahuman/logs",
+  "gpu_lock": "C:/Users/Kiha Ahn/code/dt-work/gpu.lock",
+  "chars": "T:/dt-work/chars",
+  "player": "cellist",
+  "mh_root": "/Game/MH"
+}
