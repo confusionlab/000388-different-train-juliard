@@ -1,0 +1,101 @@
+# Different Trains / Unreal: one entry point for export, build and render.
+#   powershell -File tools/unreal/dt.ps1 export  [-Work T:/dt-work/quartet3d/perf]     Blender: coach + players -> T:/unreal/src, audio, small textures
+#   powershell -File tools/unreal/dt.ps1 build   [-Stages import,materials,scene,sequences]
+#   powershell -File tools/unreal/dt.ps1 shaders                                        compile all materials (run after `build` when materials changed)
+#   powershell -File tools/unreal/dt.ps1 render  -Jobs "Warm:Default:still,Noir:Close:still,Warm:Default:clip" [-Quality review|final|pathtraced] [-Res 1920x1080] [-Detach]
+# Logs: T:/unreal/logs. Everything is resumable: rerun the same command.
+param(
+  [Parameter(Position = 0)][string]$Cmd = "build",
+  [string]$Stages = "import,materials,scene,sequences",
+  [string]$Work = "T:/dt-work/quartet3d/perf",
+  [string]$Jobs = "Warm:Default:still",
+  [string]$Quality = "review",
+  [string]$Res = "1920x1080",
+  [string]$Only = "",
+  [switch]$Detach
+)
+$ErrorActionPreference = "Stop"
+$here = (Split-Path -Parent $MyInvocation.MyCommand.Path) -replace '\\', '/'   # forward slashes: the commandlet unescapes "\t", "\0"
+$repo = Split-Path -Parent (Split-Path -Parent $here)
+$cfg = Get-Content "$here/dt_config.json" -Raw | ConvertFrom-Json
+$ue = Join-Path $cfg.engine "Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+$logs = "T:/unreal/logs"
+New-Item -ItemType Directory -Force $logs, $cfg.src, $cfg.renders | Out-Null
+function Run($exe, $argList, $log) {   # native call with stdout + stderr in a log (stderr text must not become a PowerShell error)
+  $q = ($argList | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$' -and $_ -notmatch '="') { '"' + $_ + '"' } else { $_ } }) -join ' '
+  $p = Start-Process -FilePath $exe -ArgumentList $q -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  return $p.ExitCode
+}
+function Note($s) { Add-Content -Encoding utf8 "T:/unreal/PROGRESS.md" ("- {0} {1}" -f (Get-Date -Format "MM-dd HH:mm"), $s) }
+
+if ($Cmd -eq "export") {
+  if ($Only -eq "" -or $Only -eq "coach") {
+    $rc = Run $cfg.blender @("--background", "--factory-startup", "--python", "$here/blender_export_coach.py", "--", "--out", "$($cfg.src)/coach") "$logs/export_coach.log"
+    if ($rc -ne 0) { throw "coach export failed, see $logs/export_coach.log" }
+  }
+  if ($Only -eq "" -or $Only -eq "players") {
+    $rc = Run $cfg.blender @("--background", "--factory-startup", "--python", "$here/blender_export_players.py", "--", "--work", $Work, "--out", "$($cfg.src)/players") "$logs/export_players.log"
+    if ($rc -ne 0) { throw "players export failed, see $logs/export_players.log" }
+    $audio = Join-Path $repo $cfg.audio_source
+    $seg = Join-Path $Work "seg/audio.wav"
+    New-Item -ItemType Directory -Force "$($cfg.src)/audio" | Out-Null
+    $in = $audio; if (($Work -notmatch "quartet3d/perf$") -and (Test-Path $seg)) { $in = $seg }
+    & ffmpeg -y -v error -i $in -ar 48000 -ac 2 -c:a pcm_s16le "$($cfg.src)/audio/quartet.wav"
+  }
+  if ($Only -eq "" -or $Only -eq "textures") { & $cfg.python "$here/prep_textures.py" --out "$($cfg.src)/gen" }
+  Note "export done ($Work)"
+}
+elseif ($Cmd -eq "build") {
+  $env:DT_STAGES = $Stages
+  $log = "$logs/build_ue.log"
+  Run $ue @($cfg.project, "-run=pythonscript", "-script=`"$here/ue_build.py`"", "-unattended", "-nullrhi", "-nosplash") $log | Out-Null
+  $tail = Get-Content $cfg.log -Tail 400 | Select-String "===|BUILD|FAILED|Traceback|Error" | Select-Object -Last 30
+  $tail | ForEach-Object { $_.Line }
+  Note "build stages $Stages : $((Get-Content $cfg.log -Tail 1))"
+}
+elseif ($Cmd -eq "shaders") {
+  # compile every material into the derived data cache (the -game render does not wait for shaders) and list materials that fail
+  Run $ue @($cfg.project, "-run=DerivedDataCache", "-fill", "-projectonly", "-unattended", "-nosplash") "$logs/ddc.log" | Out-Null
+  $bad = Select-String -Path "$logs/ddc.log" -Pattern "Failed to compile Material" -Context 0, 2 | Select-Object -First 10
+  if ($bad) { $bad | ForEach-Object { $_.Line; $_.Context.PostContext } } else { "all materials compiled" }
+  Note "shader cache filled"
+}
+elseif ($Cmd -eq "render") {
+  $env:DT_JOBS = $Jobs; $env:DT_QUALITY = $Quality; $env:DT_RES = $Res
+  Run $ue @($cfg.project, "-run=pythonscript", "-script=`"$here/ue_render_queue.py`"", "-unattended", "-nullrhi", "-nosplash") "$logs/render_queue.log" | Out-Null
+  $q = (Get-Content "$($cfg.src)/render_queue.txt" -Raw).Trim()
+  if (-not $q) { throw "no render queue written, see $logs/render_queue.log" }
+  $stamp = Get-Date -Format "MMdd_HHmmss"
+  $rx, $ry = $Res.Split("x")
+  $args = @("`"$($cfg.project)`"", "/Game/DT/Maps/DT_Main", "-game", "-MoviePipelineConfig=`"$q`"", "-windowed", "-resx=$rx", "-resy=$ry",
+            "-RenderOffscreen", "-unattended", "-nosplash", "-notexturestreaming", "-log", "-abslog=`"$logs/render_$stamp.log`"")
+  Note "render start: $Jobs ($Quality, $Res) -> log render_$stamp.log"
+  if ($Detach) {
+    Start-Process -FilePath $ue -ArgumentList $args -WindowStyle Hidden
+    "detached; log $logs/render_$stamp.log"
+  } else {
+    # hold the shared GPU lock while rendering (the capture / look-dev pipelines take the same lock)
+    $largs = @("`"$here/gpu_run.py`"", "`"$($cfg.gpu_lock)`"", "`"$ue`"") + $args
+    $p = Start-Process -FilePath $cfg.python -ArgumentList $largs -WindowStyle Hidden -PassThru -Wait
+    "render exit code $($p.ExitCode); log $logs/render_$stamp.log"
+    Note "render finished (exit $($p.ExitCode)): $Jobs"
+  }
+}
+elseif ($Cmd -eq "encode") {
+  # PNG frames of rendered clips -> H.264 with the matching piece of the audio:  dt.ps1 encode -Jobs "Warm:Default,Noir:Default" [-Quality review]
+  foreach ($j in $Jobs.Split(",")) {
+    $look, $cam = $j.Split(":")
+    $tag = ""; if ($Quality -ne "review") { $tag = "_$Quality" }
+    $dir = "$($cfg.renders)/$look/clip_$cam$tag"
+    $first = (Get-ChildItem $dir -Filter "*.png" | Sort-Object Name | Select-Object -First 1).Name
+    $n = [int]($first.Split(".")[-2])
+    $t = "{0:F4}" -f ($n * 1001 / 30000)
+    $count = (Get-ChildItem $dir -Filter "*.png").Count
+    $d = "{0:F4}" -f ($count * 1001 / 30000)
+    $out = "$($cfg.renders)/$look/${look}_${cam}_clip$tag.mp4"
+    & ffmpeg -y -v error -framerate 30000/1001 -start_number $n -i "$dir/SEQ_${look}_${cam}.%04d.png" -ss $t -t $d -i "$($cfg.src)/audio/quartet.wav" `
+      -c:v libx264 -crf 14 -preset slow -pix_fmt yuv420p -c:a aac -b:a 192k -shortest $out
+    "$out ($count frames)"
+  }
+}
+else { throw "unknown command $Cmd" }

@@ -1,0 +1,29 @@
+{
+  "_": "Paths and scene constants of the Unreal build (tools/unreal/*.py). Lengths in metres in the coach frame of the web scene (three.js: x along the coach, y up, z towards the quartet's windows) unless a key says cm.",
+  "project": "C:/Users/Kiha Ahn/Unreal/DifferentTrains/DifferentTrains.uproject",
+  "engine": "C:/Users/Kiha Ahn/Epic Games/UE_5.8",
+  "blender": "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe",
+  "python": "C:/Users/Kiha Ahn/code/dt-work/venv/Scripts/python.exe",
+  "src": "T:/unreal/src",
+  "gpu_lock": "C:/Users/Kiha Ahn/code/dt-work/gpu.lock",
+  "renders": "T:/unreal/renders",
+  "log": "T:/unreal/logs/build.log",
+  "coach_tex": "T:/dt-work/coach/tex",
+  "coach_tex_raw": "T:/dt-work/coach/tex_raw",
+  "quartet_json": "public/train/quartet3d/quartet.json",
+  "audio_source": "public/train/quartet3d/audio.m4a",
+  "players": ["cellist", "violin_left", "viola_right", "violin_right"],
+  "fps": [30000, 1001],
+  "anim_fps": 30,
+  "train_speed_mps": 21.0,
+  "cameras": {
+    "Default": { "pos": [0.95, 1.2, -0.42], "look": [0.95, 0.85, 1.0], "focal": 15.6, "fstop": 4.0, "focus": [0.9, 1.0, 0.75],
+                 "note": "the web default view: aisle, facing the quartet; three.js vertical fov 66 deg on a 36 x 20.25 mm gate" },
+    "Aisle":   { "pos": [2.42, 1.22, -0.16], "look": [0.95, 0.98, 0.80], "focal": 24.0, "fstop": 2.8, "focus": [1.37, 1.05, 0.63],
+                 "note": "three-quarter front view from the aisle, cellist nearest" },
+    "Close":   { "pos": [1.92, 1.12, -0.38], "look": [1.42, 1.08, 0.72], "focal": 50.0, "fstop": 2.0, "focus": [1.45, 1.12, 0.63],
+                 "note": "cellist close-up against the window, violinist behind her out of focus" }
+  },
+  "still_frame": 200,
+  "clip_range": [150, 300]
+}
