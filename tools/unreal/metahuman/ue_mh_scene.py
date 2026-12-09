@@ -1,6 +1,8 @@
 """Put the MetaHuman in the carriage (the coach, looks, cameras and master sequences come from tools/unreal/ue_build.py run in this project).
 
-  mh.ps1 ue_mh_scene.py [-Set "MH_FACE=1"]
+  mh.ps1 ue_mh_scene.py [-Set "MH_FACE=1;MH_SKIN=mh|photo;MH_HAT=1|0"]
+MH_SKIN picks the skin option (Option 1 MetaHuman skin = BP_MHC_<p>[_Hat], Option 2 photo = BP_MHC_<p>_Photo[_Hat], ue_dress.py);
+MH_HAT=1 (default) adds the pillbox hat, attached to the face's 'head' socket by an attach track in SEQ_MH_<player>.
 * DT_Main: actor MH_<player> (BP_MHC_<player>) at the player's seat, scale 1 (the retarget is already in scene size); the old character
   keeps playing its animation but only its instrument, strings and bow are drawn (body sections get an invisible material).
 * /Game/MH/Seq/SEQ_MH_<player>: body animation (A_<player>_body, 30 fps keys at 0.999 like the others) and the procedural face animation
@@ -10,6 +12,7 @@ import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unreal
 from mh_common import *
+import mh_dress
 
 LES = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
@@ -42,12 +45,14 @@ try:
     actors = {a.get_actor_label(): a for a in EAS.get_all_level_actors()}
     old = actors[PLAYER]
     label = "MH_" + PV
-    if label in actors:
-        EAS.destroy_actor(actors[label])
-    bp = unreal.load_asset(f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}")
-    mh = EAS.spawn_actor_from_object(bp, old.get_actor_location(), old.get_actor_rotation())
-    mh.set_actor_label(label)
+    for l in (label, label + "_hatmesh"):
+        if l in actors:
+            EAS.destroy_actor(actors[l])
+    skin, hat = os.environ.get("MH_SKIN", "mh"), os.environ.get("MH_HAT", "1") == "1"
+    mh, hat_actor = mh_dress.spawn(skin, old.get_actor_location(), old.get_actor_rotation(), hat=hat, label=label)
     mh.set_folder_path("Players")
+    if hat_actor:
+        hat_actor.set_folder_path("Players")
     comps = {c.get_name(): c for c in mh.get_components_by_class(unreal.SceneComponent)}
     body, face = comps["Body"], comps["Face"]
     for c in (body, face):
@@ -85,6 +90,9 @@ try:
             b.set_parent(ab)
         except Exception as e:
             log("set_parent:", e)
+    if hat:                                       # the hat follows the head (attach track to Face / 'head')
+        hat_actor = next(a for a in EAS.get_all_level_actors() if a.get_actor_label() == label + "_hatmesh")
+        mh_dress.attach_hat_in_sequence(seq, ab, hat_actor, n)
     anim = unreal.load_asset(f"{ROOT}/{PV}/anim/A_{PV}_body")
     tr = bb.add_track(unreal.MovieSceneSkeletalAnimationTrack)
     sec = tr.add_section(); sec.set_range(0, n)

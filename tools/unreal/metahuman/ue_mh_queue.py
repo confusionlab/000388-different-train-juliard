@@ -17,7 +17,7 @@ try:
         seq = f"/Game/DT/Seq/SEQ_{look}_{cam}"
         if quality == "pathtraced" and EAL.does_asset_exist(f"/Game/DT/Seq/SEQ_{look}_PT_{cam}"):
             seq = f"/Game/DT/Seq/SEQ_{look}_PT_{cam}"
-        tag = "" if quality == "review" else "_" + quality
+        tag = ("" if quality == "review" else "_" + quality) + ("_" + os.environ["MH_TAG"] if os.environ.get("MH_TAG") else "")
         if what == "still":
             fr = (dt["still_frame"], dt["still_frame"] + 1); d = "stills" + tag
         elif what == "clip":

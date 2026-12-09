@@ -32,8 +32,39 @@ def set_look(ch, s, look):
         setattr(q, k, v)
     q.show_top_underwear = False
     sk.skin = q
+    fr = sk.freckles                                  # MetaHuman freckles / regional accents (all synthesized, no baked light)
+    for k, v in look.get("freckles", {}).items():
+        setattr(fr, k, getattr(unreal.MetaHumanCharacterFrecklesMask, v) if k == "mask" else v)
+    sk.freckles = fr
+    ac = sk.accents
+    for region, props in look.get("accents", {}).items():
+        r = getattr(ac, region)
+        for k, v in props.items():
+            setattr(r, k, v)
+        setattr(ac, region, r)
+    sk.accents = ac
+    log("freckles", look.get("freckles"), "accents", look.get("accents"))
+    if look.get("texture_res"):                       # {"face_albedo": "RES4K", ...}: resolution of the texture sources Epic's service returns
+        tr = sk.desired_texture_sources_resolutions
+        for k, v in look["texture_res"].items():
+            setattr(tr, k, getattr(unreal.RequestTextureResolution, v))
+        sk.desired_texture_sources_resolutions = tr
     ch.preview_material_type = unreal.MetaHumanCharacterSkinPreviewMaterial.EDITABLE
     s.commit_skin_settings(ch, sk)
+    if look.get("makeup"):
+        mk = ch.makeup_settings
+        for part, props in look["makeup"].items():
+            m = getattr(mk, part)
+            for k, v in props.items():
+                if k == "type":
+                    v = getattr({"eyes": unreal.MetaHumanCharacterEyeMakeupType, "blush": unreal.MetaHumanCharacterBlushMakeupType,
+                                 "lips": unreal.MetaHumanCharacterLipsMakeupType}[part], v)
+                elif k == "color":
+                    v = unreal.LinearColor(*v)
+                setattr(m, k, v)
+            setattr(mk, part, m)
+        s.commit_makeup_settings(ch, mk)
+        log("makeup", look["makeup"])
     es = pre.eyes_settings if pre else ch.eyes_settings
     for side in ("eye_left", "eye_right"):
         e = getattr(es, side)

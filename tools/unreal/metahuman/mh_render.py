@@ -14,7 +14,7 @@ CVARS = {
               "r.Lumen.Reflections.DownsampleFactor": 1, "r.Lumen.TraceMeshSDFs": 0, "r.SSS.Quality": 1, "r.SSS.Burley.Quality": 1},
     "pathtraced": {"r.PathTracing.Denoiser": 1, "r.RayTracing.Culling": 0, "r.BloomQuality": 5, "r.MotionBlurQuality": 4},
 }
-HAIR = {"r.HairStrands.Enable": 1, "r.HairStrands.Strands": 1, "r.HairStrands.Cards": 0, "r.HairStrands.Meshes": 0, "r.HairStrands.SkyLighting.IntegrationType": 2,
+HAIR = {"r.HairStrands.Enable": 1, "r.HairStrands.Raytracing": 1, "r.HairStrands.Strands": 1, "r.HairStrands.Cards": 0, "r.HairStrands.Meshes": 0, "r.HairStrands.SkyLighting.IntegrationType": 2,
         "r.HairStrands.Visibility.MSAA.SamplePerPixel": 8, "r.SkeletalMeshLODBias": -10, "r.ForceLOD": 0, "foliage.ForceLOD": 0,
         "r.Streaming.FullyLoadUsedTextures": 1, "r.VT.MaxUploadsPerFrameInEditor": 512, "r.VT.MaxUploadsPerFrame": 512, "r.VT.MaxContinuousUpdatesPerFrame": 512, "r.VT.MaxAnisotropy": 16}
 TEMPORAL = {"review": 8, "final": 16, "pathtraced": 1}

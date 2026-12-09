@@ -11,19 +11,47 @@ import hair_params as HP
 W = "T:/unreal/metahuman"; H = f"{W}/hair"; TMP = f"{H}/tmp"
 z = np.load(f"{TMP}/strands.npz")
 pts, counts, group, width, guide = z["pts"], z["counts"], z["group"], z["width_cm"], z["guide"]
+# the groom was grown on cellist_B_mh_head.fbx; the final head (cellist_mh_head.fbx, after the body pass) is the same head moved rigidly.
+# HAIR_OFFSET_M = "dx,dy,dz" (Blender metres) moves the strands onto it. Final MHC_cellist: 0,-0.00342,0.02298 (measured on the joints).
+OFF = np.array([float(v) for v in os.environ.get("HAIR_OFFSET_M", "0,0,0").split(",")], np.float32)
+pts = pts + OFF
+# HAIR_REFIT = npz of the head that actually renders (bl_dump_head.py on the assembled face, body/cellist_built_face.fbx): the auto-rigged
+# build sits ~0.6 mm outside the head the groom was grown on, which buries the sleek scalp strands. Points near the scalp are pushed out along
+# the built head's normal: >= HAIR_CLEAR_MM (default 0.9) at the skin, fading to 0 at 12 mm (the bun keeps its shape); nothing stays inside.
+if os.environ.get("HAIR_REFIT"):
+    from scipy.spatial import cKDTree
+    hz = np.load(os.environ["HAIR_REFIT"]); hv, hn = hz["v"], hz["n"]
+    clr = float(os.environ.get("HAIR_CLEAR_MM", "0.9")) / 1000
+    dd, ii = cKDTree(hv).query(pts, k=4)
+    w = 1.0 / (dd + 1e-5); w /= w.sum(1, keepdims=True)
+    nrm = (hn[ii] * w[..., None]).sum(1); nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
+    sd = (((pts[:, None, :] - hv[ii]) * hn[ii]).sum(-1) * w).sum(1)                     # signed distance to the built skin (m)
+    t = np.clip((np.abs(sd) - 0.004) / 0.008, 0, 1); fade = 1 - t * t * (3 - 2 * t)
+    shift = np.maximum(clr * fade, 0.0004 - sd) * (dd[:, 0] < 0.02)
+    pts = (pts + nrm * shift[:, None]).astype(np.float32)
+    print("refit: points inside before %d, shifted %d, mean shift %.2f mm (near scalp)" % ((sd < 0).sum(), (shift > 1e-5).sum(), shift[shift > 1e-5].mean() * 1000))
 g = np.load(f"{TMP}/geo.npz")
 binf = f"{TMP}/strands.bin"
-with open(binf, "wb") as f:
-    f.write(np.array([len(counts), len(pts)], np.int32).tobytes())
-    f.write(counts.astype(np.int32).tobytes()); f.write(pts.astype(np.float32).tobytes()); f.write(width.astype(np.float32).tobytes())
-    f.write(group.astype(np.int32).tobytes()); f.write(guide.astype(np.int32).tobytes())
 exe = f"{H}/tools/hair_abc_write.exe"
-for out, mode in ((f"{H}/cellist_hair.abc", "m"), (f"{H}/cellist_hair_ue.abc", "ue")):
+
+
+def write(out, mode, keep_curve):
+    keep_pt = np.repeat(keep_curve, counts)
+    with open(binf, "wb") as f:
+        f.write(np.array([int(keep_curve.sum()), int(keep_pt.sum())], np.int32).tobytes())
+        f.write(counts[keep_curve].astype(np.int32).tobytes()); f.write(pts[keep_pt].astype(np.float32).tobytes()); f.write(width[keep_pt].astype(np.float32).tobytes())
+        f.write(group[keep_curve].astype(np.int32).tobytes()); f.write(guide[keep_curve].astype(np.int32).tobytes())
     r = subprocess.run([exe, binf, out, mode], capture_output=True, text=True)
     print(r.stdout.strip(), r.stderr.strip())
     if r.returncode:
         raise SystemExit("alembic writer failed")
-os.remove(binf)
+    os.remove(binf)
+
+
+allc = np.ones(len(counts), bool)
+write(f"{H}/cellist_hair.abc", "m", allc)
+write(f"{H}/cellist_hair_ue.abc", "ue", allc)
+write(f"{H}/cellist_hair_ue_hat.abc", "ue", group != 3)          # hat worn: without the flyaways rooted under the hat
 
 first = np.concatenate([[0], np.cumsum(counts)[:-1]])
 seg = np.linalg.norm(np.diff(pts, axis=0), axis=1); seg[first[1:] - 1] = 0
@@ -40,6 +68,7 @@ iou = json.load(open(f"{H}/qa/iou.json")) if os.path.exists(f"{H}/qa/iou.json") 
 info = {
     "files": {
         "cellist_hair.abc": "Alembic curves, Blender scene space of cellist_B_mh_head.fbx: metres, Z up, character faces -Y. Convert (x, -y, z) * 100 for Unreal.",
+        "cellist_hair_ue_hat.abc": "Unreal space like cellist_hair_ue.abc, without group 3 (for the hat-on look)",
         "cellist_hair_ue.abc": "the same groom already converted to Unreal space: centimetres, (x, -y, z) * 100. Import with rotation 0 / scale 1 (no conversion).",
         "cellist_hat.fbx": "pillbox hat + rose, one mesh 'cellist_hat', slots hat_felt / rose_fabric, same space as cellist_hair.abc (Blender FBX defaults).",
         "cellist_hat.blend": "the hat's source scene",
@@ -50,6 +79,7 @@ info = {
                                "groom_id": "per curve, int32, unique"},
                 "curve_schema_widths": "per vertex; metres in cellist_hair.abc, centimetres in cellist_hair_ue.abc",
                 "written_with": "tools/hair_abc_write.exe (Alembic 1.8.9 from UE 5.8 ThirdParty); Blender's exporter drops the groom_* attributes"},
+    "offset_m_applied": OFF.tolist(),
     "strands_total": int(len(counts)), "points_total": int(len(pts)), "groups": groups,
     "width_cm": {"root": HP.W_ROOT, "tip": HP.W_TIP, "fine_root": HP.W_FINE_ROOT, "fine_tip": HP.W_FINE_TIP,
                  "note": "groups 0/1 end hidden inside the bun and only taper to 0.0055; fine = baby hairs / wisps / flyaways",
