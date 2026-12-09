@@ -368,6 +368,19 @@ lights (the coach is lightmapped), so the players' materials are lit in the shad
 That is the plain shading of `quartet3d.js`. It is used with `?fx=0`, or when the look assets are missing. Otherwise the
 look module below replaces the players' materials (the matte, the clock, the humanizer and the corrector stay as they are).
 
+### Side by side with the footage (`src/train/sbs.js`)
+
+`train.html?sbs=1`, or the **Side by side** button, puts the source footage on the left and the 3D view on the right.
+The footage is `public/train/quartet3d/ref.mp4`: the same 1700 frames and 56.72 s the motion was captured from
+(GEM-X chunk 0, 94.0 to 150.7 s of 287_0880.MXF), at 1280x720 with a keyframe every 15 frames, about 9.5 MB.
+It is muted, and the 3D quartet's audio is the clock. It follows with a hard seek when it drifts more than 0.12 s,
+or on pause or scrub, and otherwise nudges playbackRate between 0.92 and 1.08. In headless Chrome the measured drift
+while playing is about 2 ms. The slider under the footage seeks both views. Turning it on switches to 3D mode and an
+aisle camera that shows all four players; orbit freely after that. It is hidden in VR.
+Rebuild the footage: `ffmpeg -i T:/dt-work/quartet3d/perf_long/gemx_tmp/src_000.mp4 -an -vf scale=1280:-2 -c:v libx264
+-preset slow -crf 24 -pix_fmt yuv420p -g 15 -movflags +faststart public/train/quartet3d/ref.mp4`.
+Check: `node .work/sbs_check.mjs`.
+
 ## Live corrector (`src/train/corrector.js`, `src/train/corrector_rigs.js`)
 
 The capture is good at *what* is played and at the body's motion, and bad at *how* the instruments are held (the

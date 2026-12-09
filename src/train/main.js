@@ -20,6 +20,7 @@ import { createCoach } from './coach.js';
 import { CORRECTOR_PARAMS } from './corrector.js';
 import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
+import { createSideBySide } from './sbs.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const $ = (s) => document.querySelector(s);
@@ -864,10 +865,25 @@ video.addEventListener('pause', sync);
 addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); togglePlay(); } });
 
 function resize() {
-  renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
+  if (renderer.xr.isPresenting) return;
+  const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;   // half the page in side-by-side
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
+// side by side: the source footage left, the 3D view right, on the 3D quartet's clock (src/train/sbs.js, ?sbs=1)
+const sbs = createSideBySide({ canvas, base: '/', getClock: () => (is3d() ? q3d.audio : null), onLayout: resize });
+function setSbs(on) {
+  if (on && params.quartet !== '3d') setQuartet('3d');
+  sbs.toggle(on);
+  if (on) {   // a wider view of all four players from the aisle, closer to the footage's framing (orbit freely after)
+    camera.position.set(2.45, 1.35, -0.3);
+    controls.target.set(1.0, 0.8, 0.9);
+    controls.update();
+  }
+  if ($('#sbs')) $('#sbs').textContent = sbs.enabled ? 'Side by side: on' : 'Side by side';
+}
+$('#sbs')?.addEventListener('click', () => setSbs(!sbs.enabled));
 addEventListener('resize', resize);
 
 // ------------------------------------------------------------------ loop
@@ -912,6 +928,7 @@ renderer.setAnimationLoop(() => {
   q3d.corrButton.visible = presenting && is3d();
   if (qlook) qlook.button.visible = presenting;
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
+  sbs.update(presenting);
   // the look: baked shadows on the coach take over from most of the matte's; the lens needs the scene's depth
   if (probePending && coachLoaded) { probePending = false; probe.ok = false; updateProbe(true); }
   qlook?.update(dt, { world, camera: presenting ? xrCam : camera, active: shade3d && q3d.group.visible });
@@ -929,7 +946,7 @@ renderer.setAnimationLoop(() => {
 // test hook
 window.__train = {
   params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
-  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media, look: qlook, setLook, scene,
+  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media, look: qlook, setLook, scene, sbs, setSbs,
   get loaded() { return coachLoaded; },
   get post() { return postOn; },
 };
@@ -939,6 +956,7 @@ sync();
 coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updateProbe(); qlook?.load().then(() => { qlook.patchCoach(world); qlook.addAtmosphere(world); probePending = qlook.preset !== 'warm'; }); }).catch((e) => console.error('coach load failed', e));
 loadPeople().then(applyLookVideo);
 if (params.quartet === '3d') setQuartet('3d');
+if (query.get('sbs') === '1') setSbs(true);
 initXR();
 $('#hint').innerHTML = isSecureContext
   ? 'Quest 3 / Vision Pro: press <b>Enter VR</b>. Trigger / pinch: play-pause (twice quickly, or on the floor switch: Video / 3D). Squeeze: recenter.'
