@@ -68,15 +68,16 @@ export const INSTRUMENTS = {
       scroll: [0, 0.5727, -0.02623], shoulder: [0.01, 0.045, -0.03172], body_center: [0, 0.1775, 0], end: [0, 0, 0] },
     strings: { nutSp: 5.5, bridgeSp: 11.3, bridgeR: 42, fbR: 42, fbLen: 270, names: ['G', 'D', 'A', 'E'] },
     bow: { hairFrog: [0, -0.006, -0.02083], hairTip: [0, 0.66002, -0.02069], tip: [0, 0.68202, -0.018], stickZ: 0.0015, screw: 0.075 },
-    // tilt of the bow about the strings (deg) for each single string, lowest first (frog on the treble side)
-    tilt: [-24, -8, 8, 24],
+    // tilt of the bow about the strings (deg) for each single string, lowest first (frog on the treble side);
+    // measured (EEP quartet, reference.json): G 29, D 8, A 9, E 27 deg from the instrument's plane
+    tilt: [-29, -8, 9, 27],
   },
   viola: {
     markers: { bridge_top: [0, 0.19017, 0.06669], chin: [-0.05313, 0.04851, 0.03465], grip_neck: [0, 0.50817, 0.00591], nut: [0, 0.56014, 0.00996],
       scroll: [0, 0.65333, -0.03189], shoulder: [0.01155, 0.05197, -0.03761], body_center: [0, 0.205, 0], end: [0, 0, 0] },
     strings: { nutSp: 6.35, bridgeSp: 13.05, bridgeR: 48.5, fbR: 48.5, fbLen: 312, names: ['C', 'G', 'D', 'A'] },
     bow: { hairFrog: [0, -0.006, -0.02182], hairTip: [0, 0.65382, -0.02163], tip: [0, 0.67582, -0.019], stickZ: 0.0015, screw: 0.078 },
-    tilt: [-24, -8, 8, 24],
+    tilt: [-27, -4, 10, 21],                // measured (EEP quartet viola): C 27, G 4, D 10, A 21 deg
   },
   cello: {
     markers: { bridge_top: [0, 0.682, 0.17811], chest: [0, 1.043, -0.07081], grip_neck: [0, 1.2673, 0.05054], nut: [0, 1.363, 0.05384],

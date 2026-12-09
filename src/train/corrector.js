@@ -47,11 +47,15 @@
 //   Params: c.params / exportParams() / importParams(obj) / reset() / set(key, value, scope) / get(key, scope).
 import * as THREE from 'three';
 import { RIGS, INSTRUMENTS } from './corrector_rigs.js';
+import { STROKE_PARAMS, buildStrokeTrack, sampleStroke, strokeStale, newStrokeSample } from './bowstroke.js';
 
 const D2R = Math.PI / 180;
 const NONE = Object.freeze({});
 const sstep = (x) => { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); };
+const quintic01 = (x) => { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * x * (x * (x * 6 - 15) + 10); };
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const REACH = 0.985;                // bow-stroke model: safety, the hand within this share of the arm's length (elbow never locks)
+const PRON_U = 12;                  // bow-stroke model: extra pronation onto the index from the middle of the bow to the tip, deg
 
 // ------------------------------------------------------------------------------------------------ parameters
 // groups: 'chin' (violin, viola) and 'cello'. def: value, or { chin, cello }; KIND_DEFAULTS refine per instrument.
@@ -99,8 +103,10 @@ export const CORRECTOR_PARAMS = [
   { key: 'keepOut', group: 'both', min: 0, max: 0.15, step: 0.005, def: 0.09, label: 'bow clearance to neighbours, m' },
   { key: 'chinSmooth', group: 'chin', min: 0, max: 0.3, step: 0.005, def: 0.12, label: 'jaw / body contact smoothing, s' },
   { key: 'smooth', group: 'both', min: 0, max: 0.3, step: 0.005, def: 0.08, label: 'instrument smoothing, s' },
+  // the bow-stroke model (bowstroke.js): the bow's travel and the bow arm from the capture's events
+  ...STROKE_PARAMS.map((p) => ({ ...p, group: 'both' })),
 ];
-const KIND_DEFAULTS = { viola: { instEl: 4, instRoll: 30, instAz: 40 }, violin: {}, cello: {} };
+const KIND_DEFAULTS = { viola: { instEl: 4, instRoll: 30, instAz: 40, crossTime: 0.233, vibRate: 6.0, vibWidth: 0.0054 }, violin: {}, cello: {} };
 export const CORRECTOR_KEYS = CORRECTOR_PARAMS.map((p) => p.key);
 function groupDefaults(group) {
   const o = {};
@@ -112,12 +118,15 @@ export function correctorDefaults() {
 }
 
 // ------------------------------------------------------------------------------------------------ the corrector
-export function createCorrector(drivers, userParams = {}) {
+// opts.strokes: public/train/quartet3d/strokes.json (bow-stroke events, tools/train3d/perf_strokes.py); without it the
+// bow follows the capture frame by frame (strokeModel has no effect)
+export function createCorrector(drivers, userParams = {}, opts = {}) {
+  const strokes = opts.strokes || null;
   const params = correctorDefaults();
   importInto(params, userParams);
   const fps = drivers?.fps || 30000 / 1001, N = drivers?.frames || 1700;
   const players = [];
-  const stats = { ms: 0, msAvg: 0, players: 0, fade: 1 };
+  const stats = { ms: 0, msAvg: 0, players: 0, fade: 1, reachFrames: 0 };
   let fade = params.enabled ? 1 : 0, lastSeg = -1e9;
 
   // scratch (no allocation per frame)
@@ -125,6 +134,7 @@ export function createCorrector(drivers, userParams = {}) {
   const Q = []; for (let i = 0; i < 16; i++) Q.push(new THREE.Quaternion());
   const M = []; for (let i = 0; i < 8; i++) M.push(new THREE.Matrix4());
   const S1 = new THREE.Vector3();
+  const MX = [new THREE.Matrix4(), new THREE.Matrix4()];
   const QI = new THREE.Quaternion();
   const ONE = new THREE.Vector3(1, 1, 1);
   const sample = (arr, f) => { if (!arr) return 0; const i = Math.min(Math.max(f, 0), arr.length - 1); const a = Math.floor(i), b = Math.min(a + 1, arr.length - 1); return arr[a] + (arr[b] - arr[a]) * (i - a); };
@@ -324,7 +334,7 @@ export function createCorrector(drivers, userParams = {}) {
       const fore = side === 'L' ? b.foreL : b.foreR;
       hands[side] = { hand: hb, fore, arm: side === 'L' ? b.armL : b.armR, qHandF, fingers, iPos: ch.index[0].position.clone(), mPos: ch.middle[0].position.clone(),
         la: fore.position.length(), lf: hb.position.length(), twistAx: hb.position.clone().normalize(), pole: new THREE.Vector3(), poleOk: false,
-        W: new THREE.Vector3(), qT: new THREE.Quaternion(), capP: new THREE.Vector3(), capQ: new THREE.Quaternion(), wc: new THREE.Vector3(),
+        W: new THREE.Vector3(), qT: new THREE.Quaternion(), capP: new THREE.Vector3(), capQ: new THREE.Quaternion(), capE: new THREE.Vector3(), capS: new THREE.Vector3(), wc: new THREE.Vector3(),
         tgt: [0, 1, 2, 3, 4].map(() => new THREE.Vector3()), list: Object.values(fingers), thumbLen: fingers.thumb.pos[1].length() + fingers.thumb.pos[2].length() + fingers.thumb.pos[3].length() };
     }
     // instrument and bow: meshes, markers and strings in the bone's frame
@@ -446,7 +456,7 @@ export function createCorrector(drivers, userParams = {}) {
       inst: { mesh: instMesh, rel: relI, relInv: relI.clone().invert(), mk, strings, neck, yFbEnd, strLen, bodyPts, neckPts, backPts, backAt, I, hf, d: kind === 'cello' ? 1 : -1, tilt: I.tilt }, skin, near, nearW,
       bow: { mesh: bowMesh, rel: relB, relInv: relB.clone().invert(), ...bow },
       ws: 1, keep: [], saved: [], dirty: false,
-      state: { init: false, footInit: false, footOff: [new THREE.Vector3(), new THREE.Vector3()], up: 1, upInit: false, on: 1, onInit: false, knee: [0, 0], acc: new THREE.Vector3(), blk: new THREE.Vector3(), M0: new THREE.Matrix4(), accInit: false, Mf: new THREE.Matrix4(), pF: new THREE.Vector3(), qF: new THREE.Quaternion(), pos: 1, posFrom: 1, posT0: -1, lastSeg: -1, vibPh: 0, hPos: 0 },
+      state: { init: false, footInit: false, footOff: [new THREE.Vector3(), new THREE.Vector3()], up: 1, upInit: false, on: 1, onInit: false, knee: [0, 0], acc: new THREE.Vector3(), blk: new THREE.Vector3(), M0: new THREE.Matrix4(), accInit: false, Mf: new THREE.Matrix4(), WA: new THREE.Vector3(), girdDir: new THREE.Vector3(1, 0, 0), gird: 0, shift: 0, scale: 1, pF: new THREE.Vector3(), qF: new THREE.Quaternion(), pos: 1, posFrom: 1, posT0: -1, lastSeg: -1, vibPh: 0, hPos: 0 },
       P: {}, base: { footP: [new THREE.Vector3(), new THREE.Vector3()], footQ: [new THREE.Quaternion(), new THREE.Quaternion()], kneeP: [new THREE.Vector3(), new THREE.Vector3()], ok: false },
       cap: { inst: new THREE.Matrix4(), bow: new THREE.Matrix4(), s: 1.5, u: 0.5, sp: 0.4, stop: 0, posD: 0, up: 1, on: 0 },
       out: { inst: new THREE.Matrix4(), bow: new THREE.Matrix4(), w: 0, up: 0, J: new THREE.Vector3(), T: new THREE.Vector3(), s: 1.5, u: 0.5, sp: 0.4, stop: 0, pos: 1, lift: 0, headDeg: 0, stopStr: 1, contact: new THREE.Vector3() },
@@ -458,6 +468,11 @@ export function createCorrector(drivers, userParams = {}) {
     pl.saved = writes.map((bone) => ({ bone, q: new THREE.Quaternion(), p: new THREE.Vector3() }));
     pl.ws = new THREE.Vector3().setFromMatrixColumn(root.matrixWorld, 0).length();
     kindDefaults(pl, userParams?.[group]);
+    // bow-stroke model: events of this player, the track built from them (rebuilt when one of its parameters changes)
+    pl.ev = strokes?.players?.[name] || null; pl.stroke = null; pl.SS = newStrokeSample();
+    pl.seed = pl.d?.seed || players.length + 1;
+    if (pl.ev) { resolveParams(pl); buildStroke(pl); }
+    pl.rb = info.clip ? restBowTrack(info.clip, b.bow.name) : null;
     players.push(pl);
     return pl;
   }
@@ -481,6 +496,35 @@ export function createCorrector(drivers, userParams = {}) {
       worldP(pl.base.kneeP[0], b.kneeL); worldP(pl.base.kneeP[1], b.kneeR);
       pl.base.ok = true;
     }
+  }
+  // the clip's own bow track (key per frame, local to the root), raw and smoothed zero-phase (sigma 6 frames): off the
+  // string the model takes the smoothed one, so a bow going to rest or coming back from it never snaps
+  function restBowTrack(clip, boneName) {
+    const tp = clip.tracks.find((t) => t.name === boneName + '.position'), tq = clip.tracks.find((t) => t.name === boneName + '.quaternion');
+    if (!tp || !tq || tp.times.length !== tq.times.length) return null;
+    const n = tp.times.length, P0 = Float32Array.from(tp.values), Q0 = Float32Array.from(tq.values);
+    for (let i = 1; i < n; i++) {                                   // one hemisphere
+      const d = Q0[4 * i] * Q0[4 * i - 4] + Q0[4 * i + 1] * Q0[4 * i - 3] + Q0[4 * i + 2] * Q0[4 * i - 2] + Q0[4 * i + 3] * Q0[4 * i - 1];
+      if (d < 0) for (let k = 0; k < 4; k++) Q0[4 * i + k] = -Q0[4 * i + k];
+    }
+    const sm = (src, w) => {
+      const out = new Float32Array(src.length), sg = 6, r = 18, wt = [];
+      let ws = 0; for (let k = -r; k <= r; k++) { const v = Math.exp(-0.5 * (k / sg) ** 2); wt.push(v); ws += v; }
+      for (let i = 0; i < n; i++) for (let c = 0; c < w; c++) { let acc = 0; for (let k = -r; k <= r; k++) acc += wt[k + r] * src[w * clamp(i + k, 0, n - 1) + c]; out[w * i + c] = acc / ws; }
+      if (w === 4) for (let i = 0; i < n; i++) { const l = Math.hypot(out[4 * i], out[4 * i + 1], out[4 * i + 2], out[4 * i + 3]) || 1; for (let c = 0; c < 4; c++) out[4 * i + c] /= l; }
+      return out;
+    };
+    return { n, t0: tp.times[0], dtk: n > 1 ? (tp.times[n - 1] - tp.times[0]) / (n - 1) : 1, P0, Q0, P1: sm(P0, 3), Q1: sm(Q0, 4) };
+  }
+  // local matrix of a track pair at key position k (linear / normalised-linear between keys)
+  function trackM(out, Pa, Qa, k, n) {
+    const i = clamp(Math.floor(k), 0, n - 1), j = Math.min(i + 1, n - 1), f = clamp(k - i, 0, 1);
+    V[44].set(Pa[3 * i] + (Pa[3 * j] - Pa[3 * i]) * f, Pa[3 * i + 1] + (Pa[3 * j + 1] - Pa[3 * i + 1]) * f, Pa[3 * i + 2] + (Pa[3 * j + 2] - Pa[3 * i + 2]) * f);
+    Q[12].set(Qa[4 * i] + (Qa[4 * j] - Qa[4 * i]) * f, Qa[4 * i + 1] + (Qa[4 * j + 1] - Qa[4 * i + 1]) * f, Qa[4 * i + 2] + (Qa[4 * j + 2] - Qa[4 * i + 2]) * f, Qa[4 * i + 3] + (Qa[4 * j + 3] - Qa[4 * i + 3]) * f).normalize();
+    return out.compose(V[44], Q[12], ONE);
+  }
+  function buildStroke(pl) {
+    pl.stroke = buildStrokeTrack(pl.ev, pl.P, { fps, frames: N, hairLen: pl.bow.hairLen, level: drivers?.level || null, seed: pl.seed, kind: pl.kind });
   }
   function resolveParams(pl) {
     const grp = params[pl.group], own = params.players[pl.name] || NONE;
@@ -517,7 +561,7 @@ export function createCorrector(drivers, userParams = {}) {
   }
   const NK = { hwN: 0, hwF: 0, lo: 0, hi: 0 };
   // tilt of the bow about the strings for string coordinate s (deg), and the inverse
-  function tiltOf(pl, s) { const T = pl.inst.tilt, i = clamp(Math.floor(s), 0, 2), f = clamp(s - i, 0, 1); return T[i] + (T[i + 1] - T[i]) * f; }
+  function tiltOf(pl, s) { const T = pl.inst.tilt, i = clamp(Math.floor(s), 0, 2), f = clamp(s - i, -0.5, 1.5); return T[i] + (T[i + 1] - T[i]) * f; }   // linear past the outer strings
   function sOfTilt(pl, th) {
     const T = pl.inst.tilt, dir = T[3] > T[0] ? 1 : -1, x = th * dir;
     if (x <= T[0] * dir) return clamp((x - T[0] * dir) / ((T[1] - T[0]) * dir), -0.4, 0);
@@ -603,9 +647,18 @@ export function createCorrector(drivers, userParams = {}) {
       const rel = Q[7].copy(qF2).invert().multiply(qT);
       const ax = twist.axis;
       const proj = rel.x * ax.x + rel.y * ax.y + rel.z * ax.z;
-      const tw = Q[8].set(ax.x * proj, ax.y * proj, ax.z * proj, rel.w);
-      const l = Math.sqrt(tw.x * tw.x + tw.y * tw.y + tw.z * tw.z + tw.w * tw.w);
-      if (l > 1e-6) { tw.x /= l; tw.y /= l; tw.z /= l; tw.w /= l; qF2.multiply(QI.identity().slerp(tw, twist.share)); }
+      if (twist.st) {
+        // the twist angle kept continuous from frame to frame (no 360-degree flip when the hand turns far, e.g. while
+        // the bow lands from or lifts to a rest): the forearm takes its share of the unwrapped angle
+        let ang = 2 * Math.atan2(proj, rel.w);
+        if (twist.st.tw !== undefined && !twist.st.seekNow) { while (ang - twist.st.tw > Math.PI) ang -= 2 * Math.PI; while (ang - twist.st.tw < -Math.PI) ang += 2 * Math.PI; }
+        twist.st.tw = ang;
+        qF2.multiply(Q[8].setFromAxisAngle(ax, ang * twist.share));
+      } else {
+        const tw = Q[8].set(ax.x * proj, ax.y * proj, ax.z * proj, rel.w);
+        const l = Math.sqrt(tw.x * tw.x + tw.y * tw.y + tw.z * tw.z + tw.w * tw.w);
+        if (l > 1e-6) { tw.x /= l; tw.y /= l; tw.z /= l; tw.w /= l; qF2.multiply(QI.identity().slerp(tw, twist.share)); }
+      }
     }
     upper.quaternion.copy(qP).invert().multiply(qA2);
     lower.quaternion.copy(qA2).invert().multiply(qF2);
@@ -908,7 +961,7 @@ export function createCorrector(drivers, userParams = {}) {
   }
 
   // the bow on the string: hair at fraction u on string s at the sounding point; returns the bow bone world matrix
-  function lockedBow(pl, P, Mi, s, u, sp, out) {
+  function lockedBow(pl, P, Mi, s, u, sp, out, sIncl = s) {
     const ws = pl.ws, I = pl.inst;
     const by = I.I.markers.bridge_top[1];
     const y = by + sp * (I.yFbEnd - by);
@@ -918,15 +971,15 @@ export function createCorrector(drivers, userParams = {}) {
     const t = V[1].copy(I.strings[i0].B).sub(I.strings[i0].N).normalize();
     const xp = V[2].set(1, 0, 0); xp.addScaledVector(t, -xp.dot(t)).normalize();
     const nc = V[3].crossVectors(t, xp);
-    const th = tiltOf(pl, s) * D2R;
+    const th = tiltOf(pl, clamp(sIncl, -0.4, 3.4)) * D2R;    // the inclination may wander / overshoot past the string
     const a = V[4].copy(xp).multiplyScalar(I.d * Math.cos(th)).addScaledVector(nc, Math.sin(th)).normalize();
     const np = V[5].copy(nc).addScaledVector(a, -nc.dot(a)).normalize();
     if (P.bowSkew) { Q[0].setFromAxisAngle(np, P.bowSkew * D2R); a.applyQuaternion(Q[0]); }
-    const tilt = P.stickTilt * D2R;
+    const tilt = (P.stickTilt + pl.SS.tilt * (pl.state.mdl || 0)) * D2R;
     const ub = V[6].copy(np).multiplyScalar(Math.cos(tilt)).addScaledVector(t, -Math.sin(tilt)).normalize();
     // to world (instrument mesh rotation)
     Mi.decompose(V[7], Q[1], V[8]);
-    const cw = V[9].copy(c).applyMatrix4(Mi).addScaledVector(V[10].copy(np).applyQuaternion(Q[1]), 0.0004 * ws);
+    const cw = V[9].copy(c).applyMatrix4(Mi).addScaledVector(V[10].copy(np).applyQuaternion(Q[1]), (pl.state.mdl > 0 ? 0.0002 : 0.0004) * ws);
     a.applyQuaternion(Q[1]); ub.applyQuaternion(Q[1]);
     const zb = V[11].copy(a).negate();
     const xb = V[12].crossVectors(ub, zb);
@@ -1003,13 +1056,18 @@ export function createCorrector(drivers, userParams = {}) {
       }
     }
     if (want !== st.pos) { st.posFrom = st.hPos || PS[st.pos - 1]; st.pos = want; st.posT0 = seg; }
-    const shiftDur = pl.group === 'cello' ? 0.2 : 0.14;
-    const ts = st.posT0 < 0 ? 1 : sstep((seg - st.posT0) / shiftDur);
+    // shifts: the model a minimum-jerk S with the measured 10-90 % time (`shiftTime`; 10-90 % is 0.52 of a quintic)
+    const shiftDur = (st.mdl || 0) > 0 ? P.shiftTime / 0.52 : pl.group === 'cello' ? 0.2 : 0.14;
+    const ts = st.posT0 < 0 ? 1 : (st.mdl || 0) > 0 ? quintic01((seg - st.posT0) / shiftDur) : sstep((seg - st.posT0) / shiftDur);
     const n1 = (st.posFrom || PS[st.pos - 1]) + (PS[st.pos - 1] - (st.posFrom || PS[st.pos - 1])) * ts;
     st.hPos = n1; o.pos = st.pos;
-    // string the left hand stops: the bowed one (nearest whole string)
+    // string the left hand stops: the bowed one (nearest whole string); with the bow-stroke model the stopping finger
+    // and the string come from the events (eased placements, fingers cross with the bow, a little ahead)
+    const mdl = st.mdl || 0, SS = pl.SS;
     const sStr = clamp(Math.round(o.s), 0, 3); o.stopStr = sStr;
-    const stop = C.on > 0.3 ? C.stop : 0; o.stop = stop;
+    const sFing = mdl > 0 ? clamp(sStr + (clamp(SS.sFing, 0, 3) - sStr) * mdl, 0, 3) : sStr;
+    const stop = mdl > 0 ? ((o.on ?? C.on) > 0.3 ? SS.stop : 0) : C.on > 0.3 ? C.stop : 0; o.stop = stop;
+    const onW = mdl > 0 ? sstep(((o.on ?? 1) - 0.2) / 0.5) : 1;
     // the frame at the neck (world): a towards the scroll, x treble, n top
     Mi.decompose(V[0], Q[0], V[1]);
     const ax = V[2].set(0, 0, -1).applyQuaternion(Q[0]), xw = V[3].set(1, 0, 0).applyQuaternion(Q[0]), nw = V[4].set(0, 1, 0).applyQuaternion(Q[0]);
@@ -1037,15 +1095,19 @@ export function createCorrector(drivers, userParams = {}) {
     // vibrato: the hand rocks along the neck (the stopping fingertip stays)
     const vib = (pl.d ? sample(pl.d.vib, seg * fps) : 0) * (stop ? 1 : 0);
     st.vibPh += dt * 2 * Math.PI * (pl.group === 'cello' ? 5.3 : 5.9);
-    mcpW.addScaledVector(ax, Math.sin(st.vibPh) * P.vibrato * vib * ws);
+    // the model: the bow-stroke track's vibrato (measured rate, width, onset, fade; metres of hand travel along the
+    // string, the stopping fingertip stays)
+    mcpW.addScaledVector(ax, (1 - mdl) * Math.sin(st.vibPh) * vib * P.vibrato * ws + mdl * SS.vib * SS.fdn[0] * onW * ws);
     const W = H.W.copy(mcpW).sub(V[9].copy(H.iPos).multiplyScalar(ws).applyQuaternion(qHand));
     H.qT.copy(qHand);
     // fingertip targets: stopping finger and those below it on the string, the others hovering; thumb opposite 1..2
     for (let k = 0; k < 4; k++) {
-      const yk = alongOfSemi(pl, n1 + SM[k]) + 0.006 * (pl.group === 'cello' ? 1.6 : 1);     // just behind the note
-      const sp = stringPoint(V[10], pl, sStr, yk);
+      let yk = alongOfSemi(pl, n1 + SM[k]) + 0.006 * (pl.group === 'cello' ? 1.6 : 1);     // just behind the note
+      if (mdl > 0) yk += SS.vib * SS.fdn[k] * onW * mdl;                                // vibrato: the stopping pad rolls along the string
+      const sp = stringPoint(V[10], pl, sFing, yk);
       const down = stop && k + 1 <= stop;
-      const lift = down ? 0.0045 : 0.0045 + P.lhHover / ws;
+      let lift = down ? 0.0045 : 0.0045 + P.lhHover / ws;
+      if (mdl > 0) lift += (0.0045 + (1 - SS.fdn[k] * onW) * P.lhHover / ws - lift) * mdl;
       tgt[k].copy(sp).add(V[11].set(0, lift, 0)).applyMatrix4(Mi);
     }
     const yTh = alongOfSemi(pl, n1 + SM[1] * P.lhThumb) + 0.004;
@@ -1083,18 +1145,54 @@ export function createCorrector(drivers, userParams = {}) {
   const holdSpec = {                          // [along (towards the tip +), far side (+), down (towards the palm, +)] metres
     thumb: [-0.004, -0.008, 0.007], middle: [0.003, 0.011, 0.001], ring: [-0.013, 0.011, -0.002], index: [0.036, 0.004, -0.009], pinky: [-0.034, -0.002, -0.011],
   };
-  function bowHold(pl, P, Mb) {
-    const H = pl.hands.R, ws = pl.ws, tgt = H.tgt;
+  // the bow's frog -> tip axis in the world from its bone matrix
+  function bowAxis(out, Mb, pl) {
+    return out.set(0, 0, -1).transformDirection(M[2].multiplyMatrices(Mb, pl.bow.rel));
+  }
+  // the elbow's share of the bow's travel by bow position (reference.json bow_arm.joint_share_by_bow_position, R_Elbow_FE:
+  // 0.05 / 0.13 / 0.29 / 0.50 in the bins centred at 0.3 / 0.5 / 0.7 / 0.9 of the hair), piecewise cubic
+  const ES_U = [0, 0.3, 0.5, 0.7, 0.9, 1.0], ES_V = [0.03, 0.05, 0.13, 0.29, 0.5, 0.56];
+  function elbowShare(u) {
+    u = clamp(u, 0, 1);
+    let i = 0; while (i < ES_U.length - 2 && u > ES_U[i + 1]) i++;
+    const x = sstep((u - ES_U[i]) / (ES_U[i + 1] - ES_U[i]));
+    return ES_V[i] + (ES_V[i + 1] - ES_V[i]) * x;
+  }
+  // elbow of a two-bone arm (shoulder S, wrist W, lengths, pole direction) without writing bones
+  function elbowAt(S, W, la, lf, pole, out) {
+    const d = V[30].copy(W).sub(S); const dist = d.length(); d.multiplyScalar(1 / Math.max(dist, 1e-6));
+    const L = clamp(dist, Math.abs(la - lf) + 1e-3, (la + lf) * 0.999);
+    const p = V[31].copy(pole).addScaledVector(d, -pole.dot(d)); if (p.lengthSq() < 1e-10) p.set(0, -1, 0); p.normalize();
+    const a = (la * la - lf * lf + L * L) / (2 * L), h = Math.sqrt(Math.max(la * la - a * a, 0));
+    return out.copy(S).addScaledVector(d, a).addScaledVector(p, h);
+  }
+  // bow hold. mdl > 0 (the bow-stroke model): pronation follows the bow region, the arm leads the stick at bow changes
+  // (the hand turns about the fingers on the stick: wrist and fingers absorb the turn), the elbow follows the smoothed,
+  // anticipated string level, and the arm splits the stroke (lower half from the upper arm, upper half from the forearm)
+  function bowHold(pl, P, Mb, mdl = 0, WA = null, fin = false) {
+    const H = pl.hands.R, ws = pl.ws, tgt = H.tgt, SS = pl.SS, uB = pl.out.uB ?? pl.out.u;
     const Mm = M[2].multiplyMatrices(Mb, pl.bow.rel);
     Mm.decompose(V[0], Q[0], V[1]);
     const A = V[2].set(0, 0, -1).applyQuaternion(Q[0]);                       // frog -> tip
     const ub = V[3].set(0, 1, 0).applyQuaternion(Q[0]);                       // hair -> stick
     const stick0 = V[4].set(0, pl.bow.stickY, 0).applyMatrix4(Mm);            // thumb position on the stick
     const c = pl.group === 'cello' ? 0.35 : 1.0;
-    const D = V[5].copy(UPw).negate().addScaledVector(ub, -c); D.addScaledVector(A, -D.dot(A)).normalize();   // palm faces the stick
+    const D = V[5].copy(UPw).negate().addScaledVector(ub, -c); D.addScaledVector(A, -D.dot(A));
+    if (mdl > 0) {
+      // a bow standing up (a rest) leaves "down" along the stick: then the palm faces the stick from where the
+      // capture's hand is (carried with the bow), so the hold never flips
+      const dl = D.length(), wq = 1 - sstep((dl - 0.15) / 0.35);
+      if (wq > 0) {
+        MX[0].copy(pl.cap.bow).invert().premultiply(Mb);
+        const cw = V[29].copy(H.capP).applyMatrix4(MX[0]);
+        const D2 = cw.sub(stick0).negate(); D2.addScaledVector(A, -D2.dot(A));
+        if (D2.lengthSq() > 1e-10) D.multiplyScalar(1 - wq).addScaledVector(D2.normalize(), wq * Math.max(dl, 0.3));
+      }
+    }
+    D.normalize();                                                            // palm faces the stick
     const F = V[6].crossVectors(D, A);                                        // fingers' side (far)
-    // hand frame: fingers slanted towards the tip, pronated onto the index
-    const k = P.bowSlant * D2R, r = P.bowPronate * D2R;
+    // hand frame: fingers slanted towards the tip, pronated onto the index (more towards the tip with the model)
+    const k = P.bowSlant * D2R, r = (P.bowPronate + mdl * PRON_U * (uB - 0.5)) * D2R;
     const f = V[7].copy(F).multiplyScalar(Math.cos(k)).addScaledVector(A, Math.sin(k));
     const a = V[8].copy(A).multiplyScalar(Math.cos(k)).addScaledVector(F, -Math.sin(k));
     Q[1].setFromAxisAngle(a, r); f.applyQuaternion(Q[1]);
@@ -1118,9 +1216,94 @@ export function createCorrector(drivers, userParams = {}) {
     }
     // elbow: in the plane of the stroke, below the stick, out to the side
     const pole = H.pole;
-    pole.copy(ub).negate().addScaledVector(LFw, -0.5).addScaledVector(UPw, -0.4 + 0.5 * P.rhElbow);
+    let ue = ub;
+    if (mdl > 0) {
+      // the arm's plane from the string level the elbow follows (smoothed, `crossLead` ahead), not the bow's own tilt
+      // the arm's plane from the instrument at the middle string level; the elbow's height per string is set below
+      ue = V[32].copy(bowUpAt(pl, P, 1.5, V[33])).lerp(ub, 1 - mdl).normalize();
+    }
+    pole.copy(ue).negate().addScaledVector(LFw, -0.5).addScaledVector(UPw, -0.4 + 0.5 * P.rhElbow);
     if (pl.group === 'cello') pole.addScaledVector(FWw, -0.5);
     pole.normalize();
+    if (mdl > 0) {
+      const on = clamp(pl.out.on ?? 1, 0, 1);
+      (H.W0 ||= new THREE.Vector3()).copy(H.W);                                // the wrist where the stick puts it
+      if (WA) {                                      // fast crossings (see the right-hand block): the hand turns about the
+        const k = clamp(P.wristCross, 0, 1) * mdl * on;   // middle finger's contact, the wrist towards the arm-level place
+        const piv = tgt[1], r0 = V[34].copy(H.W).sub(piv), len = r0.length();
+        const r1 = V[35].copy(H.W).lerp(WA, k).sub(piv).setLength(len);
+        Q[4].setFromUnitVectors(r0.multiplyScalar(1 / len), r1.multiplyScalar(1 / len));
+        H.qT.premultiply(Q[4]); H.W.copy(piv).addScaledVector(r1, len);
+      }
+      // follow-through: the arm is where the stroke will be `handLead` later; the fingers stay on the stick, so the hand
+      // turns about the middle finger's contact and the wrist travels by the difference (soft limit 1.5 cm)
+      const lim = 0.015 * ws;
+      const dRaw = mdl * on * P.wristFlex * SS.hl * pl.bow.hairLen * ws;
+      const dl = lim * Math.tanh(dRaw / lim);
+      if (Math.abs(dl) > 1e-6) {
+        const piv = tgt[1], r0 = V[34].copy(H.W).sub(piv), len = r0.length();
+        const r1 = V[35].copy(r0).addScaledVector(A, -dl).setLength(len);
+        Q[4].setFromUnitVectors(r0.multiplyScalar(1 / len), r1.multiplyScalar(1 / len));
+        H.qT.premultiply(Q[4]);
+        H.W.copy(piv).addScaledVector(r1, len);
+      }
+      // the arm's share by bow position, a gradual crossfade (measured, violin section leaders): the elbow takes
+      // 0.05 / 0.13 / 0.29 / 0.50 of the bow's travel frog -> tip, the upper arm the rest. The elbow target travels with
+      // the wrist by (1 - share) about its place at the middle of the bow; it leads the stick by `elbowLead` (the hand by
+      // `handLead`: proximal before distal) and sits `elbowString` higher per lower string
+      if (P.armSplit > 0 && on > 0.01) {
+        const S = worldP(V[36], H.arm), la = H.la * ws, lf = H.lf * ws, Lh = pl.bow.hairLen * ws;
+        const Wm = V[37].copy(H.W0).addScaledVector(A, (uB - 0.5) * Lh);
+        const Em = elbowAt(S, Wm, la, lf, pole, V[38]);
+        const uEl = uB + (SS.uE - SS.u);
+        const kap = 1 - elbowShare(uEl);
+        const Et = V[39].copy(H.W0).addScaledVector(A, -(uEl - uB) * Lh).sub(Wm).multiplyScalar(kap).add(Em);
+        const dd = V[30].copy(H.W).sub(S).normalize();
+        const pe = V[31].copy(Et).sub(S); pe.addScaledVector(dd, -pe.dot(dd));
+        const pb = V[32].copy(pole).addScaledVector(dd, -pole.dot(dd));
+        // only where the target elbow is well off the shoulder-wrist line (else its direction is ill-conditioned)
+        const cond = sstep((pe.length() / Math.max(lf, 1e-4) - 0.2) / 0.3);
+        if (cond > 0 && pb.lengthSq() > 1e-10) { pe.normalize(); pb.normalize(); pole.copy(pb.lerp(pe, P.armSplit * mdl * cond * on)).normalize(); }
+      }
+      // elbow height follows the string level (`elbowString` per string, higher for the lower strings; the level is
+      // smoothed and `crossLead` ahead): the arm turns about the shoulder-wrist line until its elbow is that much higher
+      if (P.elbowString > 0) {
+        const S = worldP(V[36], H.arm), la = H.la * ws, lf = H.lf * ws;
+        const dv = V[30].copy(H.W).sub(S); const dist = dv.length(); dv.multiplyScalar(1 / Math.max(dist, 1e-6));
+        const L = clamp(dist, Math.abs(la - lf) + 1e-3, (la + lf) * 0.999), a0 = (la * la - lf * lf + L * L) / (2 * L), r = Math.sqrt(Math.max(la * la - a0 * a0, 0));
+        const pp = V[31].copy(pole).addScaledVector(dv, -pole.dot(dv));
+        if (pp.lengthSq() > 1e-10 && r > 0.02 * ws) {
+          pp.normalize();
+          const qq = V[32].crossVectors(dv, pp), pu = pp.dot(UPw), qu = qq.dot(UPw);
+          // on the elbow's circle its height is R cos(theta - phi) (theta: turn of the pole from pp towards qq): solve for
+          // the height change; of the two roots take the nearer one, the outward one (away from the body) when they tie
+          const R = Math.hypot(pu, qu), dh = P.elbowString * ws * (1.5 - clamp(SS.sArm, -0.5, 3.5)) * mdl * on;
+          let th = 0;
+          if (R > 0.05 && Math.abs(dh) > 1e-5) {
+            const phi = Math.atan2(qu, pu), cp = clamp(Math.cos(phi) + dh / (r * R), -1, 1), ac = Math.acos(cp);
+            const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x));
+            const t1 = wrap(phi + ac), t2 = wrap(phi - ac), out = -qq.dot(LFw);          // the arm's outward side: the player's right
+            const st = pl.state, prev = st.elbTh;
+            if (prev === undefined || st.seekNow) th = Math.abs(Math.abs(t1) - Math.abs(t2)) < 0.3 ? (Math.sign(t1) === Math.sign(out) ? t1 : t2) : Math.abs(t1) < Math.abs(t2) ? t1 : t2;
+            else th = Math.abs(t1 - prev) < Math.abs(t2 - prev) ? t1 : t2;              // the root nearest last frame's: continuous
+            th = clamp(th, -0.8, 0.8);
+          }
+          if (fin) pl.state.elbTh = th;
+          pole.copy(pp).multiplyScalar(Math.cos(th)).addScaledVector(qq, Math.sin(th));
+        }
+      }
+    }
+  }
+  // the stick-side normal of a bow on string level s (world): the arm's plane for the elbow
+  function bowUpAt(pl, P, s, out) {
+    const I = pl.inst, i0 = clamp(Math.round(s), 0, 3);
+    const t = V[40].copy(I.strings[i0].B).sub(I.strings[i0].N).normalize();
+    const xp = V[41].set(1, 0, 0); xp.addScaledVector(t, -xp.dot(t)).normalize();
+    const nc = V[42].crossVectors(t, xp);
+    const th = tiltOf(pl, s) * D2R;
+    const a = V[43].copy(xp).multiplyScalar(I.d * Math.cos(th)).addScaledVector(nc, Math.sin(th)).normalize();
+    out.copy(nc).addScaledVector(a, -nc.dot(a)).normalize();
+    return out.transformDirection(M[0]);           // M[0]: the instrument mesh's world matrix during update()
   }
   const HOLD_FINGERS = [['index', 1, 0.2, 0], ['middle', 1, 0.5, 1], ['ring', 1, 0.5, 1], ['pinky', 2, 1, 2]];   // finger, effector segment, t, last joint
   function solveFingersR(pl, P, w) {
@@ -1217,14 +1400,29 @@ export function createCorrector(drivers, userParams = {}) {
       b.hips.updateMatrixWorld(true); b.instrument.updateMatrixWorld(true); b.bow.updateMatrixWorld(true);
       for (const s of SIDES) {                    // the capture's hands and fingers (for blends)
         const H = pl.hands[s];
-        worldP(H.capP, H.hand); worldQ(H.capQ, H.hand);
+        worldP(H.capP, H.hand); worldQ(H.capQ, H.hand); worldP(H.capE, H.fore); worldP(H.capS, H.arm);
         const FL = H.list; for (let i = 0; i < FL.length; i++) { const fz = FL[i]; for (let j = 0; j < 3; j++) fz.cap[j].copy(fz.bones[j].quaternion); }
       }
       PT('pre');
       analyse(pl, f);
       const C = pl.cap;
-      o.s = C.s; o.u = C.u;
-      o.sp = clamp(P.soundPoint + (C.sp - P.soundPoint) * P.spFollow, 0.06, 0.94);
+      // bow-stroke model (bowstroke.js): stroke, string, on-string weight, sounding point from the capture's events
+      // (zero-phase tracks built once), blended with the capture's per-frame values by `strokeModel`
+      let mdl = 0; const SS = pl.SS;
+      if (pl.ev && P.strokeModel > 0) {
+        if (strokeStale(pl.stroke, P)) buildStroke(pl);
+        sampleStroke(pl.stroke, f, P, SS);
+        mdl = clamp(P.strokeModel, 0, 1);
+      }
+      st.mdl = mdl;
+      // the contact stays on its string; the bow's inclination (s) lives around it. A bow touches a string over about a
+      // third of the angle to the next one each side, so the contact sits on the nearest string and only passes over
+      // in the middle third of a crossing (quick alternations rock the bow about the double stop, each string touched)
+      const sc0 = Math.floor(SS.sC), scf = SS.sC - sc0;
+      o.s = C.s + (sc0 + sstep((scf - 0.35) / 0.3) - C.s) * mdl; o.sIncl = C.s + (SS.s - C.s) * mdl; o.u = C.u + (SS.u - C.u) * mdl;
+      if (!st.spInit || seek) { st.spC = C.sp; st.spInit = true; } else st.spC += (C.sp - st.spC) * (1 - Math.exp(-dt / 0.6));
+      const spCap = C.sp + (st.spC - C.sp) * mdl;                 // the model takes only the capture's slow trend
+      o.sp = clamp(P.soundPoint + SS.sp * mdl + (spCap - P.soundPoint) * P.spFollow, 0.06, 0.94);
       if (!st.upInit || seek) { st.up = C.up; st.upInit = true; } else st.up += (C.up - st.up) * (1 - Math.exp(-dt / 0.35));
       C.up = st.up;
       const w = wAll * C.up;                      // instrument held as it should be
@@ -1325,17 +1523,68 @@ export function createCorrector(drivers, userParams = {}) {
       PT('chin');
       // bow: on the string (locked), or the capture's (re-anchored to the moved instrument), blended by `on`
       if (!st.onInit || seek) { st.on = C.on; st.onInit = true; } else st.on += (C.on - st.on) * (1 - Math.exp(-dt / 0.05));   // bow lifts: no single-frame jumps
-      const on = st.on;
+      const on = st.on + (SS.on - st.on) * mdl;                  // the model: eased landings and lifts from the play runs
+      o.on = on;
       M[4].copy(C.inst).invert();
       const D = M[5].multiplyMatrices(Mout, M[4]);                 // instrument delta
       const Mbc = M[6].copy(C.bow);                                // off the string: where the capture's hand has it
+      if (mdl > 0 && pl.rb) {
+        // the model: the clip's bow smoothed zero-phase (the humanizer's live offset kept: C.bow * raw^-1 * smoothed)
+        const rb = pl.rb, k = (segSeconds * (fps / 30) - rb.t0) / rb.dtk;
+        trackM(MX[1], rb.P1, rb.Q1, k, rb.n); trackM(MX[0], rb.P0, rb.Q0, k, rb.n);
+        MX[1].premultiply(MX[0].invert());
+        Mbc.multiply(MX[0].copy(MX[1]));
+        if (mdl < 1) blendM(Mbc, C.bow, M[6], mdl);
+      }
       const wBow = wAll * clamp(on, 0, 1) * (pl.group === 'chin' ? C.up : 1);
-      let Mbl = lockedBow(pl, P, Mi, o.s, o.u, o.sp, M[7]);
+      o.uB = o.u;
+      let Mbl = lockedBow(pl, P, Mi, o.s, o.u, o.sp, M[7], o.sIncl);
       let Mb = blendM(o.bow, Mbc, Mbl, wBow);
       // out of the arm's reach (towards the tip): the bow slides along itself (the hair stays on the string), so the
       // frog comes back within reach; continuous in the pose, so no pops
       o.uOff = 0;
-      if (wAll > 0.001) {
+      if (wAll > 0.001 && mdl > 0) {
+        // the model: the stroke within what the arm reaches (`REACH` of its length): as u grows the hand travels with the
+        // frog along -A, so the reachable band of u is between a quadratic's roots
+        const HR0 = pl.hands.R;
+        // the keep-out (below) turns the bow about its contact: reckon the reach with the turned bow, else a turn can
+        // carry the frog out of reach after the fact (the elbow snapping straight at string crossings near a neighbour)
+        keepOutBow(pl, P, Mb, on > 0.5 ? o.contact : V[17].setFromMatrixPosition(Mb), players);
+        bowHold(pl, P, Mb, 0);
+        const A = bowAxis(V[25], Mb, pl);
+        const Sh = worldP(V[21], HR0.arm);
+        // reach: REACH of the arm, less what the follow-through may add
+        const L = pl.bow.hairLen * pl.ws, Rr = ((HR0.la + HR0.lf) * REACH - 0.015 * P.wristFlex * mdl) * pl.ws;
+        // with anthropometric arms (tools/train3d/arm_lengthen.py) the captured strokes are within reach: no girdle reach,
+        // no region shift, no shortened strokes. A soft safety limit stays (the elbow never locks straight); it should
+        // seldom act (o.uOff, `stats.reachFrames`).
+        // natural scapular protraction towards the tip (bow position driven, not reach driven): the shoulder comes
+        // towards the hand by up to `scapula` in the upper half
+        const scapD = P.scapula * pl.ws * sstep((o.u - 0.45) / 0.5) * mdl * wBow;
+        if (scapD > 1e-5) Sh.addScaledVector(V[23].copy(HR0.W).sub(Sh).normalize(), scapD);
+        st.scapD = scapD;
+        const c = V[22].copy(HR0.W).sub(Sh);
+        const cA = c.dot(A), disc = cA * cA - c.lengthSq() + Rr * Rr, sq = disc > 0 ? Math.sqrt(disc) : 0;
+        const uMax = disc > 0 ? o.u + (cA + sq) / L : 2, uMin = disc > 0 ? o.u + (cA - sq) / L : -1;
+        // the limit itself wobbles with the keep-out turn and the bow's tilt: low-passed (a safety needs no zero lag)
+        if (!st.lmInit || seek) { st.uMaxS = uMax; st.uMinS = uMin; st.lmInit = true; }
+        else { const kk = 1 - Math.exp(-dt / 0.1); st.uMaxS += (Math.min(uMax, 2) - st.uMaxS) * kk; st.uMinS += (Math.max(uMin, -1) - st.uMinS) * kk; }
+        o.uMax = uMax; o.uMin = uMin; o.dPerp = Math.sqrt(Math.max(c.lengthSq() - cA * cA, 0)) / pl.ws; o.uNear = o.u + cA / L; o.reachR = Rr / pl.ws;
+        const k = 0.02;
+        let uE = o.u;
+        { const m = st.uMaxS, z = (uE - m) / k; uE = z > 30 ? m : uE - k * Math.log1p(Math.exp(z)); }    // soft minimum (tip end)
+        { const m = st.uMinS, z = (m - uE) / k; uE = z > 30 ? m : uE + k * Math.log1p(Math.exp(z)); }    // soft maximum (frog end)
+        if (o.u - uE > 0.01 || uE - o.u > 0.01) stats.reachFrames++;
+        o.uOff = (o.u - uE) * wBow;
+        o.uB = clamp(o.u - o.uOff, 0.02, 0.98);
+        if (o.uOff > 1e-5) { Mbl = lockedBow(pl, P, Mi, o.s, o.uB, o.sp, M[7], o.sIncl); Mb = blendM(o.bow, Mbc, Mbl, wBow); }
+        // off the string (the capture's bow) and still out of reach: the bow comes nearer as a whole
+        if (wBow < 1) {
+          bowHold(pl, P, Mb, 0);
+          const toS = V[22].copy(Sh).sub(HR0.W), need = toS.length(), reach = (HR0.la + HR0.lf) * pl.ws * 0.975;
+          if (need > reach) { const kk = (need - reach) * (1 - wBow) / need; Mb.premultiply(M[2].makeTranslation(toS.x * kk, toS.y * kk, toS.z * kk)); }
+        }
+      } else if (wAll > 0.001) {
         const HR0 = pl.hands.R;
         bowHold(pl, P, Mb);
         const Sh = worldP(V[21], HR0.arm), toS = V[22].copy(Sh).sub(HR0.W);
@@ -1387,15 +1636,32 @@ export function createCorrector(drivers, userParams = {}) {
       // right hand on the bow
       const HR = pl.hands.R;
       if (wAll > 0.001) {
-        bowHold(pl, P, Mb);
+        // fast string crossings: the wrist stays where a bow at the smoothed string level would put it; the hand turns
+        // about the fingers' contact to reach the real stick (wrist and fingers take `wristCross` of the crossing)
+        let WA = null;
+        if (mdl > 0 && P.wristCross > 0 && wBow > 0.01 && Math.abs(pl.SS.sHand - o.s) > 0.005) {
+          V[17].copy(o.contact);
+          const MbA = lockedBow(pl, P, Mi, clamp(pl.SS.sHand, 0, 3), o.uB, o.sp, MX[1]);
+          o.contact.copy(V[17]);
+          if (wBow < 1) blendM(MbA, Mbc, MbA, wBow);
+          bowHold(pl, P, MbA, 0);
+          WA = st.WA.copy(HR.W);
+        }
+        bowHold(pl, P, Mb, mdl, WA, true);
         const Mbr = M[2].copy(Mb).multiply(M[3].copy(C.bow).invert());   // the capture's hand carried by the bow's move
         const cp = V[18].copy(HR.capP).applyMatrix4(Mbr);
         Mbr.decompose(V[19], Q[6], V[20]);
         const cq = Q[7].copy(Q[6]).multiply(HR.capQ);
         HR.W.lerpVectors(cp, HR.W, wAll); HR.qT.copy(cq.slerp(HR.qT, wAll));
-        // still out of reach: the shoulder girdle reaches (the collarbone turns the shoulder towards the wrist, <= 5 cm)
+        // the scapula (bow block): the collarbone turns the shoulder towards the wrist by st.scapD
+        if (mdl > 0 && st.scapD > 1e-5) {
+          const Sh = worldP(V[21], HR.arm), cs = worldP(V[23], b.clavR), lever = V[24].copy(Sh).sub(cs), ll = lever.length();
+          const dir = V[26].copy(HR.W).sub(Sh).normalize(), ax = V[25].crossVectors(lever, dir), al = ax.length();
+          if (ll > 1e-4 && al > 1e-8) rotateBone(b.clavR, Q[8].setFromAxisAngle(ax.multiplyScalar(1 / al), Math.asin(clamp(st.scapD * al / ll / ll, 0, 0.5))));
+        }
+        // a last resort if the wrist is still out of reach: the collarbone turns the shoulder towards the wrist (<= 5 cm)
         {
-          const Sh = worldP(V[21], HR.arm), d = V[22].copy(HR.W).sub(Sh), dl = d.length(), reach = (HR.la + HR.lf) * pl.ws * 0.985;
+          const Sh = worldP(V[21], HR.arm), d = V[22].copy(HR.W).sub(Sh), dl = d.length(), reach = (HR.la + HR.lf) * pl.ws * (mdl > 0 ? 0.998 : 0.985);
           if (dl > reach) {
             const cs = worldP(V[23], b.clavR), lever = V[24].copy(Sh).sub(cs), ll = lever.length();
             const mv = Math.min(dl - reach, 0.05 * pl.ws);
@@ -1403,7 +1669,7 @@ export function createCorrector(drivers, userParams = {}) {
             if (ll > 1e-4 && al > 1e-8) rotateBone(b.clavR, Q[8].setFromAxisAngle(ax.multiplyScalar(1 / al), Math.asin(clamp(mv / ll, 0, 0.6))));
           }
         }
-        twoBone(HR.arm, HR.fore, HR.hand, HR.la * pl.ws, HR.lf * pl.ws, HR.W, HR.pole, HR.qT, { axis: HR.twistAx, share: 0.5 }, HR.wc);
+        twoBone(HR.arm, HR.fore, HR.hand, HR.la * pl.ws, HR.lf * pl.ws, HR.W, HR.pole, HR.qT, mdl > 0 ? (HR.twistM ||= { axis: HR.twistAx, share: 0.5, st }) : { axis: HR.twistAx, share: 0.5 }, HR.wc);
         solveFingersR(pl, P, wAll);
       }
       PT('rhand');

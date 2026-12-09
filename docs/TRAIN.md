@@ -195,10 +195,15 @@ synthesised from the sound any more. It comes in three layers (clip, then the tw
 3. **Live corrector** (`src/train/corrector.js`, last): *how the instruments are held* is no longer taken from the
    capture. Every frame, after the humanizer (and with Humanize Off or Baked as well), the corrector places the
    instrument from body anchors, closes the jaw onto the chinrest, puts the left hand on the neck and the right hand on
-   the frog, locks the bow hair onto the played string and plants the feet, by logic. What the capture still decides:
-   which string, where along the bow, bow direction and changes, on / off the string, the hand's position along the
-   neck, body sway, cues and breaths. See **Live corrector** below. The humanizer's own contact closing (above) still
+   the frog, locks the bow hair onto the played string and plants the feet, by logic. The bow's travel and the bow
+   arm come from its **bow-stroke model**: the capture gives only the *events* (bow changes with their place on the
+   hair, which string and when it changes, on / off the string, the stopping finger), the motion between them is
+   synthesised smooth and zero-lag. What the capture still decides frame by frame: the hand's position along the neck,
+   body sway, cues and breaths. See **Live corrector** below. The humanizer's own contact closing (above) still
    runs, but the corrector overrides the holds; with **Corrector: Off** the picture is clip + humanizer as before.
+
+The alternative to all three layers is the **procedural** mode (`?anim=procedural`, **Animation: Procedural**): every
+joint synthesised live from the capture's events, nothing played back; see **Procedural playing** below.
 
 **Segment and clock.** The captured segment is 94.0 to 150.7 s of take `287_0880` (56.7 s, 1700 frames; the players start
 at about 94 s): the first 1700 frames, one GEM-X run, of a 94 to 160 s cut (`T:\dt-work\quartet3d\perf_long`). The
@@ -423,16 +428,20 @@ contact. Off → on and on → off fade over 0.35 s.
   hysteresis and 0.14 / 0.2 s eased shifts (or fixed: `lhPosition`); hand frame from the neck (fingers up the treble side,
   `lhPitch` 24 / 6 deg towards the scroll, `lhLean` 14 / 34 deg over the fingerboard); violin and viola: the index base
   against the treble edge of the neck, the thumb pad on the bass side opposite fingers 1-2 (`lhThumb` 0.5); cello: the
-  knuckles 2.4 cm above the fingerboard at the A edge (`lhKnuckleX/Y`), thumb behind the neck. The stopping finger (the
-  capture's nearest fingertip to a string) and those below it on the bowed string at their notes, the others hovering
-  `lhHover` 9 mm; fingers by hinge CCD (warm-started), last joint never flat; wrist straightened `lhWrist` 0.6; elbow
-  under the instrument (violin, viola) or out (cello); vibrato on held notes from the drivers' `vib` track.
-* *Bow.* Hair on the played string (from the capture's bow tilt) at the capture's place along the hair, at the sounding
-  point (`soundPoint` 0.4 between bridge and fingerboard end, `spFollow` 0.5 of the capture's), square to the string
-  (`bowSkew` 0), stick tilted to the fingerboard (`stickTilt` 12 / 8 deg). Off the string: the capture's bow where the
-  capture's hand holds it; the on-string weight is smoothed 50 ms. Out of the arm's reach the bow slides along itself
-  (hair stays on the string) and the shoulder girdle reaches up to 5 cm. Keep-out against the neighbours' head, neck and
-  shoulder spheres (`keepOut` 9 cm): the bow turns about its contact point.
+  knuckles 2.4 cm above the fingerboard at the A edge (`lhKnuckleX/Y`), thumb behind the neck. The stopping finger (from
+  the bow-stroke model's events: one per note, changing at the bow changes) and those below it on the bowed string at
+  their notes, the others hovering `lhHover` 9 mm; each finger lands in 50 ms just before its note and lifts as it ends
+  (eased down weights, no per-frame toggling), and the fingers cross to the next string with the bow, 30 ms ahead;
+  fingers by hinge CCD (warm-started), last joint never flat; wrist straightened `lhWrist` 0.6; elbow under the
+  instrument (violin, viola) or out (cello); vibrato on held notes from the drivers' `vib` track (which already holds
+  the oscillation; the old path multiplied it by a second sine, a beat with a 12 Hz part).
+* *Bow.* Hair on the played string at the place along the hair and the string level given by the **bow-stroke model**
+  (below), at the sounding point (`soundPoint` 0.4 between bridge and fingerboard end, plus the model's drift, plus
+  `spFollow` 0.5 of the capture's slow trend), square to the string (`bowSkew` 0), stick tilted to the fingerboard
+  (`stickTilt` 12 / 8 deg, plus a slow wander). Off the string: the clip's own bow, smoothed zero-phase, where the
+  capture's hand holds it. Keep-out against the neighbours' head, neck and shoulder spheres (`keepOut` 9 cm): the bow
+  turns about its contact point. (`strokeModel` 0 gives the old behaviour: string, place and on-string weight from the
+  capture frame by frame, the on-string weight smoothed 50 ms, the bow sliding along itself when out of reach.)
 * *Bow hold.* Hand frame from the bow (palm to the stick, fingers slanted `bowSlant` 32 deg towards the tip, pronated
   `bowPronate` 14 deg onto the index); the middle knuckle `bowKnuckle` 3 cm above the stick, nearer (>= `bowKnuckleMin`
   1.5 cm) if the bent thumb could not reach under the frog; thumb tip under the stick at the frog, middle and ring fingers
@@ -441,9 +450,132 @@ contact. Off → on and on → off fade over 0.35 s.
 * *Everyone.* Hips stay where clip and humanizer put them; feet planted (leg IK to the clip's feet).
 * *Rests.* Violin / viola down (end button > 14 cm below the left collarbone, or steeper than ~45 deg in the capture):
   the instrument and left hand blend back to the capture (weight smoothed 0.35 s). In this segment only the viola's first
-  second is such a rest; the violins stay up (as in the footage). Bow rests (off the string) blend to the capture's bow.
+  second is such a rest; the violins stay up (as in the footage). Bow rests (off the string): see the bow-stroke model.
 * *Smoothing.* Instrument target `smooth` 80 ms (reset on a seek > 0.5 s), jaw / body contact offset `chinSmooth` 120 ms;
   the head follows the smoothed instrument exactly.
+
+**Arms (round 3).** The Meshy / Mixamo rigs came with upper arms 25 to 43 % short of human proportions (forearms
+about right), so the bow arm could not reach the bow: round 2 compensated with shortened strokes, a frog-biased bow
+region and an extra shoulder reach. Now the arms are lengthened **at the source**, so web and Unreal stay one:
+`tools/train3d/arm_lengthen.py` (Blender) derives `<character>_arms.glb` from each original (`quartet3d_assets.json`:
+`character_src` -> `character`, `arms` = fractions of the stature). The upper arm (shoulder joint to elbow) and forearm
+(elbow to wrist) get their lengths on both sides; the mesh follows by the skin-weighted blend of its bones' moves (the
+upper arm stretches along its axis, the forearm is carried and stretches, hand and fingers are only carried, every other
+bone stays), so skinning stays clean, weights, mesh / material / image names, UVs and vertex order are unchanged (the
+look's baked maps key on UVs, the solver's seated corrective on vertex order). Fractions: Winter's mean is 0.186 / 0.146
+of the stature; the players use **0.195 / 0.153** (about one SD above the mean), because with the mean the violins'
+upper-half strokes and the cellist's bow, which hangs 0.48 m below the line of her shoulder, sat at the edge of reach.
+Lengths (rig units before the 0.95 scene scale; upper / fore, both sides the same): cellist 0.322 / 0.252 (stature
+1.65; were 0.21-0.23 / 0.22-0.23), violin_left 0.349 / 0.274 (1.79), viola_right 0.334 / 0.262 (1.71), violin_right
+0.357 / 0.280 (1.83). Hands and fingers are unchanged in size. The solve (its arm IK, the seated corrective), the GLBs
+and the `*_anim.blend` files the Unreal export reads are all regenerated from these characters (commands below); the
+bow solve and the events are unchanged by it. The short-arm state is kept in `T:/dt-work/quartet3d/perf_long/backup_r2_shortarms/`.
+Rest poses before / after: `T:/dt-work/quartet3d/arms/rest_before_after.png`.
+
+**Bow-stroke model** (`src/train/bowstroke.js`, events in `public/train/quartet3d/strokes.json`), calibrated to real
+string-player motion capture (`T:\dt-work\mocap_ref\`: `reference.json`, `REPORT.md`; EEP quartet bowing, violin section
+leaders, mdw cellists). The captured stroke curve is noisy frame to frame; the corrector takes only the capture's
+*events* and synthesises the motion between them, with the whole performance known (zero-phase: nothing lags the footage):
+
+* *Events* (offline, `tools/train3d/perf_strokes.py`, 25 KB): from `solve_raw/<player>.npz`. Bow changes are the turning
+  points of the stroke position, found with hysteresis (1.2 % of the hair) and timed to the sub-frame by a parabola through
+  the extreme; a stroke shorter than 1.6 frames covering less than 3 % of the hair is merged away with its turn; play runs
+  with gaps under 6 frames filled, runs under 6 frames dropped; strings median-filtered, one-frame runs merged, a string
+  change within 1.5 frames of a bow change moved onto it; the solve's stopping finger per note. `uMap` converts the
+  solve's stroke position to the corrector's hair fraction (fitted against the corrector's own reading of the clip,
+  `node .work/corr_capdump.mjs`, then `perf_strokes.py --calib .work/corr/capdump.json`; without `--calib` the previous
+  map is kept). Turns against the solve's own bow changes: median 0.2 to 0.3 frames, p90 under 0.5 frames.
+* *Stroke* (u, built once at load, 4 samples per frame; rebuilt when one of its parameters changes): through every
+  turning point at its time and place. Inside a stroke the **measured speed template** (short strokes: a sine-like swell;
+  sustained ones: a fast rise, a plateau, a swell before the end; blended by duration between 0.3 and 0.75 s), sharpened
+  by `strokeSharp` 1.6 towards the real peak / mean speed (~1.7). At a turn the speed passes through zero at a
+  **constant acceleration** `bowAccel` (10 m/s² violin and viola, 5 cello; raised only where a stroke is too short
+  for it): the bow holds its speed until shortly before the change, then reverses in a short steep ramp. A 8 ms Gaussian
+  (`strokeSmooth`) on the result.
+* *Strings*: each crossing a Gaussian-CDF step with the **measured 10-90 % time** `crossTime` (violin 204, viola 233,
+  cello 271 ms), varied by tempo (quicker in quick passages) and by its own context within +-`crossVar` 25 %; a crossing
+  that falls on a bow change (64-74 % in the real data; here every string change within 1.5 frames of one) is centred
+  `crossBefore` before it (violin / viola 32 ms +-35 %, cello 70 ms). Quick alternations overlap: the bow rocks about
+  the double stop instead of snapping from string to string. The **contact** stays on its string (a bow touches a string
+  over about a third of the angle to the next one each side: the contact sits on the nearest string and passes over only
+  in the middle third of a crossing); the **inclination** lives around it: a lead-in towards the next string
+  (`crossRide` 12 %), an overshoot that settles (`crossOvershoot` 8 %), a slow wander of the bow plane (`levelLife` 2.2
+  deg, 0.12-1.1 Hz) and an arm-weight sag over long strokes (`armSag`). Never exactly constant (inclination SD within a
+  single string 0.7-1.6 deg, round 2: 0.0-0.1), never jittery. Bow inclination per string from the real data: violin
+  G 29, D 8, A 9, E 27 deg, viola C 27, G 4, D 10, A 21 deg from the instrument's plane (`corrector_rigs.js`).
+* *Stick tilt*: wander (`tiltVar`), more tilt at the frog than at the tip (`tiltBow` 6 deg over the bow), flatter when
+  loud (`tiltDyn` 3 deg).
+* *Elbow height*: follows the string level smoothed over `armLevel` 0.15 s (quick alternations are left to wrist and
+  fingers) and `crossLead` ahead (violin / viola 15 ms, cello 70 ms); the pole of the arm IK comes from the instrument at
+  the middle level, then the arm turns about its shoulder-wrist line until the elbow is `elbowString` higher per lower
+  string (solved on the elbow's circle: R cos(theta - phi); the root nearest last frame's, the outward one at a seek).
+  Measured elbow step per string (elbow height above the shoulder regressed on string level and bow position): violin_left
+  73 mm, violin_right 41, viola 32, cellist 35 (real: violin 74 [29-165], cello 49 [27-104]); the bow geometry alone
+  gives the violins and the viola their step, the cellist needs the gain (`elbowString` cello 0.2; alone her geometry
+  gives -50 mm, the elbow lower on the C string).
+* *Arm*: the elbow's share of the bow's travel is a gradual crossfade by bow position (measured: 0.05 / 0.13 / 0.29 / 0.50
+  frog -> tip; `armSplit` 1): the elbow target travels with the wrist by (1 - share) about its place at the middle of the
+  bow. The elbow target leads the stick by `elbowLead` (violin / viola 0, cello 55 ms), the hand by `handLead` (30 / 25
+  ms; proximal before distal): the hand is where the stroke will be `handLead` later, the fingers stay on the stick, so
+  the hand turns about the middle finger's contact and the wrist and fingers absorb the turn (`wristFlex` 0.6, at most
+  1.5 cm). Fast crossings: the wrist takes `wristCross` 35 % (the hand placed from a bow at the smoothed level). Pronation
+  onto the index grows towards the tip (12 deg over the upper half). The shoulder blade protracts towards the tip
+  (`scapula` 1 cm, driven by bow position, not by reach). The forearm's share of the hand's twist is kept continuous
+  from frame to frame (no 360-degree flip while the bow lands from or lifts to a rest).
+* *Reach*: with the longer arms there are no workarounds any more (no girdle reach, no region shift, no shortened
+  strokes); a soft safety limit at 98.5 % of the arm stays (low-passed 0.1 s). On the string it acts on 20 of 1484 viola
+  frames and none of the others'. The top 20 % of the bow is played where the capture plays it (violin_right 235 frames,
+  violin_left 156, cellist 32, viola 14).
+* *Sounding point*: towards the bridge on slow, loud strokes (`spDrift` 0.12), a slow wander.
+* *Rests*: the bow lands over `restIn` 0.36 s (on the string when the first note starts) and lifts over `restOut` 0.3 s
+  (min-jerk); off the string the clip's own bow track smoothed zero-phase (sigma 6 frames), with the humanizer's live
+  offset kept; a bow standing up leaves "down" along the stick, so the palm then faces the stick from where the capture's
+  hand is.
+* *Left hand*: stopping finger and string from the events (eased placements, 50 ms, just before the note; fingers cross
+  with the bow, 30 ms ahead). **Vibrato** per stopped note of 0.3 s or more, on the measured share of notes by length
+  (violin 47 / 67 / 71 %, viola 25 / 58 / 44 %, cello 17 / 46 / 55 % for 0.3-0.5 / 0.5-1 / 1+ s; `vibShare`), rate
+  `vibRate` (violin 5.7, viola 6.0, cello 5.5 Hz) +-6 % per note and +-10 % within it, width `vibWidth` peak-to-peak
+  (6 / 5.4 / 7.6 mm of travel along the string) +-15 % per note and +-22 % within it, half width after 30-95 ms, full by a
+  quarter of the note, faded to 35 % over its last fifth; the stopping pad rolls with it, the hand follows. Measured on
+  the 30 fps series: 5.4-6.0 Hz, 4.7-8.6 mm peak-to-peak; 6-20 % of the playing frames (few notes in this piece last
+  0.3 s). **Shifts**: a minimum-jerk S with the measured 10-90 % time `shiftTime` 140 ms.
+* *Humanizer*: its bow-arm layers (scapula reach and lift, hand lag, the instrument's kick) read driver tracks smoothed
+  zero-phase at load (below 6 Hz; `?hz_bowLF=0` restores the raw tracks).
+* `strokeModel` 1 (0 = the round-1 per-frame behaviour; `?corr_strokeModel=0&hz_bowLF=0`). Without `strokes.json` the
+  corrector runs as before.
+
+*Motion metrics* (all 1700 frames, `.work/corr/motion_metrics.json`, `motion_table.md`, `bow_curves_<player>.png`;
+`node .work/corr_motion.mjs <tag> [query]` records a series, `.work/corr_motion_metrics.py before after`,
+`.work/corr_motion_playing.py before after` (playing stretches only), `.work/corr_cross_plot.py a b` (crossings:
+`cross_<player>.png`, `cross_stats.json`); against the real reference: `bash /t/dt-work/mocap_ref/scripts/run_all.sh
+<series.json ...>` -> `T:\dt-work\mocap_ref\ours_vs_real.md`). ">6 Hz" = RMS of the part above 6 Hz; joints as rotation
+paths (upper arm vs chest, forearm vs upper arm, hand vs forearm). Round 1 = the corrector before the model
+(`series_before`), round 2 = `series_after12`, round 3 = `series_r3h`. Real target bands (reference.json): frog >6 Hz
+0.35-2.2 mm (cello 0.2-1.2), shoulder 0.08-0.23 deg, elbow and wrist 0.18-0.55 deg, peak / mean stroke speed >= 1.51.
+
+| round 1 → 2 → 3 | violin_left | violin_right | viola_right | cellist |
+|---|---|---|---|---|
+| bow frog >6 Hz, mm (whole segment) | 4.6 → 6.0 → 2.5 | 4.6 → 2.9 → 2.7 | 3.4 → 2.5 → 1.3 | 5.5 → 4.6 → 3.1 |
+| playing stretches, >6 Hz: shoulder / elbow / wrist, deg | 1.10 / 1.40 / 1.09 → 1.01 / 1.30 / 1.47 → 0.58 / 1.24 / 0.95 | 0.89 / 1.62 / 1.34 → 0.91 / 1.65 / 1.24 → 0.67 / 1.10 / 0.99 | 0.44 / 1.27 / 1.12 → 0.30 / 0.59 / 0.66 → 0.14 / 0.51 / 0.50 | 1.10 / 1.46 / 1.17 → 1.59 / 2.69 / 2.81 → 0.92 / 1.69 / 1.55 |
+| playing stretches, frog >6 Hz, mm | 4.8 → 6.4 → 2.8 | 4.5 → 3.1 → 3.2 | 3.3 → 2.8 → 1.5 | 5.4 → 5.3 → 3.6 |
+| peak / mean stroke speed (`an_ours.py`) | 1.44 → 1.45 → 1.52 | 1.56 → 1.46 → 1.45 | 1.89 → 1.35 → 1.56 | 1.79 → 1.49 → 1.67 |
+| bow inclination SD within a string, deg | – → 0.1 → 1.6 | – → 0.0 → 0.9 | – → 0.0 → 0.7 | – → 0.0 → 1.4 |
+| elbow height step per string, mm | – → 62 → 73 | – → 41 → 41 | – → 31 → 32 | – → -45 → 35 |
+| bow change vs the captured events, median / p90 frames (matched within 3) | 0.23 / 0.80 → 0.11 / 0.33 → 0.11 / 1.69 (85 %) | 0.15 / 0.59 → 0.05 / 0.31 → 0.03 / 0.30 (98 %) | 0.03 / 0.16 → 0.22 / 0.49 → 0.20 / 0.44 (99 %) | 0.27 / 1.93 → 0.22 / 0.91 → 0.10 / 0.31 (99 %) |
+| hair to string on the string, p95 mm | 0.41 → 0.20 → 0.20 | 0.40 → 0.20 → 0.20 | 0.40 → 0.20 → 0.20 | 0.38 → 0.20 → 0.20 |
+| bow clearance to neighbours, min, mm | 69 → 72 → 68 | 82 → 82 → 86 | 86 → 79 → 79 | 453 → 467 → 495 |
+
+(Round-2 crossing values from a series with round-2-style crossings on the round-3 rigs, `series_r2style`.) Against the
+real bands: the viola is inside every band while playing (shoulder 0.14, elbow 0.51, wrist 0.50 deg, frog 1.5 mm); the
+violins' frog is 1.2-1.3x over the band, their joints 1.7-3x; the cellist's frog 2.6x, her joints about 3x (whole-segment
+figures in `ours_vs_real.md`; the whole segment includes the captured rest transitions, where the viola's capture lifts
+her bow hand past her shoulder). The cellist and violin_left play Different Trains' 6-7 strokes a second, much of their
+remaining >6 Hz energy is the strokes' own harmonics. Joint order at bow changes (reversal of the joint angle vs the
+stick, `an_ours.py`): violin_right elbow -44, wrist -29 ms (real violin -8 / -30; round 2: -72 / -57), viola -20 / -7,
+cellist elbow +2 ms (real -54: the elbow's timing follows from the IK geometry; `elbowLead` does not move it).
+Review videos: `.work/corr/bow_review_<player>_r3.mp4` (bow arm close-up, round 2 | round 3, 10 s) and
+`.work/corr/sbs_review_r3.mp4` (`?sbs=1`, 10 s), recorded on a virtual clock one source frame per step
+(`node .work/corr_video.mjs`; Vite's hot reload is stubbed out while recording).
 
 **Parameters.** One JSON-serialisable object (`corrector.exportParams()` / `importParams()` / `reset()` / `set(key, v,
 scope)` / `get(key, scope)`): `{ version, enabled, amount, chin: {...}, cello: {...}, players: { <name>: {...} } }`; a
@@ -495,6 +627,36 @@ group-wide `set` clears them for that key). Defaults look right without tuning a
 | `keepOut` | both | 0.09 | 0 .. 0.15 | bow clearance to neighbours, m |
 | `chinSmooth` | chin | 0.12 | 0 .. 0.3 | jaw / body contact smoothing, s |
 | `smooth` | both | 0.08 | 0 .. 0.3 | instrument smoothing, s |
+| `strokeModel` | both | 1 | 0 .. 1 | bow-stroke model (0 = the capture per frame, 1 = synthesised from its events) |
+| `strokeSharp` | both | 1.6 | 0.5 .. 2.5 | stroke speed profile sharpening (1 = the measured mean template) |
+| `bowAccel` | both | violin/viola 10, cello 5 | 2 .. 30 | bow change: acceleration through zero, m/s² |
+| `strokeSmooth` | both | 0.008 | 0 .. 0.04 | stroke smoothing, s (zero-phase) |
+| `wristFlex` | both | 0.6 | 0 .. 1 | wrist / finger flexibility at bow changes (follow-through) |
+| `handLead` | both | violin/viola 0.03, cello 0.025 | 0 .. 0.12 | hand leads the stick by, s |
+| `elbowLead` | both | violin/viola 0, cello 0.055 | 0 .. 0.15 | elbow target leads the stick by, s |
+| `crossTime` | both | violin 0.204, viola 0.233, cello 0.271 | 0.05 .. 0.5 | string crossing, 10-90 % time, s |
+| `crossVar` | both | 0.25 | 0 .. 0.5 | crossing time varied by tempo and context (share) |
+| `crossBefore` | both | violin/viola 0.032, cello 0.07 | 0 .. 0.12 | a crossing on a bow change is centred before it by, s |
+| `crossRide` | both | 0.12 | 0 .. 0.3 | the bow leans towards the next string before a crossing (share) |
+| `crossOvershoot` | both | 0.08 | 0 .. 0.3 | the bow overshoots a crossing and settles (share) |
+| `levelLife` | both | 2.2 | 0 .. 6 | bow plane wanders within a string, deg |
+| `armSag` | both | 0.07 | 0 .. 0.2 | arm weight sags over long strokes (string levels) |
+| `crossLead` | both | violin/viola 0.015, cello 0.07 | 0 .. 0.15 | elbow height leads the bow angle by, s |
+| `armLevel` | both | 0.15 | 0 .. 0.3 | elbow follows the string level smoothed over, s |
+| `elbowString` | both | violin/viola 0.03, cello 0.2 | 0 .. 0.3 | elbow height per string: control gain, m (added to the bow geometry's own) |
+| `scapula` | both | 0.01 | 0 .. 0.05 | shoulder blade protracts towards the tip, m |
+| `wristCross` | both | 0.35 | 0 .. 1 | fast string crossings taken by wrist and fingers (share) |
+| `armSplit` | both | 1 | 0 .. 1 | arm share by bow position (measured crossfade; 0 = IK only) |
+| `spDrift` | both | 0.12 | 0 .. 0.3 | sounding point drifts to the bridge on slow, loud strokes |
+| `tiltVar` | both | 1.5 | 0 .. 5 | stick tilt wander, deg |
+| `tiltBow` | both | 6 | 0 .. 15 | stick tilt: more at the frog than at the tip, deg |
+| `tiltDyn` | both | 3 | 0 .. 10 | stick tilt: flatter when loud, deg |
+| `restIn` | both | 0.36 | 0.1 .. 0.8 | bow lands on the string over, s |
+| `restOut` | both | 0.3 | 0.1 .. 0.8 | bow lifts off the string over, s |
+| `vibRate` | both | violin 5.7, viola 6.0, cello 5.5 | 3 .. 8 | vibrato rate, Hz |
+| `vibWidth` | both | violin 0.006, viola 0.0054, cello 0.0076 | 0 .. 0.015 | vibrato width, peak-to-peak travel, m |
+| `vibShare` | both | 1 | 0 .. 1.5 | share of notes with vibrato (x the measured share) |
+| `shiftTime` | both | 0.14 | 0.05 .. 0.4 | left-hand shift, 10-90 % time, s |
 
 **Controls.** Desktop bar: **Corrector: Live | Off** next to Humanize, and the **Corrector** panel (scope: all / violins +
 viola / cello / one player; a slider per parameter; **Copy JSON**, **Download JSON**, **Defaults**). URL: `?corr=1|0`,
@@ -506,7 +668,11 @@ viola / cello / one player; a slider per parameter; **Copy JSON**, **Download JS
 
 **Cost.** Chrome on the build PC, all four players, `.work/corr_live.mjs`: 0.22 ms per frame for `corrector.update`
 with the machine idle (whole pose with corrector 0.35 ms, without 0.12 ms); 0.39 ms while four Blender processes held the
-CPU at 88 % (whole pose without it 0.18 ms; the idle run was before the cello's skin push was added). No object allocation per frame (scratch vectors, matrices and per-player state are made at
+CPU at 88 % (whole pose without it 0.18 ms; the idle run was before the cello's skin push was added). With the
+bow-stroke model: 0.258 ms per frame (p95 0.3 ms; whole pose with corrector 0.39 ms, without 0.12 ms), CPU at 8 %
+with an idle Unreal Editor open, production build; the model's tracks are built once at load (about 5 ms a player,
+again when one of their parameters changes) and sampled for under a microsecond a frame. Round 3 (longer arms, the mocap-calibrated model): 0.266 ms per frame
+(p95 0.4 ms; production build, CPU at about 10 %, an idle Unreal Editor open); tracks built in 7-18 ms a player. No object allocation per frame (scratch vectors, matrices and per-player state are made at
 attach); V8 still boxes some doubles at non-inlined calls (heap sampling: ~16 KB of short-lived numbers per frame for four
 players, young-generation garbage). No non-finite values over 1700 frames, nor in 400 random seeks at 3x the humanizer.
 Quest: not measured on the headset; the work is a few hundred skinned points and small IK solves per player.
@@ -551,8 +717,11 @@ jacket is bulky). The thumb-to-neck number is negative where the pad presses int
   `RIGS` in `corrector_rigs.js`; instrument markers, strings and bow geometry are `INSTRUMENTS`. A MetaHuman rig is one
   more `RIGS` entry (`match: /^(spine_0|clavicle_)/`, `bones: { chest: 'spine_05', clavL: 'clavicle_l', handL: 'hand_l', ... }`,
   fingers `index_01_l ..`); the solver only uses the logical names;
-* all tunables in one JSON object (export / import, above);
-* a pure core: `corrector.js` imports only three.js and the rig data, no DOM, no renderer; it needs posed bones
+* all tunables in one JSON object (export / import, above), the bow-stroke model's included;
+* per-rig data: the bow-stroke events are per player (`strokes.json`), the model reads the rig only through the
+  corrector's logical bones (arm lengths, hand, fingers) and the instrument / bow geometry of `INSTRUMENTS`;
+* a pure core: `corrector.js` imports only three.js, the rig data and `bowstroke.js` (no three.js at all), no DOM, no
+  renderer; it needs posed bones
   (`matrixWorld`), a skinned body mesh and the instrument / bow meshes, so it runs in Node or headless Chromium. Per
   frame the caller does `restore`, poses the bones, `captureBase`, (humanizer), `update`.
 
@@ -560,7 +729,180 @@ jacket is bulky). The thumb-to-neck number is negative where the pad presses int
 the viola player's real body with the corrector on: at least 6.6 cm; base clip 6.8 cm), `node .work/corr_shot.mjs` /
 `.work/corr_sheets.mjs` (close-ups and before / after sheets: `.work/corr/corr_sheet_<player>.jpg`,
 `corr_close_<player>.jpg`, `corr_wide.jpg`), `node .work/corr_ui.mjs` (controls), `node .work/corr_alloc.mjs` (heap
-sampling).
+sampling). Bow-stroke model: `node .work/corr_motion.mjs <tag> [query]` + `.work/corr_motion_metrics.py` /
+`.work/corr_motion_playing.py` (motion metrics, curves), `node .work/corr_video.mjs close|sbs <tag> "<query>" <player>
+<f0> <f1>` + `.work/corr_encode2.sh` (review videos), `node .work/bs_bench.mjs` (track build cost, finiteness),
+`node .work/corr_capdump.mjs` (the corrector's per-frame reading of the clip, for `perf_strokes.py --calib`).
+
+## Procedural playing (`src/train/procplay.js`, `src/train/procplay_rigs.js`, `public/train/quartet3d/procplay.json`)
+
+A third way to animate the 3D quartet, beside the captured pipeline (clip → humanizer → corrector). **Nothing is played
+back from the capture**: the capture and the sound give only *events and parameters*, and every joint is synthesised
+live from them each frame. Switch with **Animation: Captured | Procedural** in the desktop bar, `?anim=procedural`, or
+the **Animation** floor switch in VR (beside Corrector, shown in 3D mode). Captured stays the default and is untouched;
+the looks (Warm / Noir) and the side-by-side view work the same in both modes.
+
+```
+capture solve (solve_raw/*.npz) + drivers.json + audio.m4a ──procplay_events.py──> procplay.json (46 KB): events
+clip <p>_play (once, at load) ──> static seated base pose (playing frames' average) + slow chest / head sway (< ~0.5 Hz)
+events + parameters ──(at load, and when a parameter changes)──> smooth tracks, 120 Hz, the whole performance known
+tracks ──(every frame, a pure function of time)──> pose of all bones, instrument and bow
+```
+
+**Events** (`tools/train3d/procplay_events.py`): per player the on-string runs (gaps < 6 frames filled, runs < 8
+frames dropped); the bow changes, as turning points of the solve's stroke position with hysteresis, timed to the
+sub-frame by a parabola, micro-strokes (short *and* small) merged; the place on the hair at every change; dynamics
+per stroke (bow speed against the player's own spread, and the mix's loudness); the string from time t (median 3,
+one-frame runs merged, snapped onto bow changes within 1.5 frames); the stopping finger per note (snapped onto bow
+changes); the left hand's position along the neck (index base in the instrument frame → semitone, heavily smoothed,
+clamped to plausible positions, quantised with a minimum dwell of 1.2 s, shifts snapped to bow changes); the sounding
+point (2 Hz keys); vibrato hints; entries, exits and rests (≥ 0.8 s); the mix's loudness and onset strength at 15 Hz.
+Its bow changes match the solve's: median 0.2-0.3 frames, 91-100 % within one frame.
+
+**Tracks** (built in the browser from the events, zero-phase, so nothing lags the music; the last 0.5 s ease into the
+first sample, so the loop does not jump):
+
+| track | what |
+|---|---|
+| `u`, `uS` | stroke position (frog 0 .. tip 1) through every bow change at its time and place; inside a stroke the **measured bow-speed profile** of real players (short and sustained strokes, blended by duration; `strokeShape`); `uS` its slow part (`slowStroke`) |
+| `s`, `sArm`, `tiltOS` | string level: a zero-phase Gaussian of the string steps centred at the measured midpoint before the bow change (an isolated crossing takes the measured 10-90 % time; quick alternations become a partial rocking, as in real bariolage); the level the elbow follows (smoothed, sampled ahead); a small overshoot-and-settle of the bow angle after isolated crossings |
+| `on`, `rest` | on the string (eased landings `land`, lifts) and the bow at rest (rests ≥ `restMin`, `restOut` / `restIn`, back on the string before the entry) |
+| `sp`, `dyn` | sounding point (`spFollow` of the capture's, towards the bridge when loud: `spDrift`, slow wander); dynamics |
+| `pos`, `shift` | left-hand position with eased shifts (`shiftTime`) arriving as the note starts; fingers lighten while shifting |
+| `fdn[1..4]`, `stop` | finger down weights (the stopping finger and those below it; drops lead the note by `noteLead`, quick lifts) |
+| `vib` | vibrato: on held, stopped, sounding notes with the **measured** share by note length, onset, extent profile over the note, rate and width jitter; rate per note |
+| `breath`, `nod`, `glance`, `lean`, `shiftR/Y`, `rel`, `instLift` | breathing (a natural, wandering cycle; a deeper in-breath before entries); nods into entries and answers to the partner's; glances to the partner (before entries, at the partner's entries, now and then in long rests); leaning into loud passages and entries; weight shifts on the seat; the head off the chinrest in long rests; scroll gestures (up into entries, down at phrase ends) |
+| `nTorso`, `nHead`, `nTilt` | organic 1/f layers (0.03-1 Hz, periodic over the segment so they loop), modulated by dynamics; a little 1-3 Hz nodding; bow-tilt wander |
+
+**Per frame, per player** (≈ 0.1 ms for all four): the base pose; torso layers (captured slow sway `swayCapture`,
+lean, stroke-coupled turn, weight shifts, drift, breath) spread over the spine; head and neck layers; shoulders (breath,
+bow-arm shoulder blade reaching to the tip and lifting for the low strings); the instrument from its calibrated hold;
+the bow; the arms by two-bone IK; the fingers from angle tables.
+
+*Holds, calibrated once at load on the base pose* (the corrector's logic and numbers): the base torso first goes
+`posture` (0.7) of the way to an upright playing posture. Violin and viola: long axis from the chest frame (azimuth 42 /
+40 deg, elevation, roll 32 / 30 deg towards the bow arm), the back on the left collarbone, the end button against the neck;
+head turned / nodded / tilted onto the chinrest, the jaw closed (neck and head within 25 deg, the rest by sliding and
+lifting the instrument), pushed out of the skin. The hold is then carried by the chest frame; the instrument shares part
+of the head's nods and glances about its collarbone contact, plus its own gestures, and a small head correction keeps the
+jaw on its calibrated place on the chinrest (released in long rests). Cello: endpin on the floor between the knees, the
+back on the sternum (7 cm towards the bass side), the neck clear of the head, the knees set to the lower bout once by leg
+IK (feet planted from then on); per frame the endpin stays and the cello leans with the chest contact. Per-player
+adjustments are data (`PP_PLAYERS`: violin_right's violin 46 deg, so his bow clears the viola player's head).
+
+*Bow arm.* The bow is placed from the instrument: hair on string level `s` at the sounding point, square to the string
+(plus a gentle skew with the bow speed, `bowSkew`), tilted for the string, stick towards the fingerboard; lifted between
+notes; blended to the resting bow (upright over the right thigh) with an arc. The hand holds it with a fixed bow hold
+(fingers slanted to the tip, pronated onto the index, thumb under the frog); the knuckles lead the stick at bow changes
+and the fingers flex (`fingerLead`, `fingerAbsorb`), the wrist joint leads further and the wrist flexes (`handLead`,
+`wristFlex`), both at the **measured** leads (violin, viola 6 / 14 ms; cello 25 / 55 ms); pronation grows towards the
+tip. The elbow lies in the plane of the stroke for the string level it follows, anticipating crossings (measured 17 /
+71 ms); near the frog it sits low and rises to the bow's level towards the tip (`armSplit`); the shoulder blade
+protracts softly when the slow stroke reaches far, and (violin, viola) the upper body turns a little into the stroke
+towards the tip; soft IK near full extension; the elbow swings out where the arm would enter the instrument (a smooth
+ellipsoid distance: no popping, `armClear`); the bow turns about its contact point to keep `keepOut` from the
+neighbours' heads, necks and shoulders (continuous: the asks of all bow points combine as 4-norms).
+
+*Left hand.* Its frame comes from the neck at the current position (fingers up the treble side, index base at the neck's
+edge; cello: knuckles above the fingerboard, thumb behind the neck), so the hand is exact wherever the arm reaches.
+Finger joint angles come from tables solved once at load (finger CCD per position x string x down / hover), blended by
+the finger weights: curved fingers, quick drops and lifts, the thumb opposite fingers 1-2. Vibrato rocks the hand about
+the stopping fingertip (violin, viola) or moves it along the neck (cello) by the travel that gives the measured pitch
+extent at that position (stopped length x (2^(cents / 2400) - 1)). Elbow under the instrument (swinging under for the
+low strings) or out (cello).
+
+*Rests.* Violins and viola keep the instrument up (as in the footage); in rests ≥ 2.6 s the head comes off the chinrest,
+the scroll drops a little, the fingers relax; the bow goes upright over the right thigh and comes back in time for the
+entry, with a breath and a nod.
+
+**Calibrated to real playing.** Defaults come from free motion capture of professional players
+(`T:\dt-work\mocap_ref\reference.json`, `REPORT.md`; the summary numbers are copied into `PP_MEASURED` in
+`procplay_rigs.js`): bow-speed profiles of short and sustained strokes, string-crossing duration and midpoint, joint
+leads at bow changes and crossings, vibrato rate / extent / onset / envelope / jitter / share of notes, shift duration,
+head sway amplitude and spectrum.
+
+**Parameters.** One JSON object (`procplay.exportParams()` / `importParams()` / `reset()` / `set(key, v [, player])` /
+`get(key [, player])`): `{ version, enabled, <key>: value, ..., players: { <name>: { <key>: value } } }`. Timing in ms,
+angles in degrees, lengths in m; parameters of measured quantities are multipliers of the measured values. Defaults need
+no tuning.
+
+| key | default | meaning |
+|---|---|---|
+| `strokeShape` | 1 | stroke speed profile: 1 measured, 0 parametric (`strokeEase` 0.25, `bowChange` 65 ms) |
+| `strokeSmooth` | 8 | stroke smoothing, ms |
+| `fingerAbsorb` / `fingerLead` | 0.15 / 1 | fingers absorb this share of fast strokes / hand leads the stick (x measured) |
+| `wristFlex` / `handLead` | 0.35 / 1 | wrist absorbs / wrist joint and elbow lead (x measured) |
+| `crossTime` / `crossOvershoot` / `crossLead` | 1 / 0.08 / 1 | crossing duration (x measured) / overshoot share / elbow anticipation (x measured) |
+| `armLevel` / `armSplit` / `slowStroke` | 150 ms / 0.8 / 160 ms | elbow follows the string level smoothed over / elbow height along the bow / slow part of the stroke |
+| `spFollow` / `spDrift` | 0.4 / 0.15 | sounding point from the capture / towards the bridge when loud |
+| `tiltVar` / `bowSkew` | 1.5 / 0.8 deg | bow tilt wander / skew with the bow speed |
+| `posture` / `scapula` | 0.7 / 1 | upright seated posture share / shoulder blade |
+| `keepOut` / `armClear` | 0.1 m / 1 | bow clearance to neighbours / elbow out of the instrument |
+| `liftHeight` / `land` / `restIn` / `restOut` / `restMin` | 0.025 m / 130 / 800 / 700 / 1500 ms | bow lift and rests |
+| `fingerDrop` / `fingerLift` / `noteLead` / `shiftTime` | 45 / 60 / 20 / 240 ms | left fingers and shifts |
+| `vibRate` / `vibWidth` / `vibDelay` / `vibMin` | 1 / 1 / 1 / 300 ms | vibrato (x measured: 5.66 / 6.01 / 5.52 Hz; 35 / 27 / 21 cents; onset 30 / 95 / 70 ms) |
+| `sway` / `swayCapture` / `lean` / `breath` / `nod` / `glance` / `glanceFreq` / `headLife` / `shifts` / `instLife` | 1 / 0.8 / 1 / 1 / 1 / 1 / 1 / 1 / 1 / 1 | gains of the body layers |
+| `seed` | 1 | random seed of the organic layers |
+
+**Controls.** Desktop bar: **Animation: Captured | Procedural** and the **Procedural** panel (scope all / one player, a
+slider per parameter, **Copy JSON**, **Download JSON**, **Defaults**). URL: `?anim=procedural|captured`,
+`?pp_<param>=<v>`, `?pp_json=<url>` (a downloaded parameter file; the URL's own params go on top). VR: the
+**Animation Captured | Procedural** floor switch. Live: `q3d.procplay` (`params`, `stats`, `debug(name)`,
+`bowU(name)`), `q3d.setAnim(mode)`, `q3d.animMode`.
+
+**Cost.** Chrome on the build PC, all four players, `procplay.update` alone: 0.09 ms per frame idle (0.12 ms while other
+agents' renders loaded the CPU; p95 0.2 ms), against 0.35-0.45 ms for humanizer + corrector. No objects are created per
+frame (scratch vectors, matrices and tracks are made at load); no non-finite values over 1700 frames nor in 400 random
+seeks with extreme parameters. Load: event tracks ≈ 10 ms per player, calibration and finger tables ≈ 30 ms per player.
+
+**Metrics.** All 1700 frames, `.work/procplay/metrics.json` (`.work/procplay/pp_metrics.mjs` + `pp_analyse.py`);
+captured = clip + live humanizer + live corrector, procedural = this mode; jerk m/s³, high-frequency energy = RMS of the
+part above 6 Hz (mm), contacts mm at character size (p50 / p95 unless noted):
+
+| metric | viola_right captured → procedural | cellist | violin_left | violin_right |
+|---|---|---|---|---|
+| bow frog jerk | 147 → 123 | 370 → 323 | 571 → 243 | 305 → 284 |
+| bow frog > 6 Hz, mm | 2.16 → 1.09 | 2.74 → 2.01 | 4.35 → 1.74 | 7.34 → 2.11 |
+| right wrist jerk / > 6 Hz | 308 / 3.04 → 154 / 1.41 | 383 / 2.91 → 573 / 3.75 | 646 / 4.78 → 216 / 1.92 | 351 / 7.64 → 324 / 2.64 |
+| right elbow jerk / > 6 Hz | 246 / 2.20 → 129 / 1.00 | 418 / 3.72 → 397 / 3.33 | 647 / 4.83 → 201 / 1.89 | 370 / 5.63 → 269 / 2.52 |
+| right shoulder jerk / > 6 Hz | 12 / 0.17 → 13 / 0.10 | 39 / 0.36 → 77 / 0.70 | 52 / 0.34 → 56 / 0.50 | 35 / 0.30 → 100 / 0.91 |
+| bow changes read off the pose vs the footage, frames p50 / p90; within 1 frame | 0.32 / 0.95, 90 % → 0.31 / 1.16, 90 % | 0.26 / 0.57, 97 % → 0.28 / 0.56, 97 % | 0.31 / 1.22, 88 % → 0.26 / 0.50, 99 % | 0.28 / 0.57, 95 % → 0.29 / 0.54, 97 % |
+| bow hair to string | 0.2 / 0.2 → 0.4 / 0.4 | 0.2 / 0.2 → 0.4 / 0.4 | 0.2 / 0.2 → 0.4 / 0.4 | 0.2 / 0.2 → 0.4 / 0.4 |
+| skin inside the instrument | 1.0 / 3.5 → 0 / 0.9 | 0 / 39 → 8.8 / 13.9 | 0 / 2 → 0 / 2 | 6 / 6 → 0 / 6 |
+| jaw anchor above the chinrest (playing) | 6.0 / 10.1 → 5.0 / 5.0 | | 4.8 / 6.3 → 11.0 / 11.5 | -10.4 / 12.3 → -22.0 / 22.5 |
+| stopping fingertip to string | -2.4 / 8.0 → -2.8 / 6.0 | 1.6 / 9.5 → 2.2 / 11.0 | -2.6 / 6.2 → -1.7 / 4.3 | 1.1 / 8.6 → 0.2 / 8.7 |
+| foot slide per frame p95 | 0.03 → 0 | 0.06 → 0 | 0.07 → 0 | 0.12 → 0 |
+| bow to neighbours, min mm (frames < 60) | 75 (0) → 284 (0) | 500 (0) → 352 (0) | 78 (0) → 59 (2) | 86 (0) → 54 (13) |
+| bow hand short of its place on the bow, p50 / p95 mm (frames > 15 mm) | | 0 / 0 (13) | 38 / 97 (905) | 0 / 21 (72) |
+
+Against real playing (`reference.json`, same metric code, `an_ours.py` on `.work/procplay/series_procedural.json`):
+bow frog > 6 Hz 1.1 / 2.1 / 1.8 / 2.1 mm (viola / cello / violin_left / violin_right; real 0.35-2.25, cello 0.2-1.2),
+frog jerk 124 / 322 / 244 / 285 (real 47-251, cello 21-150); joint rotations > 6 Hz, shoulder / elbow / wrist:
+viola 0.19 / 0.45 / 0.55 deg, violins 0.35-0.46 / 0.80-0.85 / 0.68-0.75, cello 0.65 / 1.3 / 2.2 (real 0.08-0.23 /
+0.18-0.55 / 0.18-0.54; captured: 0.96-1.42 / 1.27-3.89 / 1.27-3.98). Head sway (head top, SD above 0.03 Hz): 21-35 mm
+horizontal (real: 29 mm for less expressive section leaders, 50-90 mm in a quartet concert), 60-71 % below 0.1 Hz and
+1-8 % at 1-3 Hz (real 22-43 % and 1-5 %). The Different Trains strokes are short (median 0.14-0.17 s against 0.22-0.30 s
+in the reference's Beethoven), which is most of the remaining distance for the violins' elbows and the cello.
+
+**Not done, limits.** violin_left's captured strokes lie at 0.65-0.87 of the hair, beyond what his (lengthened) arm
+reaches with this hold (≈ 0.75 at 97 % of the arm): his bow hand falls short in the upper half (p50 38 mm); either the
+solve's stroke positions for him are biased towards the tip (his bow hand is hidden behind the cellist in the footage)
+or his arm is still short; no reach workaround is built in. violin_right: clearance to the viola player's head and his
+reach pull against each other (`PP_PLAYERS` azimuth 46 deg: 54 mm on 13 frames, 72 frames with the hand > 15 mm short).
+The cellist's upper arm still enters the cello's side a little (p95 14 mm, from 39). violin_right's jaw sits at the
+chinrest's outer edge (as in the corrector). No eye bones, so glances are head turns. The stroke speed profile
+comes from Beethoven; elbow share along the bow does not yet rise towards the tip for violins as in real playing.
+
+**Unreal seams** (as for the corrector): rig data in `corrector_rigs.js` (`RIGS`), how each instrument is played in
+`procplay_rigs.js` (`PP_KINDS`, `PP_PLAYERS`, `PP_MEASURED`, `HOLD_SPEC`); a pure core (three.js maths only, no DOM, no
+renderer); all parameters JSON-serialisable; the motion is a pure function of time, so a headless bake samples
+`update(t)` frame by frame. A rig without a clip passes no `sample` and its current pose becomes the base pose.
+
+**Rebuild and checks.** `T:/dt-work/venv/Scripts/python.exe tools/train3d/procplay_events.py` (writes procplay.json;
+reads `perf_long/solve_raw`, drivers.json, audio.m4a). `node .work/procplay/pp_metrics.mjs` →
+`.work/procplay/raw.json`, then `python .work/procplay/pp_analyse.py` (`metrics.json`, `metrics.md`,
+`curves_<player>.png`); `node .work/procplay/pp_series.mjs` + `an_ours.py` (reference comparison) and
+`head_metrics.py`; `bash .work/procplay/make_videos.sh` (review videos); `.work/procplay/pp_cam.mjs` (stills).
 
 ## The look (`src/train/quartet3d_look.js`, `public/train/quartet3d/look/`)
 
@@ -663,6 +1005,10 @@ python tools/train3d/perf_verify.py overlay|timing|checks [--sub solve_raw]
 blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- prep --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf
 blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- export --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf [--loop 20]
 python tools/train3d/quartet3d_pack.py --work T:/dt-work/quartet3d/perf --audio T:/dt-work/quartet3d/perf/seg/perf_1080.mp4 --segment-start 94.0
+blender --background --factory-startup --python tools/train3d/arm_lengthen.py                  (anthropometric arms: character_src -> character, quartet3d_assets.json; ~1 min)
+python tools/train3d/perf_run.py --work <work> --mocap-out <work>/gemx_tmp/out_000 --start 94.0 --end 160.0 --frames 1700 --stages dump,solve,verify,build,pack --force
+                                                                                                   (after a character change: rig dump, solve, checks, GLBs + *_anim.blend, pack; ~12 min)
+python tools/train3d/perf_strokes.py [--calib .work/corr/capdump.json]                            (bow-stroke events -> public/train/quartet3d/strokes.json; seconds)
 python tools/train3d/perf_run.py --stages stills                                                   (ten side-by-side stills from the footage camera; `render` = full videos)
 node .work/perf_shot.mjs ; node .work/perf_live.mjs                                                (browser: clock, loop, handover; humanizer cost and stability)
 node .work/corr_live.mjs ; node .work/corr_bowclear.mjs ; node .work/corr_sheets.mjs                 (live corrector: metrics, cost, keep-out, before / after sheets)

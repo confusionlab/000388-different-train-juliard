@@ -34,6 +34,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { createHumanizer, HUMANIZE_DEFAULTS, HUMANIZE_LAYERS } from './humanize.js';
 import { createCorrector, CORRECTOR_KEYS } from './corrector.js';
+import { createProcPlay, PROCPLAY_KEYS } from './procplay.js';
 
 const MATTE_LAYER = 3;
 
@@ -189,6 +190,32 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     corrTex.needsUpdate = true;
   }
 
+  // in-world "Captured | Procedural" switch for VR, next to the corrector's
+  const animCanvas = document.createElement('canvas');
+  animCanvas.width = 512; animCanvas.height = 160;
+  const animTex = new THREE.CanvasTexture(animCanvas);
+  animTex.colorSpace = THREE.SRGBColorSpace;
+  const animButton = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.1), addGrade(new THREE.MeshBasicMaterial({ map: animTex })));
+  animButton.name = 'animation switch';
+  animButton.position.set(1.67, 0.16, 0.34);
+  animButton.rotation.set(-Math.PI * 0.32, Math.PI, 0, 'YXZ');
+  animButton.visible = false;
+  world.add(animButton);
+  function drawAnimButton(mode) {
+    const g = animCanvas.getContext('2d');
+    g.fillStyle = '#14130f'; g.fillRect(0, 0, 512, 160);
+    g.strokeStyle = '#6f6a58'; g.lineWidth = 6; g.strokeRect(3, 3, 506, 154);
+    g.font = '600 30px system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'center';
+    g.fillStyle = '#a9a48f'; g.fillText('Animation', 256, 34);
+    g.font = '600 34px system-ui, sans-serif';
+    for (const [label, x, sel] of [['Captured', 140, mode !== 'procedural'], ['Procedural', 372, mode === 'procedural']]) {
+      if (sel) { g.fillStyle = '#d8c79a'; g.fillRect(x - 112, 60, 224, 84); }
+      g.fillStyle = sel ? '#14130f' : '#a9a48f';
+      g.fillText(label, x, 103);
+    }
+    animTex.needsUpdate = true;
+  }
+
   // ---------------------------------------------------------------- load
   const players = [];
   let loading = null;
@@ -203,6 +230,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   const hzParams = { ...HUMANIZE_DEFAULTS };
   if (qs.has('hz')) hzParams.amount = +qs.get('hz');
   if (qs.has('hz_seed')) hzParams.seed = +qs.get('hz_seed');
+  if (qs.has('hz_bowLF')) hzParams.bowLF = +qs.get('hz_bowLF');            // 0: bow-arm driver tracks unsmoothed (as before)
   for (const k of HUMANIZE_LAYERS) if (qs.has(`hz_${k}`)) hzParams[k] = +qs.get(`hz_${k}`);
   const hq = qs.get('humanize');
   let hzMode = hq === 'baked' ? 'baked' : hq === '0' || hq === 'off' ? 'off' : 'live';
@@ -221,7 +249,14 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     else (corrParams.players[m[1]] ||= {})[m[2]] = +v;
   }
   let corrector = null;
-  queueMicrotask(() => drawCorrButton(corrParams.enabled !== false));
+  // Animation mode: 'captured' (clip -> humanizer -> corrector, above) or 'procedural' (procplay.js: every joint
+  // synthesised live from the capture's events, public/train/quartet3d/procplay.json). URL: ?anim=procedural|captured
+  // &pp_<param>=<v>  &pp_json=<url of a saved parameter object>
+  const ppParams = {};
+  for (const [k, v] of qs) { const m = /^pp_([A-Za-z]+)$/.exec(k); if (m && PROCPLAY_KEYS.includes(m[1])) ppParams[m[1]] = +v; }
+  let animMode = qs.get('anim') === 'procedural' ? 'procedural' : 'captured';
+  let procplay = null;
+  queueMicrotask(() => { drawCorrButton(corrParams.enabled !== false); drawAnimButton(animMode); });
   const hzClock = new THREE.Clock();
   const camPos = new THREE.Vector3();
   function applyMode() {
@@ -253,9 +288,13 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       const names = Object.keys(meta.players);
       // (fx: the look module, src/train/quartet3d_look.js; without its assets the plain materials below are used)
       const fxLoad = fx ? fx.load().catch((e) => { console.warn('look assets failed to load', e); fx = null; }) : null;
-      const [probe, drivers, ...gltfs] = await Promise.all([
+      const [probe, drivers, strokes, ppEvents, ...gltfs] = await Promise.all([
         new EXRLoader().loadAsync(`${base}/${layout?.probe || 'coach_probe.exr'}`),
         meta.drivers ? fetch(`${DIR}/${meta.drivers}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+        // bow-stroke events for the corrector's bow-stroke model (tools/train3d/perf_strokes.py); optional
+        fetch(`${DIR}/${meta.strokes || 'strokes.json'}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        // events for the procedural playing engine (tools/train3d/procplay_events.py); optional
+        fetch(`${DIR}/${meta.procplay || 'procplay.json'}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         ...names.map((n) => loader.loadAsync(`${DIR}/${meta.players[n].file}`)),
       ]);
       if (drivers) humanizer = createHumanizer(drivers, hzParams);
@@ -264,7 +303,11 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       const cp = saved ? { ...saved, ...('enabled' in corrParams ? { enabled: corrParams.enabled } : {}), ...('amount' in corrParams ? { amount: corrParams.amount } : {}),
         chin: { ...saved.chin, ...corrParams.chin }, cello: { ...saved.cello, ...corrParams.cello }, players: { ...saved.players } } : corrParams;
       if (saved) for (const [n, o] of Object.entries(corrParams.players)) cp.players[n] = { ...cp.players[n], ...o };
-      corrector = createCorrector(drivers, cp);
+      corrector = createCorrector(drivers, cp, { strokes });
+      if (ppEvents) {
+        const ppSaved = qs.get('pp_json') ? await fetch(qs.get('pp_json')).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+        procplay = createProcPlay(ppEvents, { ...(ppSaved || {}), ...ppParams, enabled: animMode === 'procedural' });
+      }
       await fxLoad;
       probe.mapping = THREE.UVMapping;
       probe.wrapS = THREE.RepeatWrapping;
@@ -317,7 +360,12 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
         group.add(root);
         players.push({ name, root, mixer, clip, back, action, actionBaked });
         humanizer?.attach(name, root);
-        corrector?.attach(name, root, { instrument: info.instrument });
+        corrector?.attach(name, root, { instrument: info.instrument, clip });
+        if (procplay) {                            // the static base pose and slow sway are read from the clip (correction layer)
+          if (actionBaked) actionBaked.setEffectiveWeight(0);
+          const k = (meta.fps[0] / meta.fps[1]) / 30;
+          procplay.attach(name, root, { instrument: info.instrument, duration: Math.min(procplay.T, clip.duration / k), sample: (sec) => mixer.setTime(Math.min(sec * k, clip.duration - 1e-3)) });
+        }
       });
       draco.dispose();
       ktx2.dispose();
@@ -340,16 +388,21 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     const live = hzMode === 'live' && humanizer && humanizer.params.amount > 0;
     corrector?.restore();                                  // undo last frame's corrections, then the live offsets, before the mixers write
     humanizer?.restore();
-    if (Math.abs(t - lastT) > 1e-4) {
+    if (Math.abs(t - lastT) > 1e-4 && !(animMode === 'procedural' && procplay)) {
       lastT = t;
       for (const p of players) p.mixer.setTime(Math.min(t, p.clip.duration - 1e-3));
     }
+    if (animMode === 'procedural' && procplay) {
+      lastT = -1;                                          // the mixers rewrite every bone when Captured comes back
+      procplay.update(seg);
+    } else {
     corrector?.captureBase();                              // the clip's feet (the humanizer turns the hips)
     if (live) {
       if (camera) camera.getWorldPosition(camPos);
       humanizer.update(seg, hdt, camera ? camPos : null);
     }
     corrector?.update(seg, hdt, { hz: live ? humanizer : null });
+    }
     world.updateWorldMatrix(true, false);
     uniforms.uQWorldInv.value.copy(world.matrixWorld).invert();
     uniforms.uQRot.value.setFromMatrix4(m4.extractRotation(uniforms.uQWorldInv.value));
@@ -402,6 +455,16 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       drawCorrButton(v);
     },
     corrButton,
+    // the animation mode: 'captured' | 'procedural' (procplay.js; its parameters: procplay.params / set / exportParams)
+    get animMode() { return animMode; },
+    get procplay() { return procplay; },
+    setAnim(mode) {
+      animMode = mode === 'procedural' ? 'procedural' : 'captured';
+      if (procplay) procplay.params.enabled = animMode === 'procedural';
+      lastT = -1;
+      drawAnimButton(animMode);
+    },
+    animButton,
     get corrOn() { return corrector ? corrector.params.enabled : corrParams.enabled !== false; },
     hzParams,
     get hzMode() { return hzMode; },

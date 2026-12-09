@@ -18,6 +18,7 @@ import '../vr/style.css';
 import * as THREE from 'three';
 import { createCoach } from './coach.js';
 import { CORRECTOR_PARAMS } from './corrector.js';
+import { PROCPLAY_PARAMS } from './procplay.js';
 import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
 import { createSideBySide } from './sbs.js';
@@ -762,6 +763,7 @@ function xrSelect(c) {
   xrRay.ray.origin.setFromMatrixPosition(c.matrixWorld);
   xrRay.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
   if (qlook?.button.visible && xrRay.intersectObject(qlook.button, false).length > 0) { setLook(qlook.nextPreset()); lastSelect = -1e9; return; }
+  if (q3d.animButton?.visible && xrRay.intersectObject(q3d.animButton, false).length > 0) { q3d.setAnim(q3d.animMode === 'procedural' ? 'captured' : 'procedural'); if ($('#anim-mode')) $('#anim-mode').value = q3d.animMode; lastSelect = -1e9; return; }
   if (q3d.corrButton.visible && xrRay.intersectObject(q3d.corrButton, false).length > 0) { q3d.setCorrector(!q3d.corrOn); if ($('#corr-mode')) $('#corr-mode').value = q3d.corrOn ? 'live' : 'off'; lastSelect = -1e9; return; }
   const hit = q3d.button.visible && xrRay.intersectObject(q3d.button, false).length > 0;
   const twice = now - lastSelect < 450;
@@ -854,10 +856,53 @@ if ($('#corr-mode')) {
     for (const p of CORRECTOR_PARAMS) {
       if (grp && p.group !== 'both' && p.group !== grp) continue;
       const read = scope === 'all' ? (p.group === 'cello' ? 'cello' : 'chin') : scope;
+      if (p.key === 'strokeModel') {
+        const h = document.createElement('div');
+        h.style.cssText = 'flex-basis:100%;margin-top:6px;opacity:.75;font-size:12px';
+        h.textContent = "Bow-stroke model: the bow's travel and the bow arm from the capture's events (bow changes, strokes, strings, rests)";
+        box.appendChild(h);
+      }
       add(p.key, p.min, p.max, p.step, c.get(p.key, read), (v) => c.set(p.key, v, scope), p.label);
     }
   };
   $('#corr-panel').addEventListener('toggle', (e) => { if (e.target.open) build(); });
+}
+// the animation mode of the 3D quartet: Captured (clip, humanizer, corrector) or Procedural (procplay.js), and a panel
+// with the procedural engine's parameters (one JSON object: Copy / Download; load it back with ?pp_json=<url>)
+if ($('#anim-mode')) {
+  $('#anim-mode').value = q3d.animMode;
+  $('#anim-mode').addEventListener('change', (e) => q3d.setAnim(e.target.value));
+  const box = $('#pp-box');
+  let scope = 'all';
+  const build = () => {
+    const pp = q3d.procplay;
+    box.textContent = '';
+    if (!pp) { box.textContent = 'Switch the quartet to 3D first.'; return; }
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;gap:8px;align-items:center;flex-basis:100%';
+    const sel = document.createElement('select');
+    for (const s of ['all', ...pp.players]) { const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o); }
+    sel.value = scope;
+    sel.addEventListener('change', () => { scope = sel.value; build(); });
+    const btn = (label, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = label; b.addEventListener('click', fn); return b; };
+    const json = () => JSON.stringify(pp.exportParams(), null, 1);
+    head.append(sel,
+      btn('Copy JSON', () => navigator.clipboard?.writeText(json()).catch(() => {})),
+      btn('Download JSON', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json()], { type: 'application/json' })); a.download = 'procplay_params.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }),
+      btn('Defaults', () => { pp.reset(); build(); }));
+    box.appendChild(head);
+    for (const p of PROCPLAY_PARAMS) {
+      const l = document.createElement('label');
+      l.className = 'field slider';
+      l.title = p.label;
+      const v = pp.get(p.key, scope);
+      l.innerHTML = `${p.key} <input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${v}" /><output>${+(+v).toFixed(3)}</output>`;
+      l.querySelector('input').addEventListener('change', (e) => pp.set(p.key, +e.target.value, scope));
+      l.querySelector('input').addEventListener('input', (e) => { l.querySelector('output').textContent = +(+e.target.value).toFixed(3); });
+      box.appendChild(l);
+    }
+  };
+  $('#pp-panel').addEventListener('toggle', (e) => { if (e.target.open) build(); });
 }
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
@@ -926,6 +971,7 @@ renderer.setAnimationLoop(() => {
   compUniforms.uCompZ.value.y = zBack;
   q3d.button.visible = presenting;
   q3d.corrButton.visible = presenting && is3d();
+  if (q3d.animButton) q3d.animButton.visible = presenting && is3d();
   if (qlook) qlook.button.visible = presenting;
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
   sbs.update(presenting);

@@ -67,6 +67,16 @@ function makeNoise(r, lo, hi, n = 5, slope = 1) {
   return (t) => { let v = 0; for (let i = 0; i < n; i++) v += a[i] * Math.sin(f[i] * t + p[i]); return v * k; };
 }
 
+// zero-phase Gaussian of a per-frame track (edges held); a new array
+function gsmooth(a, sigma) {
+  if (!a || !(sigma > 0)) return a;
+  const n = a.length, r = Math.ceil(3 * sigma), w = [];
+  let ws = 0; for (let k = -r; k <= r; k++) { const v = Math.exp(-0.5 * (k / sigma) ** 2); w.push(v); ws += v; }
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let k = -r; k <= r; k++) s += w[k + r] * a[Math.min(n - 1, Math.max(0, i + k))]; out[i] = s / ws; }
+  return out;
+}
+
 export function createHumanizer(drivers, userParams = {}) {
   const params = { ...HUMANIZE_DEFAULTS, ...userParams };
   const P = drivers.params;                           // tuned amplitudes (degrees), from perf_config.json via the solver
@@ -99,8 +109,11 @@ export function createHumanizer(drivers, userParams = {}) {
   }
 
   function attach(name, root) {
-    const d = drivers.players[name];
-    if (!d) return;
+    const d0 = drivers.players[name];
+    if (!d0) return;
+    // the bow-arm layers get only low-frequency variation: the per-frame driver tracks they read are smoothed
+    // zero-phase once (reach and string level sigma 3 frames, hand lag and the instrument's kick 1.5 frames: < 6 Hz)
+    const d = params.bowLF === 0 ? d0 : { ...d0, reach: gsmooth(d0.reach, 3), low: gsmooth(d0.low, 3), lag: gsmooth(d0.lag, 1.5), kick: gsmooth(d0.kick, 1.5) };
     const bones = {};
     root.traverse((o) => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
     const need = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'RightShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'instrument', 'bow'];
