@@ -55,6 +55,8 @@ queue.delete_all_jobs()
 for spec in JOBS:
     look, cam, what = spec.split(":")
     seq = f"{ROOT}/Seq/SEQ_{look}_{cam}"
+    if QUALITY == "pathtraced" and exists(f"{ROOT}/Seq/SEQ_{look}_PT_{cam}"):     # the look's path-tracer trim (looks.json)
+        seq = f"{ROOT}/Seq/SEQ_{look}_PT_{cam}"
     if not exists(seq):
         raise RuntimeError("no sequence " + seq)
     job = queue.allocate_new_job(unreal.MoviePipelineExecutorJob)

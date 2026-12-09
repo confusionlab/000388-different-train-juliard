@@ -23,7 +23,8 @@ $logs = "T:/unreal/logs"
 New-Item -ItemType Directory -Force $logs, $cfg.src, $cfg.renders | Out-Null
 function Run($exe, $argList, $log) {   # native call with stdout + stderr in a log (stderr text must not become a PowerShell error)
   $q = ($argList | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$' -and $_ -notmatch '="') { '"' + $_ + '"' } else { $_ } }) -join ' '
-  $p = Start-Process -FilePath $exe -ArgumentList $q -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  $p = Start-Process -FilePath $exe -ArgumentList $q -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+  $null = $p.Handle; $p.WaitForExit()   # not -Wait: that also waits for helper processes the engine leaves behind (UnrealTraceServer)
   return $p.ExitCode
 }
 function Note($s) { Add-Content -Encoding utf8 "T:/unreal/PROGRESS.md" ("- {0} {1}" -f (Get-Date -Format "MM-dd HH:mm"), $s) }
@@ -76,7 +77,8 @@ elseif ($Cmd -eq "render") {
   } else {
     # hold the shared GPU lock while rendering (the capture / look-dev pipelines take the same lock)
     $largs = @("`"$here/gpu_run.py`"", "`"$($cfg.gpu_lock)`"", "`"$ue`"") + $args
-    $p = Start-Process -FilePath $cfg.python -ArgumentList $largs -WindowStyle Hidden -PassThru -Wait
+    $p = Start-Process -FilePath $cfg.python -ArgumentList $largs -WindowStyle Hidden -PassThru
+    $null = $p.Handle; $p.WaitForExit()
     "render exit code $($p.ExitCode); log $logs/render_$stamp.log"
     Note "render finished (exit $($p.ExitCode)): $Jobs"
   }

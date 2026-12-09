@@ -95,9 +95,13 @@ Each batch adds about 25 s of start-up and 64 warm-up frames per job. In the pat
 sample is one sample per pixel; the post-process volume's sample count is not used. The path tracer is for hero frames
 only (client decision); the stereo panorama has not been rendered.
 
-The two renderers do not match exactly: the path tracer carries more window light into the coach, so Noir comes out
-about a stop brighter in the shadows than in Lumen (less of a silhouette), and Warm's direct sun on faces is hotter.
-The looks in `looks.json` are tuned on Lumen; a path-traced sequence would need its own exposure / fill trim.
+The two renderers do not match exactly: the path tracer carries more window light into the coach. The looks in
+`looks.json` are tuned on Lumen; a look can carry a `pathtraced` block with values that are laid over it for the path
+tracer (any key of the look: `sun`, `sky`, `window_lights`, `exterior`, `post`). `build -Stages scene,sequences` then
+also makes the sublevel `DT_Look_<Name>_PT` and the sequences `SEQ_<Name>_PT_<Camera>`, and `render -Quality pathtraced`
+uses them automatically (files `SEQ_<Name>_PT_<Camera>.<frame>.png`). Noir has such a trim (less sun, sky fill and
+window light, 4 bounces, lower exposure with a brighter exterior) and matches the Lumen silhouette read; Warm has none,
+its direct sun on faces is a little hotter path traced.
 
 ## VR deliverable (plan, not tested)
 

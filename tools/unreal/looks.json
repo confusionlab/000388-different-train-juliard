@@ -1,5 +1,5 @@
 {
-  "_": ["One entry per look = one sublevel DT_Look_<Name> (sun, sky dome + sky light, haze, moving exterior, lamps, post-process volume).", "Add an entry and rerun `dt.ps1 build -Stages scene,sequences` to get a new look; renders pick it by name.", "Directions are Unreal axes (x along the coach = direction of travel, +y = the quartet's window wall, z up); sun_dir is the direction the light travels.", "Light levels are scene-referred but not photometric: exposure is manual (post.auto_exposure_bias), sun in lux, exterior / sky in nits.", "post: any FPostProcessSettings property by its Python name; the override flag is set automatically.", "window_lights (optional): rect lights in the window openings of one wall (side +1 = the quartet's windows) near the players: a controllable rim / key from the windows."],
+  "_": ["One entry per look = one sublevel DT_Look_<Name> (sun, sky dome + sky light, haze, moving exterior, lamps, post-process volume).", "Add an entry and rerun `dt.ps1 build -Stages scene,sequences` to get a new look; renders pick it by name.", "Directions are Unreal axes (x along the coach = direction of travel, +y = the quartet's window wall, z up); sun_dir is the direction the light travels.", "Light levels are scene-referred but not photometric: exposure is manual (post.auto_exposure_bias), sun in lux, exterior / sky in nits.", "post: any FPostProcessSettings property by its Python name; the override flag is set automatically.", "window_lights (optional): rect lights in the window openings of one wall (side +1 = the quartet's windows) near the players: a controllable rim / key from the windows.", "pathtraced (optional): values laid over the look for the path tracer; builds the sublevel DT_Look_<Name>_PT and sequences SEQ_<Name>_PT_<Camera>, which `render -Quality pathtraced` uses automatically."],
   "Warm": {
     "sun": {
       "dir": [-0.42, 0.72, -0.55],
@@ -161,6 +161,26 @@
       "volumetric": 1.5,
       "barn_angle": 45.0,
       "barn_length": 40.0
+    },
+    "pathtraced": {
+      "sun": {
+        "lux": 4.0
+      },
+      "sky": {
+        "skylight": 0.03
+      },
+      "window_lights": {
+        "candela": 3.0
+      },
+      "exterior": {
+        "far": 25.0,
+        "mid": 11.0,
+        "near": 8.5
+      },
+      "post": {
+        "auto_exposure_bias": -2.0,
+        "path_tracing_max_bounces": 4
+      }
     }
   }
 }

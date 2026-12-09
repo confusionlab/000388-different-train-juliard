@@ -20,6 +20,19 @@ MAPS = ROOT + "/Maps"
 MAIN = MAPS + "/DT_Main"
 SEQ = ROOT + "/Seq"
 LOOKS = json.load(open(os.path.join(HERE, "looks.json")))
+def _merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+# Per-renderer trims: a look with a "pathtraced" block gets a second sublevel and sequences, <Name>_PT, built from the
+# look with those values laid over it (the path tracer carries more light into the coach than Lumen does).
+for _k in [k for k in LOOKS if not k.startswith("_")]:
+    _pt = LOOKS[_k].pop("pathtraced", None)
+    if _pt:
+        LOOKS[_k + "_PT"] = _merge(LOOKS[_k], _pt)
 LOOK_NAMES = [k for k in LOOKS if not k.startswith("_")]
 
 LES = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
