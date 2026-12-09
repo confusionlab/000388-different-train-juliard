@@ -1,0 +1,214 @@
+{
+ "frames": 396,
+ "fps": [
+  30000,
+  1001
+ ],
+ "cushion_top": 0.465,
+ "note": "seat = [x, z] in the coach of the floor point under the pelvis; the GLB faces +z and is turned to face +x",
+ "players": {
+  "viola_right": {
+   "file": "viola_right.glb",
+   "mb": 8.02,
+   "triangles": 70555,
+   "textures": {
+    "normal": [
+     1024,
+     1024,
+     0.75
+    ],
+    "Image_0": [
+     1024,
+     1024,
+     1.0
+    ],
+    "Image_1": [
+     512,
+     512,
+     0.2
+    ]
+   },
+   "seat": [
+    0.35,
+    0.68
+   ],
+   "instrument": "viola",
+   "clip": "viola_right_play"
+  },
+  "cellist": {
+   "file": "cellist.glb",
+   "mb": 9.99,
+   "triangles": 69896,
+   "textures": {
+    "0:normal": [
+     2048,
+     2048,
+     2.83
+    ],
+    "1:srgb": [
+     2048,
+     2048,
+     3.4
+    ],
+    "2:mr": [
+     1024,
+     1024,
+     0.63
+    ],
+    "3:normal": [
+     512,
+     512,
+     0.15
+    ],
+    "4:srgb": [
+     512,
+     512,
+     0.2
+    ],
+    "5:mr": [
+     256,
+     256,
+     0.05
+    ],
+    "6:normal": [
+     1024,
+     1024,
+     0.79
+    ],
+    "7:srgb": [
+     1024,
+     1024,
+     1.02
+    ],
+    "8:mr": [
+     512,
+     512,
+     0.18
+    ]
+   },
+   "seat": [
+    1.37,
+    0.63
+   ],
+   "instrument": "cello",
+   "clip": "cellist_play"
+  },
+  "violin_left": {
+   "file": "violin_left.glb",
+   "mb": 10.54,
+   "triangles": 69400,
+   "textures": {
+    "0:normal": [
+     2048,
+     2048,
+     2.74
+    ],
+    "1:srgb": [
+     2048,
+     2048,
+     4.09
+    ],
+    "2:mr": [
+     1024,
+     1024,
+     0.52
+    ],
+    "3:normal": [
+     512,
+     512,
+     0.15
+    ],
+    "4:srgb": [
+     512,
+     512,
+     0.2
+    ],
+    "5:mr": [
+     256,
+     256,
+     0.05
+    ],
+    "6:normal": [
+     1024,
+     1024,
+     0.78
+    ],
+    "7:srgb": [
+     1024,
+     1024,
+     1.05
+    ],
+    "8:mr": [
+     512,
+     512,
+     0.19
+    ]
+   },
+   "seat": [
+    1.35,
+    1.12
+   ],
+   "instrument": "violin",
+   "clip": "violin_left_play"
+  },
+  "violin_right": {
+   "file": "violin_right.glb",
+   "mb": 9.13,
+   "triangles": 69400,
+   "textures": {
+    "0:normal": [
+     2048,
+     2048,
+     2.68
+    ],
+    "1:srgb": [
+     2048,
+     2048,
+     2.72
+    ],
+    "2:mr": [
+     1024,
+     1024,
+     0.55
+    ],
+    "3:normal": [
+     512,
+     512,
+     0.15
+    ],
+    "4:srgb": [
+     512,
+     512,
+     0.2
+    ],
+    "5:mr": [
+     256,
+     256,
+     0.05
+    ],
+    "6:normal": [
+     1024,
+     1024,
+     0.78
+    ],
+    "7:srgb": [
+     1024,
+     1024,
+     1.05
+    ],
+    "8:mr": [
+     512,
+     512,
+     0.19
+    ]
+   },
+   "seat": [
+    0.34,
+    1.1
+   ],
+   "instrument": "violin",
+   "clip": "violin_right_play"
+  }
+ },
+ "total_mb": 37.68
+}

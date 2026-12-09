@@ -1,0 +1,7 @@
+{
+  "_": "Which character, instrument and bow file each player uses (quartet3d_dump.py, quartet3d_build.py; --assets <file> to use another list). instrument_tris / bow_tris: decimation targets.",
+  "cellist":      { "character": "T:/dt-work/chars/cellist/character_v2.glb",     "instrument": "T:/dt-work/chars/instruments/cello_v2.glb",  "bow": "T:/dt-work/chars/instruments/cello_bow_v2.glb",  "instrument_tris": 9000, "bow_tris": 1400 },
+  "violin_left":  { "character": "T:/dt-work/chars/violin_left/character.glb",    "instrument": "T:/dt-work/chars/instruments/violin_v2.glb", "bow": "T:/dt-work/chars/instruments/violin_bow_v2.glb", "instrument_tris": 8000, "bow_tris": 1400 },
+  "viola_right":  { "character": "T:/dt-work/chars/viola_right/character_v2.glb", "instrument": "T:/dt-work/chars/instruments/viola_v2.glb",  "bow": "T:/dt-work/chars/instruments/viola_bow_v2.glb",  "instrument_tris": 8000, "bow_tris": 1400 },
+  "violin_right": { "character": "T:/dt-work/chars/violin_right/character.glb",   "instrument": "T:/dt-work/chars/instruments/violin_v2.glb", "bow": "T:/dt-work/chars/instruments/violin_bow_v2.glb", "instrument_tris": 8000, "bow_tris": 1400 }
+}

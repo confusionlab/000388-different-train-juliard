@@ -8,7 +8,7 @@ has true 6DoF depth: walk, lean and look around, with the footage's look kept (w
 npm run dev:vr            # then on the headset: https://<PC-IP>:3881/train.html
 ```
 
-Headset controls: trigger or pinch plays and pauses; squeeze recenters. The view is recentred on entering VR.
+Headset controls: trigger or pinch plays and pauses (twice quickly: quartet Video / 3D); squeeze recenters. The view is recentred on entering VR.
 On the desktop page there are Grade, Exposure, Speed (landscape), Quartet and Film pass controls.
 
 ## The coach (`tools/train3d/build_coach.py`, Blender 5.2)
@@ -161,3 +161,76 @@ python tools/train3d/composite_pack.py --work T:/dt-work/gs --out public/train/q
 ```
 
 Working files live in `T:\dt-work\gs` (the T5 SSD). `dt-work` is a junction to `T:\dt-work`.
+
+## 3D quartet (`src/train/quartet3d.js`, `public/train/quartet3d/`)
+
+An alternative to the video layers: the four players as animated 3D characters. Switch with the
+**Quartet: Video | 3D** control, `?quartet=3d`, or in VR with a quick double trigger / pinch, or by pointing at the
+small floor switch in the aisle and selecting. Video stays the default and is untouched. The clip's video
+element is the clock in both modes (`clip time = video.currentTime * 29.97 / 30`, one key per source frame), and
+the sound comes from it. The characters load the first time 3D is chosen (about 32 MB); until then the video
+layers stay up. The double select is checked in the IWER emulator (.work/q3d_xr.mjs); the floor switch is untested on a headset.
+
+**Sources.** Motion: `T:\dt-work\mocap\out` (GEM-X, SOMA 77 joints, monocular). Characters and instruments:
+`T:\dt-work\chars` (Meshy rigs with Mixamo names, Meshy instruments and bows with marker empties). Both have
+READMEs. `tools/train3d/quartet3d_assets.json` lists the character, instrument and bow file of each player
+(now: cellist and viola player v2, both violinists v1, all instruments and bows v2); pass `--assets` to the
+Blender steps to use another list. Bones are looked up by name and every rig is retargeted from its own rest pose.
+
+**Pipeline** (`tools/train3d/quartet3d_*.py`, work files in `T:\dt-work\quartet3d`):
+
+1. `quartet3d_dump.py` (Blender): rest matrices, mesh and skin weights of each rig, instrument markers.
+2. `quartet3d_solve.py` (numpy): everything about the motion, in a seat frame per player.
+   * Retarget: per-bone world-rotation deltas from the SOMA T-pose onto each rig's own A-pose (arms and hands
+     re-aligned by rest directions), smoothed as quaternions (sigma 2 to 6 frames). The head is not allowed to
+     hang lower than 14 degrees (the capture drops it for the hidden players).
+   * Seat: the pelvis is locked over the seat, hip joints 8 cm above the cushion top (0.465 m). No root motion
+     is kept. Legs are two-bone IK to feet flat on the floor at fixed places. The pelvis, spine, head and
+     shoulders keep the captured rotation.
+   * Violin and viola: the chinrest marker is held under a jaw point of the skinned mesh; the neck points at the
+     captured left wrist, limited to 20 to 40 degrees left and 0 to 12 degrees down. The viola starts upright on
+     the lap and is raised (frames 13 to 33), as in the footage.
+   * Cello: endpin on the floor 0.56 m in front and 0.17 m left of the hips, leaning 60 degrees with the neck
+     over the left shoulder. The player sits with both knees to the right of it, as in the footage.
+   * Left hand: IK onto the neck at the place the captured hand has along the fingerboard, with an authored
+     hand attitude per instrument and curled fingers that move a little on each note.
+   * Bow: the hair passes through `bow_contact`, across the strings on the bridge's arc (the string changes
+     every few notes). The stroke is not captured, it is synthesised: note onsets of the clip's sound (spectral
+     flux, 83 onsets, about 4.8 frames apart) turn the bow, down and up alternately, all four players. The
+     cellist's captured wrist has the same period (11 to 12 frames per down and up bow), which is the only check
+     there is. When each player plays, rests the bow in the lap or lifts it is a timeline read off the footage
+     (`PLAYERS[...]['on' | 'sound' | 'elev']`). The right arm is IK from the bow, with a bow-hold finger pose;
+     the window-seat players' elbows are kept out of the wall.
+   * Seated corrective: at the mid-clip pose everything below the cushion (flesh, jacket hems, the back of the
+     skirts) is laid flat on it and baked back into the rest mesh.
+3. `quartet3d_build.py` (Blender): `prep` adds an `instrument` and a `bow` bone to each rig, parents the
+   decimated instrument and the bow to them and applies the corrective; `export` keys the 396 frames and
+   writes a GLB (Draco); `preview` and `scene` render checks (`scene` uses the source camera of `camera.json`).
+4. `quartet3d_pack.py`: textures to 2048 / 1024 (character colour and normal / metal-rough), 1024 / 512
+   (instrument), 512 / 256 (bow), KTX2 UASTC, `KHR_texture_basisu`; writes `public/train/quartet3d/quartet.json` (seats, sizes).
+
+Each GLB is 60k triangles of character, 8k to 9k of instrument and 1.4k of bow, in 3 or 4 draw calls; sizes are in `quartet.json`.
+
+**In the scene.** `quartet.json` gives each player's seat (the floor point under the pelvis): cello pair on
+the bench at x = 1.1, the other pair at x = 0.1, aisle seats z = 0.63 and 0.68, window seats z = 1.12 and 1.10. There are no scene
+lights (the coach is lightmapped), so the players' materials are lit in the shader, in coach space:
+
+* fill from the ambient probe that also lights the video players (more from the windows across the aisle);
+* a wrapped key from their own window wall, with a real specular lobe; on skin (found by colour, the
+  characters have one texture) the wrap is wider, its terminator warm, and roughness has a floor;
+* the coach's reflection probe as specular radiance, also on the instruments' varnish;
+* the aisle-seat players shade the window-seat players;
+* the players are drawn into the same matte that shades the coach (R aisle seat, G window seat), so cushions,
+  backs and floor get the same contact and cast shadows as in video mode;
+* `filmGrade()` last, so they are in the same print. Trims: `look` in `quartet.json` overrides the defaults
+  in `quartet3d.js`.
+
+```
+blender --background --factory-startup --python tools/train3d/quartet3d_dump.py
+ffmpeg -i T:/dt-work/gs/seg/quartet_gs.mp4 -ac 1 -ar 22050 T:/dt-work/quartet3d/ref/audio.wav
+python tools/train3d/quartet3d_solve.py
+blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- prep
+blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- export      (about 1.5 min a player)
+python tools/train3d/quartet3d_pack.py                                                           (about 3 min a player)
+blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- scene --frames 8,100,300
+```

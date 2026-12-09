@@ -17,13 +17,14 @@
 import '../vr/style.css';
 import * as THREE from 'three';
 import { createCoach } from './coach.js';
+import { createQuartet3D } from './quartet3d.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const $ = (s) => document.querySelector(s);
 const BASE = '/train';
 const query = new URLSearchParams(location.search);
 
-const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0' };
+const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0', quartet: query.get('quartet') === '3d' ? '3d' : 'video' };
 // where the viewer sits: across the aisle from the quartet, looking at the far (window) wall (+z)
 const VIEW = new THREE.Vector3(0.95, 1.2, -0.42); // standing in the aisle, at its near edge
 
@@ -343,6 +344,17 @@ function matteMaterial(cfg, layer, frame, toCoach) {
   });
 }
 let peopleCfg = null;
+const videoZ = new THREE.Vector2(0.45, 1.0); // z of the video layers (people.json), for the coach's shadows
+
+// ------------------------------------------------------------------ quartet as 3D characters (src/train/quartet3d.js)
+const q3d = createQuartet3D({ renderer, world, video, base: BASE, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade });
+const is3d = () => params.quartet === '3d' && q3d.ready;
+function setQuartet(mode) {
+  params.quartet = mode === '3d' ? '3d' : 'video';
+  // the video layers stay up until the characters have loaded
+  if (params.quartet === '3d' && !q3d.ready) q3d.load(coach.layout).then(sync, (e) => { console.error('3D quartet failed to load', e); params.quartet = 'video'; sync(); });
+  sync();
+}
 async function loadPeople() {
   const cfg = await fetch(`${BASE}/people.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!cfg) return;
@@ -370,8 +382,8 @@ async function loadPeople() {
       layer.at[0] - ((u0 + u1) / 2 - au) * FW * s,   // the picture's u runs towards -x (the viewer looks along +z)
       layer.at[1] - ((v0 + v1) / 2 - av) * FH * s,
       layer.at[2]);
-    if (layer.kind === 'back') compUniforms.uCompZ.value.y = layer.at[2];
-    else compUniforms.uCompZ.value.x = layer.at[2];
+    if (layer.kind === 'back') videoZ.y = layer.at[2];
+    else videoZ.x = layer.at[2];
     for (const eye of [0, 1]) {
       const mesh = new THREE.Mesh(geo, peopleMaterial(cfg, layer, eye, frame));
       mesh.layers.set(eye + 1); // three.js WebXR: the left eye renders layer 1, the right eye layer 2
@@ -416,11 +428,12 @@ function updateProbe() {
   if (!coachLoaded || renderer.xr.isPresenting) return;
   const on = compUniforms.uCompZ.value.w;
   const mode = gradeUniforms.uGradeMode.value;
-  const vis = peopleGroup.visible;
+  const vis = peopleGroup.visible, vis3d = q3d.group.visible;
   const bg = scene.background;
   compUniforms.uCompZ.value.w = 0;
   gradeUniforms.uGradeMode.value = 0; // scene-linear
   peopleGroup.visible = false;
+  q3d.group.visible = false;
   scene.background = null;
   try {
     renderOffscreen(probeRT, () => renderer.render(scene, probeCam));
@@ -470,6 +483,7 @@ function updateProbe() {
   compUniforms.uCompZ.value.w = on;
   gradeUniforms.uGradeMode.value = mode;
   peopleGroup.visible = vis;
+  q3d.group.visible = vis3d;
   scene.background = bg;
   applyProbe();
 }
@@ -675,10 +689,26 @@ async function initXR() {
   // select (trigger / pinch): play-pause; squeeze or a second hand: recenter
   for (const i of [0, 1, 2, 3]) {
     const c = renderer.xr.getController(i);
-    c.addEventListener('select', togglePlay);
+    c.addEventListener('select', () => xrSelect(c));
     c.addEventListener('squeeze', () => (recenterPending = true));
     scene.add(c);
   }
+}
+
+// select in VR: pointing at the floor switch (or a quick second select, which also undoes the first one's
+// play / pause) swaps Video <-> 3D; anything else is play / pause
+const xrRay = new THREE.Raycaster();
+let lastSelect = -1e9;
+function xrSelect(c) {
+  const now = performance.now();
+  c.updateWorldMatrix(true, false);
+  xrRay.ray.origin.setFromMatrixPosition(c.matrixWorld);
+  xrRay.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
+  const hit = q3d.button.visible && xrRay.intersectObject(q3d.button, false).length > 0;
+  const twice = now - lastSelect < 450;
+  lastSelect = twice ? -1e9 : now;
+  if (!hit) togglePlay();
+  if (hit || twice) setQuartet(params.quartet === '3d' ? 'video' : '3d');
 }
 
 // ------------------------------------------------------------------ UI
@@ -695,13 +725,17 @@ function sync() {
   if ($('#post')) $('#post').checked = params.post;
   gradeUniforms.uGrade.value = params.grade;
   gradeUniforms.uExposure.value = params.exposure;
-  peopleGroup.visible = params.people;
+  peopleGroup.visible = params.people && !is3d();
+  q3d.setVisible(params.people && is3d());
+  if ($('#quartet-mode')) $('#quartet-mode').value = params.quartet;
+  q3d.drawButton(params.quartet, params.quartet === '3d' && !q3d.ready);
 }
 for (const [id, key] of [['grade', 'grade'], ['exposure', 'exposure'], ['speed', 'speed']]) {
   $(`#${id}`).addEventListener('input', (e) => { params[key] = +e.target.value; sync(); });
 }
 $('#people').addEventListener('change', (e) => { params.people = e.target.checked; sync(); });
 $('#post')?.addEventListener('change', (e) => { params.post = e.target.checked; sync(); });
+$('#quartet-mode')?.addEventListener('change', (e) => setQuartet(e.target.value));
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
 video.addEventListener('pause', sync);
@@ -746,16 +780,23 @@ renderer.setAnimationLoop(() => {
   filmU.uVignette.value = presenting ? 0 : film.vignette;     // a vignette glued to the head is wrong in VR
   filmU.uFlicker.value = presenting ? 1 : 1 + film.flicker * Math.sin(Math.floor(gradeUniforms.uTime.value * 24) * 12.9898);
   // the players' matte for shadows
-  const shade = params.people && peopleGroup.children.length > 0 && video.readyState >= 2;
+  const shade3d = params.people && is3d();
+  const shade = shade3d || (params.people && peopleGroup.children.length > 0 && video.readyState >= 2);
   compUniforms.uCompZ.value.w = shade ? 1 : 0;
-  if (shade) renderOffscreen(matteRT, () => renderer.render(matteScene, matteCam));
+  const [zFront, zBack] = shade3d ? q3d.seatZ : [videoZ.x, videoZ.y];
+  compUniforms.uCompZ.value.x = zFront;
+  compUniforms.uCompZ.value.y = zBack;
+  q3d.button.visible = presenting;
+  q3d.update(probe);
+  if (shade3d) renderOffscreen(matteRT, () => q3d.renderMatte(scene, MATTE));
+  else if (shade) renderOffscreen(matteRT, () => renderer.render(matteScene, matteCam));
   renderer.render(scene, camera);
 });
 
 // test hook
 window.__train = {
   params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
-  updateProbe, applyProbe, matteRT, VIEW, film,
+  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet,
   get loaded() { return coachLoaded; },
   get post() { return postOn; },
 };
@@ -764,7 +805,8 @@ resize();
 sync();
 coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updateProbe(); }).catch((e) => console.error('coach load failed', e));
 loadPeople().then(applyProbe);
+if (params.quartet === '3d') setQuartet('3d');
 initXR();
 $('#hint').innerHTML = isSecureContext
-  ? 'Quest 3 / Vision Pro: press <b>Enter VR</b>. Trigger / pinch: play-pause. Squeeze: recenter.'
+  ? 'Quest 3 / Vision Pro: press <b>Enter VR</b>. Trigger / pinch: play-pause (twice quickly, or on the floor switch: Video / 3D). Squeeze: recenter.'
   : 'WebXR needs HTTPS: open <code>https://&lt;this-PC-IP&gt;:3881/train.html</code> on the headset.';
