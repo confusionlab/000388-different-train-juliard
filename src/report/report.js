@@ -26,6 +26,9 @@ const io = new IntersectionObserver((entries) => {
 }, { rootMargin: '200px 0px' });
 videos.forEach((v) => io.observe(v));
 
+// stills
+for (const img of document.querySelectorAll('img[data-img]')) { img.loading = 'lazy'; img.decoding = 'async'; img.src = `${SITE_MEDIA}/${img.dataset.img}.jpg`; }
+
 // demo links
 const byId = Object.fromEntries(DEMOS.map((d) => [d.id, d]));
 for (const a of document.querySelectorAll('a[data-demo]')) {

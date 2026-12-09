@@ -20,6 +20,14 @@ approach, Play / Pause, and Enter VR (only where the browser can do WebXR, e.g. 
 plays and pauses. Without `?ui=simple` the pages are unchanged. The list of approaches (`DEMOS`) is shared by the
 report and the demos' picker.
 
+In VR, the simple pages show the headset's own controller models (WebXR input profiles), a pointer ray from each,
+and a menu panel below the line of sight that follows the head lazily (`src/simple/xrmenu.js`). It has the six
+approaches, Warm / Noir (train.html only), Play / Pause and Exit VR. Point at a button and pull the trigger. Thumbstick
+left / right steps through the approaches. Approaches on the same page switch in place (1-4 on vr.html, 5-6 on
+train.html). Crossing between the two pages navigates with `&xr=1`. Where the browser grants the session across the
+navigation ('sessiongranted'), the new page enters VR by itself; otherwise Enter VR is one press away. The floor
+switches of train.html are hidden on the simple page.
+
 ## Build and deploy
 
 ```

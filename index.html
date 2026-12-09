@@ -74,6 +74,8 @@
             depth map can't know what's <em>behind</em> an object, so the second eye's view has gaps that get guessed, and
             it looks glitchy. Watch the edges of the players as the view swings.
           </p>
+          <figure><video data-src="depth_models" autoplay muted loop playsinline preload="metadata"></video>
+            <figcaption>Six depth-estimation models compared on the same clip. Each guesses depth well enough for a still image, but none can see what's behind the players.</figcaption></figure>
           <a class="try" data-demo="depth">Open live demo</a>
         </article>
 
@@ -138,9 +140,20 @@
           <dd>If we know where the bow is, we know exactly how it should look. The same is true for the whole musician: given arm positions and timing, a 3D avatar can recreate the image accurately.</dd>
           <dt>The movement is very limited</dt>
           <dd>Four people sit and play string instruments. Their range of motion is small and orderly, with very few surprises, so the scene is easy to predict and rebuild.</dd>
+          <dt>The footage already gives us the motion</dt>
+          <dd>Body tracking reads each player's skeleton from the video, and a second pass tracks every bow. That's the "where and when" that video records well, and it's all the 3D players need.</dd>
+        </dl>
+        <figure class="wide"><div class="pair">
+            <video data-src="mocap" autoplay muted loop playsinline preload="metadata"></video>
+            <video data-src="bow_tracking" autoplay muted loop playsinline preload="metadata"></video>
+          </div>
+          <figcaption>Left: body tracking, each player's skeleton read from the footage. Right: bow tracking, the position and angle of each bow in every frame.</figcaption></figure>
+        <dl class="points">
           <dt>The score can drive the animation</dt>
           <dd>Like the <em>Soul</em> piano rig, a few known inputs (the notes in the score plus the captured arm movement) can drive the fingering and hand contact through procedural rigging. That should make the animation much more accurate.</dd>
         </dl>
+        <figure class="wide"><video data-src="bow_model" autoplay muted loop playsinline preload="metadata"></video>
+          <figcaption>Rules about how string players move, layered on the tracking. Left: before. Right: after, with realistic arm proportions and natural string crossings, calibrated against real string-player motion capture.</figcaption></figure>
         <dl class="points">
           <dt>Quality can keep improving</dt>
           <dd>From here, visual quality comes down to better models, lighting and rendering, all of which we can keep working on.</dd>
@@ -149,6 +162,8 @@
         </dl>
         <figure class="wide"><video data-src="looks" autoplay muted loop playsinline preload="metadata"></video>
           <figcaption>The same scene in Unreal Engine with two lighting styles.</figcaption></figure>
+        <figure class="wide"><img data-img="unreal_stills" alt="Unreal Engine stills of the quartet in the train: three camera positions in Warm and Noir lighting, real-time and path-traced" />
+          <figcaption>Unreal stills: three camera positions, in Warm and Noir, rendered in real time (Lumen) and path-traced.</figcaption></figure>
         <dl class="points">
           <dt>We can add train motion. I think this one matters most.</dt>
           <dd>The footage was shot on still ground, so the musicians' bodies don't move the way they would on a moving train. We could shake the camera, but there's no way to add subtle or strong train sway to the people in the footage. Even if the footage looked perfectly real, the missing motion would leave it in the uncanny valley. In 3D, train movement is a physics animation layered on top, which is very doable.</dd>
@@ -172,8 +187,22 @@
           <figcaption>Toward option 1: an offline Unreal render of the cellist as a MetaHuman (pilot, work in progress). The live demos on this page are option 3.</figcaption></figure>
       </section>
 
+      <section id="next">
+        <h2><span class="num">5</span> Next steps</h2>
+        <dl class="points">
+          <dt>A highly accurate performance</dt>
+          <dd>Bring in the actual score, so the exact fingering and bowing come from the notes instead of being estimated from the video, and build high-fidelity digital avatars of the four performers.</dd>
+          <dt>Higher visual fidelity</dt>
+          <dd>Improve the costumes, the set and the lighting, and add physics simulation (cloth, hair, the sway of the train) and post-processing.</dd>
+          <dt>Creative potential</dt>
+          <dd>With everything in 3D we can use different camera angles, blend between viewpoints, change the lighting from scene to scene, and even let the audience interact through the controllers.</dd>
+        </dl>
+        <figure class="wide"><img data-img="unreal_window" alt="The quartet seen from outside the train, through a window, in black and white" />
+          <figcaption>A new viewpoint: looking in from outside the train, through a window (Unreal, path-traced, Noir).</figcaption></figure>
+      </section>
+
       <section id="conclusion">
-        <h2><span class="num">5</span> Conclusion</h2>
+        <h2><span class="num">6</span> Conclusion</h2>
         <p>
           Rebuilding everything in 3D is the best path. It fixes the resolution and noise problems, lets us add train
           motion, and keeps the camera and lighting under our control for both the VR and projection versions. The open

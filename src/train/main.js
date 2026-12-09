@@ -23,7 +23,8 @@ import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
 import { createSideBySide } from './sbs.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { initSimple } from '../simple/simple.js';
+import { initSimple, SIMPLE, setCurrentDemo, goToDemo, currentDemo } from '../simple/simple.js';
+import { createXrMenu } from '../simple/xrmenu.js';
 
 const $ = (s) => document.querySelector(s);
 // VITE_ASSET_BASE: where the large media live (the hosted site serves them from Vercel Blob; empty = this server)
@@ -761,6 +762,7 @@ async function initXR() {
 const xrRay = new THREE.Raycaster();
 let lastSelect = -1e9;
 function xrSelect(c) {
+  if (xrMenu?.select(c)) return; // the simple page's VR menu took it
   const now = performance.now();
   c.updateWorldMatrix(true, false);
   xrRay.ray.origin.setFromMatrixPosition(c.matrixWorld);
@@ -774,6 +776,14 @@ function xrSelect(c) {
   if (!hit) togglePlay();
   if (hit || twice) setQuartet(params.quartet === '3d' ? 'video' : '3d');
 }
+
+// the simple page's VR menu (src/simple/xrmenu.js): 5-6 switch in place, 1-4 open vr.html; Warm / Noir
+const xrMenu = SIMPLE ? createXrMenu({
+  renderer, scene, looks: !!qlook, current: currentDemo()?.id,
+  onPick: (d) => { if (d.page === '/train.html') { setQuartet(d.q.quartet); setCurrentDemo(d); } else goToDemo(d, true); },
+  onLook: (name) => setLook(name), getLook: () => params.look,
+  onPlay: () => togglePlay(), isPlaying: () => !media().paused,
+}) : null;
 
 // ------------------------------------------------------------------ UI
 function togglePlay() {
@@ -972,10 +982,12 @@ renderer.setAnimationLoop(() => {
   const [zFront, zBack] = shade3d ? q3d.seatZ : [videoZ.x, videoZ.y];
   compUniforms.uCompZ.value.x = zFront;
   compUniforms.uCompZ.value.y = zBack;
-  q3d.button.visible = presenting;
-  q3d.corrButton.visible = presenting && is3d();
-  if (q3d.animButton) q3d.animButton.visible = presenting && is3d();
-  if (qlook) qlook.button.visible = presenting;
+  const switches = presenting && !SIMPLE; // the simple page has its own VR menu instead of the floor switches
+  q3d.button.visible = switches;
+  q3d.corrButton.visible = switches && is3d();
+  if (q3d.animButton) q3d.animButton.visible = switches && is3d();
+  if (qlook) qlook.button.visible = switches;
+  xrMenu?.update();
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
   sbs.update(presenting);
   // the look: baked shadows on the coach take over from most of the matte's; the lens needs the scene's depth

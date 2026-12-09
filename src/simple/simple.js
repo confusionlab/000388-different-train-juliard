@@ -17,9 +17,20 @@ export const DEMOS = [
 ];
 export const demoHref = (d) => `${d.page}?${new URLSearchParams({ ui: 'simple', ...d.q })}`;
 
-function currentDemo() {
+export function currentDemo() {
   const q = new URLSearchParams(location.search);
   return DEMOS.find((d) => location.pathname.endsWith(d.page) && Object.entries(d.q).every(([k, v]) => (q.get(k) || '') === v)) || null;
+}
+
+// after an in-place switch (the VR menu): the URL and the picker follow
+const pickLinks = new Map();
+export function setCurrentDemo(d) {
+  history.replaceState(null, '', demoHref(d));
+  for (const [id, a] of pickLinks) a.classList.toggle('on', id === d.id);
+}
+// the other page: in VR, ask it to continue in VR (xr=1; the headset may grant the session across the navigation)
+export function goToDemo(d, xr = false) {
+  location.href = demoHref(d) + (xr ? '&xr=1' : '');
 }
 
 const CSS = `
@@ -85,6 +96,7 @@ export function initSimple() {
     a.href = demoHref(d);
     a.innerHTML = `<span class="n">${d.n}</span>${d.label}`;
     if (d === cur) a.className = 'on';
+    pickLinks.set(d.id, a);
     pick.appendChild(a);
   }
   const act = document.createElement('div');
@@ -110,7 +122,13 @@ export function initSimple() {
     vr.classList.toggle('na', na);
     vr.setAttribute('aria-disabled', String(na));
     vr.textContent = /exit/i.test(t) ? 'Exit VR' : 'Enter VR';
+    tryEnter();
   };
+  // arriving from the other page's VR menu: enter VR again by itself where the browser allows it ('sessiongranted',
+  // WebXR navigation); otherwise the Enter VR button is one press away
+  let granted = false;
+  const tryEnter = () => { if (granted && srcVr && !srcVr.disabled && /enter/i.test(srcVr.textContent)) { granted = false; srcVr.click(); } };
+  navigator.xr?.addEventListener?.('sessiongranted', () => { granted = true; tryEnter(); });
   play.addEventListener('click', () => srcPlay?.click());
   let popTimer = 0;
   vr.addEventListener('click', () => {
@@ -153,7 +171,8 @@ export function initSimple() {
   function showHint() {
     const hint = document.createElement('div');
     hint.className = 'sx sx-loading';
-    hint.textContent = 'Drag to look around · press Play';
+    hint.textContent = new URLSearchParams(location.search).get('xr') === '1' && !vr.classList.contains('na')
+      ? 'Press Enter VR to continue in the headset' : 'Drag to look around · press Play';
     document.body.appendChild(hint);
     const hide = () => { hint.style.opacity = 0; setTimeout(() => hint.remove(), 500); };
     addEventListener('pointerdown', hide, { once: true });

@@ -54,6 +54,12 @@ figure.wide { margin-left: calc(50% - min(50vw, 560px) + 12px); margin-right: ca
 figure.wide video { max-height: 80vh; object-fit: contain; }
 /* side-by-side comparisons are two 16:9 pictures */
 video[data-src="sbs"], video[data-src="bow_compare"], video[data-src="looks"] { aspect-ratio: 32 / 9; }
+video[data-src="bow_model"] { aspect-ratio: 3 / 1; }
+figure img { display: block; width: 100%; height: auto; border-radius: 10px; background: #000; }
+/* two videos side by side */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pair video { aspect-ratio: 16 / 9; object-fit: cover; }
+@media (max-width: 640px) { .pair { grid-template-columns: 1fr; } }
 /* a note centred on a video */
 .vwrap { position: relative; }
 .vnote { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 86%; padding: 10px 18px; border-radius: 999px;

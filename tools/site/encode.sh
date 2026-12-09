@@ -76,3 +76,6 @@ if [ -f "$MH" ]; then
   poster metahuman 3
 fi
 ls -la "$OUT"
+
+# the process media
+sh tools/site/encode_extra.sh

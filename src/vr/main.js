@@ -28,7 +28,8 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { initSimple, SIMPLE } from '../simple/simple.js';
+import { initSimple, SIMPLE, setCurrentDemo, goToDemo, currentDemo } from '../simple/simple.js';
+import { createXrMenu } from '../simple/xrmenu.js';
 
 const $ = (s) => document.querySelector(s);
 // VITE_ASSET_BASE: where the large media live (the hosted site serves them from Vercel Blob; empty = this server)
@@ -1128,6 +1129,7 @@ const controllers = [0, 1, 2, 3].map((i) => {
     c.userData.pressedHit = undefined; // resolved in the next frame, when the pose is valid
   });
   c.addEventListener('select', () => {
+    if (xrMenu?.select(c)) { c.userData.pressed = false; return; } // the simple page's VR menu took it
     if (performance.now() - mouse.lastClick < 350) return; // same click already handled as a DOM mouse click
     const transient = c.userData.source?.targetRayMode === 'transient-pointer';
     // mouse-like: transient pointers click where the cursor is on release; controllers where they pressed
@@ -1154,6 +1156,21 @@ const controllers = [0, 1, 2, 3].map((i) => {
   scene.add(c);
   return c;
 });
+// the simple page's VR menu (src/simple/xrmenu.js): approaches 1-4 switch in place, 5-6 open train.html
+function applyDemo(q) {
+  params.model = q.model;
+  params.mode = q.mode;
+  params.backdrop = q.backdrop;
+  fixMode();
+  loadVideo();
+  layout();
+  syncDom();
+}
+const xrMenu = SIMPLE ? createXrMenu({
+  renderer, scene, rays: false, current: currentDemo()?.id,
+  onPick: (d) => { if (d.page === '/vr.html') { applyDemo(d.q); setCurrentDemo(d); } else goToDemo(d, true); },
+  onPlay: () => togglePlay(), isPlaying: () => !video.paused,
+}) : null;
 function pointerHit(c) {
   if (!panel.visible || !c.userData.source) return null;
   tmpMat.identity().extractRotation(c.matrixWorld);
@@ -1483,6 +1500,7 @@ renderer.setAnimationLoop(() => {
   if (renderer.xr.isPresenting) {
     if (recenterPending && recenter()) recenterPending = false; // retried each frame until a valid pose exists
     updatePointers();
+    xrMenu?.update();
   } else {
     if (params.wiggle) {
       // gentle sway so the depth reads on a flat monitor
@@ -1545,7 +1563,7 @@ initSimple();
 boot();
 
 // test hook (used by tools/vr/check_vr.mjs)
-window.__vr = { params, camera, controls, video, layout, setMode, setModel, setClip, act, syncDom, panelCanvas, panel, drawPanel,
+window.__vr = { params, camera, controls, video, scene, renderer, layout, setMode, setModel, setClip, act, syncDom, panelCanvas, panel, drawPanel,
   // test helper: panel crop with one button hovered and one pressed
   debugPanelStates() {
     hoverId = 'mode-sbs';
