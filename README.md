@@ -1,6 +1,14 @@
 # 000388-different-train-juliard
 Different Train Juliard · Project Manager UUID: 05610BFE-1768-429C-A67D-12547B3EBD58
 
+## Website
+
+The report on rebuilding the quartet in 3D, with videos and live demos (desktop, or VR on Meta Quest 3), is the
+site's front page (`index.html`). It is hosted on Vercel, and its large media are in Vercel Blob. `npm run deploy:site` publishes it.
+See docs/SITE.md.
+
+## The carriage model
+
 A modeled, empty Edwardian passenger carriage based on the four images in
 assets/train-interiors/. Dark walnut panelling, olive velvet, brass sconces,
 rounded sash windows, compartment mirrors, woven luggage racks, leather cases,
@@ -84,7 +92,7 @@ Use Node 20.19+:
     npm install
     npm run dev
 
-Open http://localhost:3880. Interior camera presets, a carriage cutaway, and
+Open http://localhost:3880/carriage.html. Interior camera presets, a carriage cutaway, and
 an isolated seat view make the assembly inspectable. Drag to orbit, right-drag to
 pan, and scroll to zoom. Focus the canvas and use W/A/S/D to move. The sidebar
 can hide the roof, near wall, dividers, or seats, show wireframes, and preview or

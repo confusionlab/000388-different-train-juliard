@@ -23,9 +23,12 @@ import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
 import { createSideBySide } from './sbs.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { initSimple } from '../simple/simple.js';
 
 const $ = (s) => document.querySelector(s);
-const BASE = '/train';
+// VITE_ASSET_BASE: where the large media live (the hosted site serves them from Vercel Blob; empty = this server)
+const ASSETS = import.meta.env.VITE_ASSET_BASE || '';
+const BASE = `${ASSETS}/train`;
 const query = new URLSearchParams(location.search);
 
 const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0', look: query.get('look') === 'noir' ? 'noir' : 'warm', quartet: query.get('quartet') === '3d' ? '3d' : 'video' };
@@ -917,7 +920,7 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 // side by side: the source footage left, the 3D view right, on the 3D quartet's clock (src/train/sbs.js, ?sbs=1)
-const sbs = createSideBySide({ canvas, base: '/', getClock: () => (is3d() ? q3d.audio : null), onLayout: resize });
+const sbs = createSideBySide({ canvas, base: `${ASSETS}/`, getClock: () => (is3d() ? q3d.audio : null), onLayout: resize });
 function setSbs(on) {
   if (on && params.quartet !== '3d') setQuartet('3d');
   sbs.toggle(on);
@@ -1003,6 +1006,7 @@ coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updatePr
 loadPeople().then(applyLookVideo);
 if (params.quartet === '3d') setQuartet('3d');
 if (query.get('sbs') === '1') setSbs(true);
+initSimple();
 initXR();
 $('#hint').innerHTML = isSecureContext
   ? 'Quest 3 / Vision Pro: press <b>Enter VR</b>. Trigger / pinch: play-pause (twice quickly, or on the floor switch: Video / 3D). Squeeze: recenter.'

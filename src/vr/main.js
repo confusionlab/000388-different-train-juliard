@@ -28,9 +28,12 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { initSimple, SIMPLE } from '../simple/simple.js';
 
 const $ = (s) => document.querySelector(s);
-const MEDIA = '/vr/media';
+// VITE_ASSET_BASE: where the large media live (the hosted site serves them from Vercel Blob; empty = this server)
+const ASSETS = import.meta.env.VITE_ASSET_BASE || '';
+const MEDIA = `${ASSETS}/vr/media`;
 
 // ------------------------------------------------------------------ state
 const params = {
@@ -541,7 +544,7 @@ envSphere.frustumCulled = false;
 envSphere.visible = false;
 stage.add(envSphere);
 function envUrl(clip = clipInfo()) {
-  return clip && clip.env ? clip.env : null;
+  return clip && clip.env ? (clip.env.startsWith('/') ? ASSETS + clip.env : clip.env) : null;
 }
 // ---- "infinite edges": the frame's border colours extended over the whole surroundings
 const AMB_W = 48;
@@ -1021,9 +1024,10 @@ const IS_VISIONOS = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchP
 // --- remote input log (dev server only): POSTs to /__vrlog -> .work/vrlog.jsonl on the PC
 const vlogQueue = [];
 function vlog(type, data = {}) {
+  if (import.meta.env.MODE === 'site') return; // the public site has no log endpoint
   vlogQueue.push({ t: Math.round(performance.now()), type, ...data });
 }
-setInterval(() => {
+if (import.meta.env.MODE !== 'site') setInterval(() => {
   if (!vlogQueue.length) return;
   const batch = vlogQueue.splice(0, vlogQueue.length);
   fetch('/__vrlog', { method: 'POST', body: JSON.stringify(batch), keepalive: true }).catch(() => {});
@@ -1140,7 +1144,7 @@ const controllers = [0, 1, 2, 3].map((i) => {
       tapFlash.until = performance.now() + 260;
       act(btn.id);
     }
-    else if (!onPanel) panel.visible = !panel.visible; // select empty space toggles the panel
+    else if (!onPanel) { if (SIMPLE) togglePlay(); else panel.visible = !panel.visible; } // select empty space toggles the panel (simple page: play / pause)
     mouse.lastClick = performance.now();
     c.userData.pressed = false;
   });
@@ -1291,7 +1295,7 @@ window.addEventListener('pointerup', (e) => {
   mouse.lastClick = performance.now();
   const hit = mouseRayHit();
   if (hit?.button) act(hit.button.id);
-  else if (!hit) panel.visible = !panel.visible;
+  else if (!hit) { if (SIMPLE) togglePlay(); else panel.visible = !panel.visible; }
 });
 
 // ------------------------------------------------------------------ recentering
@@ -1362,7 +1366,7 @@ async function initXR() {
     session.addEventListener('inputsourceschange', (e) => vlog('xr-sources', { added: e.added.map(srcInfo), removed: e.removed.map(srcInfo) }));
     session.addEventListener('visibilitychange', () => vlog('xr-visibility', { state: session.visibilityState }));
     recenterPending = true;
-    panel.visible = true;
+    panel.visible = !SIMPLE; // the simple page has no panel in VR: select = play / pause
     enterBtn.textContent = 'Exit VR';
     session.addEventListener('end', () => {
       enterBtn.textContent = 'Enter VR';
@@ -1537,6 +1541,7 @@ async function boot() {
     ? 'Quest 3 / Vision Pro: open this page in the headset browser and press <b>Enter VR</b>. In VR, Quest: point + trigger (or pinch). Vision Pro: look at a button and tap your fingers together. The panel sits to the right of the image; select empty space to show/hide it.'
     : `WebXR needs a secure context. On the headset open <code>https://&lt;this-PC-IP&gt;:3881/vr.html</code> (run <code>npm run dev:vr</code>) and accept the certificate.`;
 }
+initSimple();
 boot();
 
 // test hook (used by tools/vr/check_vr.mjs)

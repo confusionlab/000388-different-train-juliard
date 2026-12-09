@@ -3,99 +3,182 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#111814" />
-    <meta name="description" content="An empty Edwardian railway carriage. Explore the textured interior, inspect its reusable velvet seats, and download the 3D assets." />
-    <title>The Walnut Carriage — Different Train</title>
+    <meta name="theme-color" content="#141311" />
+    <meta name="description" content="Why the Different Trains quartet is being rebuilt in 3D for VR: the approaches tried, what broke, and the live demos." />
+    <title>Different Trains: rebuilding the performance in 3D</title>
+    <link rel="icon" href="data:," />
   </head>
   <body>
-    <main class="app">
-      <aside class="sidebar" aria-label="Scene controls">
-        <header class="identity">
-          <span class="eyebrow"><i></i> DIFFERENT TRAIN / 001</span>
-          <h1>The Walnut<br /><em>Carriage.</em></h1>
-          <p>A study in walnut, velvet<br />and the quiet of a journey.</p>
-        </header>
-
-        <nav class="modes" aria-label="Model view">
-          <button class="mode active" data-mode="interior" aria-pressed="true"><span>01</span> Interior <b>↗</b></button>
-          <button class="mode" data-mode="cutaway" aria-pressed="false"><span>02</span> Carriage cutaway <b>↗</b></button>
-          <button class="mode" data-mode="seat" aria-pressed="false"><span>03</span> Modular seat <b>↗</b></button>
+    <main class="report">
+      <header class="hero">
+        <p class="eyebrow">Different Trains · VR study · December 2026</p>
+        <h1>Rebuilding the performance in 3D</h1>
+        <p class="lede">Two days of experiments, and why I'm moving from footage to a fully 3D quartet.</p>
+        <nav class="hero-actions">
+          <a class="btn primary" href="#demo">Try the live demo</a>
+          <a class="btn" href="#tried">What I tried</a>
         </nav>
+      </header>
 
-        <section class="controls" aria-label="Display settings">
-          <div class="section-label">ASSEMBLY</div>
-          <label class="toggle"><span>Seat modules</span><input id="seats-visible" type="checkbox" checked /><i></i></label>
-          <label class="toggle"><span>Ceiling &amp; clerestory</span><input id="roof-visible" type="checkbox" checked /><i></i></label>
-          <label class="toggle"><span>Near wall</span><input id="wall-visible" type="checkbox" checked /><i></i></label>
-          <label class="toggle"><span>Compartment dividers</span><input id="partitions-visible" type="checkbox" checked /><i></i></label>
-          <label class="toggle"><span>Wireframe</span><input id="wireframe" type="checkbox" /><i></i></label>
-          <div class="range-heading"><label for="exposure">Daylight</label><output id="exposure-value">1.0</output></div>
-          <input class="range" id="exposure" type="range" min="0.5" max="2" value="1" step="0.05" />
-          <div id="seat-selection" class="selection" hidden>
-            <span class="section-label">SELECTED MODULE</span>
-            <p id="selected-name"></p>
-            <button id="inspect-seat">Inspect this seat ↗</button>
-          </div>
-        </section>
+      <figure class="wide">
+        <video data-src="sbs" autoplay muted loop playsinline preload="metadata"></video>
+        <figcaption>Left: the source footage. Right: the same frames rebuilt in 3D (Unreal Engine, quick preview render).</figcaption>
+      </figure>
 
-        <details class="materials" open>
-          <summary>Material library <span>12</span></summary>
-          <div id="material-grid" class="material-grid"></div>
-          <p class="material-note">Image-generated surfaces.<br />UV mapped with normal &amp; roughness detail.</p>
-        </details>
-
-        <section class="downloads" aria-label="Download model files">
-          <span class="section-label">TAKE IT WITH YOU</span>
-          <a href="/models/train-interior.blend" download>Editable Blender scene <span>.blend ↓</span></a>
-          <a href="/models/train-interior.glb" download>Complete carriage <span>.glb ↓</span></a>
-          <a href="/models/seat-module.glb" download>Independent seat <span>.glb ↓</span></a>
-          <a href="/models/modular-seat-obj.zip" download>Seat + OBJ textures <span>.zip ↓</span></a>
-          <a href="/models/seat-module.mtl" download>OBJ material file <span>.mtl ↓</span></a>
-          <a href="/models/carriage-shell.glb" download>Carriage shell <span>.glb ↓</span></a>
-        </section>
-        <footer>NO PASSENGERS. EVERY DETAIL PRESENT.</footer>
-      </aside>
-
-      <section class="stage" aria-label="Interactive 3D model">
-        <canvas id="canvas" aria-label="3D carriage. Drag to orbit, scroll to zoom, right-drag to pan. W, A, S, D moves along the aisle." tabindex="0"></canvas>
-        <div class="stage-heading"><span id="view-label">01 — INTERIOR</span><span class="live-label"><i></i> LIVE 3D</span></div>
-        <div class="stage-corner"><span>EDWARDIAN PASSENGER COACH</span><span id="geometry-label">PREPARING THE CARRIAGE</span></div>
-        <div class="loading" id="loading" role="status" aria-live="polite">
-          <span class="loading-mark">DT</span>
-          <p id="loading-text">Opening the carriage…</p>
-          <div class="loading-track"><i id="loading-progress"></i></div>
-        </div>
-        <div class="camera-bar" aria-label="Camera presets">
-          <span class="camera-label">VIEWPOINT</span>
-          <button data-camera="Window_Bay" class="active">Window bay</button>
-          <button data-camera="Aisle">Aisle</button>
-          <button data-camera="Reverse_Bay">Reverse</button>
-          <button data-camera="Seat_Detail">Detail</button>
-          <button id="reset-camera" aria-label="Reset current camera">↺</button>
-        </div>
-        <div class="stage-bottom">
-          <span>DRAG TO ORBIT · SCROLL TO ZOOM · RIGHT-DRAG TO PAN</span>
-          <button id="render-gallery">View rendered photographs <span>↗</span></button>
-        </div>
+      <section id="tldr">
+        <h2>TL;DR</h2>
+        <p>
+          I spent two days trying to put the footage into a 3D world, using depth estimation, stereo conversion and keyed
+          video on a 3D set. Every method came out <strong>too glitchy and too low-resolution for VR</strong>.
+        </p>
+        <p>
+          What I noticed is that the performance itself is very constrained. Bowing, fingering and small head and body
+          movements are almost the whole performance. So I'm <strong>rebuilding everything in 3D</strong>, with an avatar
+          of each musician driven by motion capture and by the score. It's similar to how Pixar rigged the piano in
+          <em>Soul</em> so the keys respond to the fingers: here the score can drive the avatars' fingering. Kate and I
+          talked about filming a rehearsal with no background or costumes, which would give us clean arm movement to work
+          from.
+        </p>
+        <p>
+          I'm confident we can get to about 95% photorealism. Going fully 3D also lets us add
+          <strong>real train motion</strong>, which footage can't do.
+        </p>
+        <p>I'm now looking at three ways to deliver it:</p>
+        <ol class="options">
+          <li><strong>Photoreal in Unreal, rendered to stereoscopic 360 video.</strong> Best quality, but you lose the parallax when you move your head.</li>
+          <li><strong>A PC streaming to the Quest 3.</strong> Full quality and parallax, but it means extra hardware to manage on performance night.</li>
+          <li><strong>Running natively on the Quest 3.</strong> Simplest setup, but lower quality.</li>
+        </ol>
+        <p>I'll keep you posted as I test each one.</p>
       </section>
+
+      <section id="tried">
+        <h2><span class="num">1</span> What I tried</h2>
+        <p>I tested the options in order, from simple 2D to full 3D. Each one has a live demo you can open.</p>
+
+        <article class="level">
+          <h3><span class="tag">Level 1</span> Flat 2D video placed in space</h3>
+          <figure><video data-src="flat" autoplay muted loop playsinline preload="metadata"></video></figure>
+          <p class="verdict"><b class="ok">Works:</b> simplest to do. <b class="bad">Breaks:</b> no depth at all. Moving your head shows it's a flat card.</p>
+          <a class="try" data-demo="flat">Open live demo</a>
+        </article>
+
+        <article class="level">
+          <h3><span class="tag">Level 2</span> Depth map that pushes the video out into 3D</h3>
+          <figure><video data-src="depth" autoplay muted loop playsinline preload="metadata"></video></figure>
+          <p class="verdict"><b class="ok">Works:</b> some sense of volume. <b class="bad">Breaks:</b> lots of artifacts.</p>
+          <p>
+            A depth map is fine for effects like shallow depth of field, but stereo needs a separate image for each eye. A
+            depth map can't know what's <em>behind</em> an object, so the second eye's view has gaps that get guessed, and
+            it looks glitchy. Watch the edges of the players as the view swings.
+          </p>
+          <a class="try" data-demo="depth">Open live demo</a>
+        </article>
+
+        <article class="level">
+          <h3><span class="tag">Level 3</span> Converting video straight to stereo with local models</h3>
+          <figure><video data-src="stereo" autoplay muted loop playsinline preload="metadata"></video>
+            <figcaption>On a flat screen, the left and right eye alternate. In the headset, each eye sees its own image.</figcaption></figure>
+          <p class="verdict"><b class="ok">Works:</b> the best stereo result of the lot. <b class="bad">Breaks:</b> the depth is weak. Turning it up brings the artifacts back, because the model has to guess more of what's hidden.</p>
+          <a class="try" data-demo="stereo">Open live demo</a>
+        </article>
+
+        <article class="level">
+          <h3><span class="tag">Level 4</span> 360 panorama generated from a still frame</h3>
+          <figure><video data-src="pano" autoplay muted loop playsinline preload="metadata"></video></figure>
+          <p class="verdict"><b class="ok">Works:</b> a full surround view. <b class="bad">Breaks:</b> the background doesn't move, and generated 360 <em>video</em> isn't good enough yet.</p>
+          <a class="try" data-demo="pano">Open live demo</a>
+        </article>
+
+        <article class="level">
+          <h3><span class="tag">Level 5</span> Keyed-out musicians on a 3D train set</h3>
+          <figure><video data-src="coach_video" autoplay muted loop playsinline preload="metadata"></video></figure>
+          <p class="verdict"><b class="ok">Works:</b> fairly well. The scene responds when you move your head up, down, left and right. <b class="bad">Breaks:</b> the musicians are still flat video. Move your head too far and the illusion breaks, and the footage quality doesn't blend with the 3D set.</p>
+          <a class="try" data-demo="coach">Open live demo</a>
+        </article>
+
+        <article class="level">
+          <h3><span class="tag">Level 6</span> Full 3D rebuild: motion capture plus avatars</h3>
+          <figure><video data-src="coach_3d" autoplay muted loop playsinline preload="metadata"></video>
+            <figcaption>Rendered in Unreal Engine (quick preview quality). The live demo runs the same scene in the browser.</figcaption></figure>
+          <p class="verdict"><b class="ok">Works:</b> it holds from every angle and solves the problems above. <b class="bad">Costs:</b> it needs more computing power (see section 4). This is an early web version; the look keeps improving.</p>
+          <a class="try" data-demo="full3d">Open live demo</a>
+        </article>
+      </section>
+
+      <section id="video">
+        <h2><span class="num">2</span> Why video falls short in VR</h2>
+        <figure class="wide"><video data-src="bow_compare" autoplay muted loop playsinline preload="metadata"></video>
+          <figcaption>Close-ups. Left: keyed video, with flickering edges and holes around the bow and arms. Right: the 3D players.</figcaption></figure>
+        <dl class="points">
+          <dt>Resolution</dt>
+          <dd>On a screen, 4K is plenty. In a headset, the image has to cover your whole field of view, including the edges of your vision, so each pixel is stretched much further. 1080p looks low-res in VR, and even 4K isn't really enough.</dd>
+          <dt>Noise</dt>
+          <dd>Video doesn't store exact pixel values well. Grain and compression noise make edges shimmer, and thin, fast-moving things like the bow are the worst.</dd>
+          <dt>What video does well</dt>
+          <dd>It reliably records where each musician is, where the bow is, how it moves, and the timing. That is the part we need.</dd>
+        </dl>
+      </section>
+
+      <section id="rebuild">
+        <h2><span class="num">3</span> Why rebuilding in 3D works</h2>
+        <dl class="points">
+          <dt>Exact pixels can be predicted</dt>
+          <dd>If we know where the bow is, we know exactly how it should look. The same is true for the whole musician: given arm positions and timing, a 3D avatar can recreate the image accurately.</dd>
+          <dt>The movement is very limited</dt>
+          <dd>Four people sit and play string instruments. Their range of motion is small and orderly, with very few surprises, so the scene is easy to predict and rebuild.</dd>
+          <dt>The score can drive the animation</dt>
+          <dd>Like the <em>Soul</em> piano rig, a few known inputs (the notes in the score plus the captured arm movement) can drive the fingering and hand contact through procedural rigging. That should make the animation much more accurate.</dd>
+        </dl>
+        <dl class="points">
+          <dt>Quality can keep improving</dt>
+          <dd>From here, visual quality comes down to better models, lighting and rendering, all of which we can keep working on.</dd>
+          <dt>We control the camera and the lighting</dt>
+          <dd>We can move the camera anywhere and use any lighting style. That also makes the <strong>projection version</strong> of the project possible.</dd>
+        </dl>
+        <figure class="wide"><video data-src="looks" autoplay muted loop playsinline preload="metadata"></video>
+          <figcaption>The same scene in Unreal Engine with two lighting styles.</figcaption></figure>
+        <dl class="points">
+          <dt>We can add train motion. I think this one matters most.</dt>
+          <dd>The footage was shot on still ground, so the musicians' bodies don't move the way they would on a moving train. We could shake the camera, but there's no way to add subtle or strong train sway to the people in the footage. Even if the footage looked perfectly real, the missing motion would leave it in the uncanny valley. In 3D, train movement is a physics animation layered on top, which is very doable. <span class="next">Next on the list.</span></dd>
+        </dl>
+      </section>
+
+      <section id="delivery">
+        <h2><span class="num">4</span> The trade-off: computing power</h2>
+        <p>Photoreal 3D probably needs more power than the Quest 3 has built in. That's what leads to the three delivery options:</p>
+        <div class="table">
+          <table>
+            <thead><tr><th>Option</th><th>Quality</th><th>Head-movement parallax</th><th>Show-night setup</th></tr></thead>
+            <tbody>
+              <tr><td><b>1.</b> Unreal, rendered to stereoscopic 360 video</td><td>Highest</td><td class="no">No</td><td>Simple</td></tr>
+              <tr><td><b>2.</b> PC streaming to the Quest 3</td><td>High</td><td class="yes">Yes</td><td>Extra hardware</td></tr>
+              <tr><td><b>3.</b> Running natively on the Quest 3</td><td>Lower</td><td class="yes">Yes</td><td>Simple</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figure class="wide"><video data-src="metahuman" autoplay muted loop playsinline preload="metadata"></video>
+          <figcaption>Toward option 1: an offline Unreal render of the cellist as a MetaHuman (pilot, work in progress). The live demos on this page are option 3.</figcaption></figure>
+      </section>
+
+      <section id="conclusion">
+        <h2><span class="num">5</span> Conclusion</h2>
+        <p>
+          Rebuilding everything in 3D is the best path. It fixes the resolution and noise problems, lets us add train
+          motion, and keeps the camera and lighting under our control for both the VR and projection versions. The open
+          question is which way we deliver it.
+        </p>
+      </section>
+
+      <section id="demo" class="demo">
+        <h2>Live demo</h2>
+        <p class="demo-how" id="demo-how">Pick an approach. It opens full screen; drag to look around. On a Meta Quest 3, open this page in the headset's browser and press <b>Enter VR</b>.</p>
+        <nav class="demo-grid" id="demo-grid" aria-label="Live demos"></nav>
+        <p class="small">Levels 5 and 6 load a full 3D train (about 100 MB and 350 MB). Give them a moment on the first visit.</p>
+      </section>
+
+      <footer class="foot">Different Trains · ConFusion Lab</footer>
     </main>
-
-    <dialog id="material-dialog">
-      <div class="dialog-header"><span id="material-title"></span><button data-close="material-dialog" aria-label="Close material preview">×</button></div>
-      <img id="material-preview" alt="" />
-      <div class="dialog-footer"><span>Original imagegen texture</span><a id="texture-download" download>Download PNG ↓</a></div>
-    </dialog>
-
-    <dialog id="gallery-dialog">
-      <div class="dialog-header"><span>Rendered from the 3D model</span><button data-close="gallery-dialog" aria-label="Close rendered views">×</button></div>
-      <p class="gallery-note">Cycles lighting and reflections. These are renders of the modeled scene.</p>
-      <div class="render-grid">
-        <a href="/renders/window_bay.png" target="_blank" rel="noopener"><img src="/renders/window_bay.png" alt="3D render of the window-side compartment" loading="lazy" /><span>01 / Window bay</span></a>
-        <a href="/renders/aisle.png" target="_blank" rel="noopener"><img src="/renders/aisle.png" alt="3D render looking down the carriage aisle" loading="lazy" /><span>02 / Central aisle</span></a>
-        <a href="/renders/reverse_bay.png" target="_blank" rel="noopener"><img src="/renders/reverse_bay.png" alt="3D render from the reverse diagonal angle" loading="lazy" /><span>03 / Reverse angle</span></a>
-        <a href="/renders/modular-seat.png" target="_blank" rel="noopener"><img src="/renders/modular-seat.png" alt="Studio render of the separate modular seat" loading="lazy" /><span>04 / Independent seat module</span></a>
-      </div>
-    </dialog>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/report/report.js"></script>
   </body>
 </html>

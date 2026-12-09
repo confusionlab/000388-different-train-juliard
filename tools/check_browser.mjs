@@ -11,7 +11,7 @@ const report = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(target);
+  await page.goto(`${target}/carriage.html`);
   await page.waitForFunction(() => window.trainViewer?.ready, { timeout: 45000 });
   await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#loading')).opacity) === 0);
   const initial = await page.evaluate(() => window.trainViewer.snapshot());

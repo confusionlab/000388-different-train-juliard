@@ -5,3 +5,7 @@ dist/
 *.blend2
 .work/
 __pycache__/
+.vercel
+.env*
+!.env
+!.env.site

@@ -1,0 +1,12 @@
+# the site build only needs the pages, src/ and the Vite config; the media are in Vercel Blob (docs/SITE.md)
+/public
+/assets
+/docs
+/dist
+/.work
+/carriage.html
+/compare.html
+/tools/*
+!/tools/vr
+/tools/vr/*
+!/tools/vr/vite-vrlog.js

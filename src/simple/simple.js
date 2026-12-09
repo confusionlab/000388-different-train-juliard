@@ -1,0 +1,108 @@
+// The simple page (?ui=simple): what the public site links to.
+//
+// Every tuning control of vr.html / train.html is hidden. Left: one button per approach from the report (it opens
+// that approach). Right: Play / Pause and Enter VR (only where the browser can do VR, e.g. the Quest 3 browser).
+// The buttons drive the page's own (hidden) #play and #enter-vr, so the page logic is untouched.
+
+export const SIMPLE = new URLSearchParams(location.search).get('ui') === 'simple';
+
+// the approaches, in the report's order. `match` = the URL parameters that identify the current one
+export const DEMOS = [
+  { id: 'flat', n: 1, label: 'Flat video', page: '/vr.html', q: { clip: 'quartet_color', model: 'vda_l', mode: 'flat', backdrop: 'void', edge: 'soft' } },
+  { id: 'depth', n: 2, label: 'Depth map', page: '/vr.html', q: { clip: 'quartet_color', model: 'vda_l', mode: 'depth', backdrop: 'void', edge: 'soft' } },
+  { id: 'stereo', n: 3, label: 'AI stereo', page: '/vr.html', q: { clip: 'quartet_color', model: 'stereopilot_wide', mode: 'sbs', backdrop: 'void', edge: 'soft' } },
+  { id: 'pano', n: 4, label: '360° panorama', page: '/vr.html', q: { clip: 'quartet_color', model: 'stereopilot_wide', mode: 'sbs', backdrop: 'env', edge: 'soft' } },
+  { id: 'coach', n: 5, label: 'Video in a 3D train', page: '/train.html', q: { quartet: 'video' } },
+  { id: 'full3d', n: 6, label: 'Full 3D', page: '/train.html', q: { quartet: '3d' } },
+];
+export const demoHref = (d) => `${d.page}?${new URLSearchParams({ ui: 'simple', ...d.q })}`;
+
+function currentDemo() {
+  const q = new URLSearchParams(location.search);
+  return DEMOS.find((d) => location.pathname.endsWith(d.page) && Object.entries(d.q).every(([k, v]) => (q.get(k) || '') === v)) || null;
+}
+
+const CSS = `
+  body.simple .bar, body.simple .hint, body.simple #sbs-panel { display: none !important; }
+  body.simple #xr-canvas { left: 0 !important; width: 100% !important; }
+  .sx { position: fixed; z-index: 10; font: 500 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; color: #eee; }
+  .sx a, .sx button { font: inherit; color: inherit; text-decoration: none; cursor: pointer; border: 1px solid rgba(255,255,255,.18);
+    background: rgba(12,12,12,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-radius: 999px;
+    padding: 10px 16px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .sx a:hover, .sx button:hover:not(:disabled) { background: rgba(40,40,40,.8); border-color: rgba(255,255,255,.35); }
+  .sx button:disabled { opacity: .45; cursor: default; }
+  .sx .on { background: #f2efe8 !important; color: #111 !important; border-color: #f2efe8 !important; }
+  .sx .n { opacity: .55; font-variant-numeric: tabular-nums; }
+  .sx .on .n { opacity: .6; }
+  .sx-top { top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; gap: 10px; pointer-events: none; }
+  .sx-top > * { pointer-events: auto; }
+  .sx-title { padding: 10px 16px; border-radius: 999px; background: rgba(12,12,12,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .sx-title:empty { display: none; }
+  .sx-bottom { bottom: 14px; left: 14px; right: 14px; display: flex; gap: 10px; justify-content: space-between; align-items: flex-end; pointer-events: none; }
+  .sx-bottom > * { pointer-events: auto; }
+  .sx-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sx-act { display: flex; gap: 8px; }
+  .sx .vr { background: #f2efe8; color: #111; border-color: #f2efe8; font-weight: 600; }
+  .sx .vr:hover { background: #fff !important; }
+  .sx-loading { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 18px; border-radius: 999px; background: rgba(12,12,12,.62);
+    pointer-events: none; transition: opacity .4s; }
+  @media (max-width: 720px) { .sx-bottom { flex-direction: column; align-items: stretch; } .sx-pick a { padding: 8px 12px; font-size: 13px; } }
+`;
+
+// call once the page's DOM controls exist
+export function initSimple() {
+  if (!SIMPLE) return;
+  document.body.classList.add('simple');
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  document.head.appendChild(style);
+  const cur = currentDemo();
+
+  const top = document.createElement('div');
+  top.className = 'sx sx-top';
+  top.innerHTML = `<a href="/">&larr; Report</a><span class="sx-title">${cur ? `${cur.n}. ${cur.label}` : ''}</span><span></span>`;
+
+  const bottom = document.createElement('div');
+  bottom.className = 'sx sx-bottom';
+  const pick = document.createElement('nav');
+  pick.className = 'sx-pick';
+  pick.setAttribute('aria-label', 'Approach');
+  for (const d of DEMOS) {
+    const a = document.createElement('a');
+    a.href = demoHref(d);
+    a.innerHTML = `<span class="n">${d.n}</span>${d.label}`;
+    if (d === cur) a.className = 'on';
+    pick.appendChild(a);
+  }
+  const act = document.createElement('div');
+  act.className = 'sx-act';
+  const play = document.createElement('button');
+  const vr = document.createElement('button');
+  vr.className = 'vr';
+  act.append(play, vr);
+  bottom.append(pick, act);
+  document.body.append(top, bottom);
+
+  // mirror the page's own buttons
+  const srcPlay = document.querySelector('#play');
+  const srcVr = document.querySelector('#enter-vr');
+  const mirror = () => {
+    play.textContent = srcPlay?.textContent?.startsWith('Pause') ? 'Pause' : 'Play';
+    const t = srcVr?.textContent || '';
+    vr.hidden = !srcVr || srcVr.disabled; // no VR on this device: no button (desktop: drag to look around)
+    vr.textContent = /exit/i.test(t) ? 'Exit VR' : 'Enter VR';
+  };
+  play.addEventListener('click', () => srcPlay?.click());
+  vr.addEventListener('click', () => srcVr?.click());
+  for (const el of [srcPlay, srcVr]) if (el) new MutationObserver(mirror).observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+  mirror();
+
+  // a hint until the first interaction
+  const hint = document.createElement('div');
+  hint.className = 'sx sx-loading';
+  hint.textContent = 'Drag to look around · press Play';
+  document.body.appendChild(hint);
+  const hide = () => { hint.style.opacity = 0; setTimeout(() => hint.remove(), 500); };
+  addEventListener('pointerdown', hide, { once: true });
+  setTimeout(hide, 6000);
+}
