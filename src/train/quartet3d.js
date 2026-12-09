@@ -36,7 +36,7 @@ import { createHumanizer, HUMANIZE_DEFAULTS, HUMANIZE_LAYERS } from './humanize.
 
 const MATTE_LAYER = 3;
 
-export function createQuartet3D({ renderer, world, video, base = '/train', gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade }) {
+export function createQuartet3D({ renderer, world, video, base = '/train', gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade, look: fx = null }) {
   const DIR = `${base}/quartet3d`;
   const group = new THREE.Group();
   group.name = 'quartet3d';
@@ -210,12 +210,15 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       }
       uniforms.uQLook.value.set(look.wrap, look.floor, look.spec, look.shade_back);
       const names = Object.keys(meta.players);
+      // (fx: the look module, src/train/quartet3d_look.js; without its assets the plain materials below are used)
+      const fxLoad = fx ? fx.load().catch((e) => { console.warn('look assets failed to load', e); fx = null; }) : null;
       const [probe, drivers, ...gltfs] = await Promise.all([
         new EXRLoader().loadAsync(`${base}/${layout?.probe || 'coach_probe.exr'}`),
         meta.drivers ? fetch(`${DIR}/${meta.drivers}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
         ...names.map((n) => loader.loadAsync(`${DIR}/${meta.players[n].file}`)),
       ]);
       if (drivers) humanizer = createHumanizer(drivers, hzParams);
+      await fxLoad;
       probe.mapping = THREE.UVMapping;
       probe.wrapS = THREE.RepeatWrapping;
       probe.wrapT = THREE.ClampToEdgeWrapping;
@@ -225,6 +228,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       probe.needsUpdate = true;
       uniforms.uQProbe.value = probe;
       uniforms.uQProbeMips.value = Math.log2(probe.image.width) - 2.5;
+      fx?.setProbe(probe, uniforms.uQProbeMips.value);
       const aniso = /OculusBrowser|Quest|Macintosh.*Mobile|VisionOS/i.test(navigator.userAgent) ? 2 : 8;
       const zs = names.map((n) => meta.players[n].seat[1]);
       const zMid = (Math.min(...zs) + Math.max(...zs)) / 2;
@@ -243,7 +247,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
           o.frustumCulled = false;                 // the rest-pose bounds mean nothing once seated
           const body = !!o.isSkinnedMesh;
           for (const k of ['map', 'normalMap', 'roughnessMap']) if (o.material[k]) o.material[k].anisotropy = aniso;
-          if (!seen.has(o.material)) seen.set(o.material, playerMaterial(o.material, { body, back }));
+          if (!seen.has(o.material)) seen.set(o.material, fx ? o.material : playerMaterial(o.material, { body, back }));
           // a twin on the matte layer, for the shadows on the coach
           const twin = body ? new THREE.SkinnedMesh(o.geometry, matteMat[back ? 1 : 0]) : new THREE.Mesh(o.geometry, matteMat[back ? 1 : 0]);
           if (body) twin.bind(o.skeleton, o.bindMatrix);
@@ -251,6 +255,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
           twin.layers.set(MATTE_LAYER);
           mattes.push([o, twin]);
         });
+        fx?.applyTo(root, name);                   // path-traced light, skin, eyes, hair, cloth, varnish (quartet3d_look.js)
         for (const [o, twin] of mattes) {
           twin.position.copy(o.position); twin.quaternion.copy(o.quaternion); twin.scale.copy(o.scale);
           o.parent.add(twin);

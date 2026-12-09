@@ -18,13 +18,14 @@ import '../vr/style.css';
 import * as THREE from 'three';
 import { createCoach } from './coach.js';
 import { createQuartet3D } from './quartet3d.js';
+import { createQuartetLook } from './quartet3d_look.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const $ = (s) => document.querySelector(s);
 const BASE = '/train';
 const query = new URLSearchParams(location.search);
 
-const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0', quartet: query.get('quartet') === '3d' ? '3d' : 'video' };
+const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0', look: query.get('look') === 'noir' ? 'noir' : 'warm', quartet: query.get('quartet') === '3d' ? '3d' : 'video' };
 // where the viewer sits: across the aisle from the quartet, looking at the far (window) wall (+z)
 const VIEW = new THREE.Vector3(0.95, 1.2, -0.42); // standing in the aisle, at its near edge
 
@@ -63,9 +64,12 @@ const worldInv = new THREE.Matrix4();
 const gradeUniforms = {
   uGrade: { value: 1 }, uTime: { value: 0 }, uExposure: { value: 1 },
   uGradeMode: { value: 1 }, uEyeW: { value: 1e6 }, uGrain: { value: 0.05 },
+  // the print's numbers (a look preset sets them; these are the warm print): saturation, toe gamma, contrast, gain; lift; tint of toe / of mids and highs; grain
+  uPrintA: { value: new THREE.Vector4(0.84, 1, 1, 0.905) }, uPrintLift: { value: new THREE.Vector3(0.046, 0.041, 0.032) },
+  uPrintLo: { value: new THREE.Vector3(1, 1, 1.02) }, uPrintHi: { value: new THREE.Vector3(1.05, 1, 0.915) }, uPrintGrain: { value: 1 },
 };
 const GRADE_GLSL = /* glsl */ `
-  uniform float uGrade, uTime, uExposure, uGradeMode, uEyeW, uGrain;
+  uniform float uGrade, uTime, uExposure, uGradeMode, uEyeW, uGrain, uPrintGrain; uniform vec4 uPrintA; uniform vec3 uPrintLift, uPrintLo, uPrintHi;
   vec3 compSrgbToLin(vec3 c) { c = max(c, 0.0); return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
   vec3 compLinToSrgb(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
   // AgX, as in three's tonemapping_pars_fragment (the coach is authored for it)
@@ -93,10 +97,11 @@ const GRADE_GLSL = /* glsl */ `
   // the print: d is display-referred sRGB; warm, slightly faded, lifted blacks, soft whites, grain
   vec3 filmLook(vec3 d, vec2 fc) {
     float l = dot(d, vec3(0.2126, 0.7152, 0.0722));
-    vec3 g = mix(vec3(l), d, 0.84);
-    g *= mix(vec3(1.0, 1.0, 1.02), vec3(1.05, 1.0, 0.915), smoothstep(0.0, 0.6, l));   // cool toe, warm mids and highs
-    g = g * 0.905 + vec3(0.046, 0.041, 0.032);
-    g += compGrain(fc) * uGrain * (1.1 - 0.6 * l);
+    vec3 g = mix(vec3(l), d, uPrintA.x);
+    g = (pow(max(g, 0.0), vec3(uPrintA.y)) - 0.42) * uPrintA.z + 0.42;                  // toe and contrast (1, 1: none)
+    g *= mix(uPrintLo, uPrintHi, smoothstep(0.0, 0.6, l));                              // warm print: cool toe, warm mids and highs
+    g = max(g, 0.0) * uPrintA.w + uPrintLift;
+    g += compGrain(fc) * uGrain * uPrintGrain * (1.1 - 0.6 * l);
     return g;
   }
   // scene-linear light -> what the material writes
@@ -238,6 +243,7 @@ const lookUniforms = {
   uEdge: { value: new THREE.Vector4(0.05, 0.9, 0.6, 3.0) }, // matte choke lo / hi, soften radius, wrap radius (px)
   uShadeBack: { value: 0.15 },
   uTone: { value: new THREE.Vector2(1.15, 1.12) }, // contrast, saturation of the footage
+  uRimMax: { value: 0.35 }, uRimOff: { value: 0.2 }, // how far the light wrap may go, and how much of it where no window is behind (look presets: back light)
 };
 const extUniform = { value: new THREE.Vector2(0.8, 1.0) };
 const PEOPLE_VERT = /* glsl */ `
@@ -278,7 +284,7 @@ function peopleMaterial(cfg, layer, eye, frame) {
     vertexShader: PEOPLE_VERT,
     fragmentShader: GRADE_GLSL + COMP_GLSL + PEOPLE_MATTE_GLSL + /* glsl */ `
       uniform vec4 tC, tP, uWin, uWall, uEdge; uniform vec2 uPx; uniform vec3 uKey, uWinCol, uAmbCol;
-      uniform float uShadeBack; uniform vec2 uTone; uniform mat4 uCompWorldInv;
+      uniform float uShadeBack, uRimMax, uRimOff; uniform vec2 uTone; uniform mat4 uCompWorldInv;
       varying vec3 vCoach;
       void main() {
         vec2 f = vF + vec2(uShift, 0.0);
@@ -317,7 +323,7 @@ function peopleMaterial(cfg, layer, eye, frame) {
           * smoothstep(uWin.y + 0.1, uWin.y - 0.1, hp.y);
         vec3 behind = mix(uAmbCol, uWinCol, win);
         // a thin rim on the outermost pixels of the silhouette, nothing further in
-        lit = mix(lit, behind, clamp(edge * uWall.z * mix(0.2, 1.0, win), 0.0, 0.35));
+        lit = mix(lit, behind, clamp(edge * uWall.z * mix(uRimOff, 1.0, win), 0.0, uRimMax));
         gl_FragColor = vec4(filmFinish(lit) * alpha, alpha);
       }`,
     transparent: true,
@@ -347,7 +353,31 @@ let peopleCfg = null;
 const videoZ = new THREE.Vector2(0.45, 1.0); // z of the video layers (people.json), for the coach's shadows
 
 // ------------------------------------------------------------------ quartet as 3D characters (src/train/quartet3d.js)
-const q3d = createQuartet3D({ renderer, world, video, base: BASE, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade });
+// the look of the 3D players and the scene's look presets (src/train/quartet3d_look.js)
+//   ?look=warm|noir (the Look control; in VR the floor switch next to Video | 3D); ?q=ultra|high|quest: the tier; ?fx=0: without the module
+const qlook = query.get('fx') === '0' ? null : createQuartetLook({ renderer, base: BASE, gradeUniforms, GRADE_GLSL, addGrade, tier: query.get('q'), preset: params.look });
+if (qlook) world.add(qlook.button);
+// a preset also sets the scene-wide numbers main.js owns: exposure, bloom, vignette, matte shadow strength, and the video players' trims
+let lookPreset = qlook?.presetParams || null;
+let filmBase = null;
+function applyLookVideo() {
+  const base = peopleCfg?.look || {}, v = lookPreset?.video || {};
+  filmBase ||= { ...film };
+  Object.assign(film, filmBase, base.film || {}, lookPreset?.film || {});    // bloom, vignette: the page's, then people.json's, then the preset's
+  lookUniforms.uWall.value.z = (base.wrap ?? 0.2) * (v.wrap ?? 1);          // light wrap: a window rim on the players
+  lookUniforms.uEdge.value.w = (base.edge?.[3] ?? 3.0) * (v.rimPx ?? 1);    // ... its width (pixels of the footage)
+  lookUniforms.uRimMax.value = v.rimMax ?? 0.35;
+  lookUniforms.uRimOff.value = v.rimOff ?? 0.2;
+  const t = base.tone || [1.15, 1.12], k = v.tone || [1, 1];
+  lookUniforms.uTone.value.set(t[0] * k[0], t[1] * k[1]);
+  applyProbe();                                                             // (the key: less front light under noir)
+}
+qlook?.onPreset((name, p) => { lookPreset = p; params.look = name; applyLookVideo(); sync(); });
+// a new preset changes the coach's light: the ambient probe is measured afresh on the next frame (also in VR)
+let probePending = false;
+function setLook(name) { params.look = name; qlook?.setPreset(name).then(() => { probePending = true; }); }
+addEventListener('keydown', (e) => { if (e.code === 'KeyL' && qlook) setLook(qlook.nextPreset()); });
+const q3d = createQuartet3D({ renderer, world, video, base: BASE, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade, look: qlook });
 const is3d = () => params.quartet === '3d' && q3d.ready;
 // The clock and the sound: the keyed video in Video mode, the 3D quartet's own (longer) audio track in 3D mode.
 // Segment time = video time + q3d.videoOffset. On a mode change the play state and the time go to the other one.
@@ -443,12 +473,17 @@ probeCam.lookAt(VIEW.x, 1.0, 1.45);
 probeCam.layers.enableAll();
 const probeBuf = new Uint16Array(64 * 40 * 4);
 const probe = { amb: new THREE.Color(0.25, 0.25, 0.25), win: new THREE.Color(2, 2, 2), ok: false, n: 0 };
-function updateProbe() {
-  if (!coachLoaded || renderer.xr.isPresenting) return;
+function updateProbe(force = false) {
+  if (!coachLoaded || (renderer.xr.isPresenting && !force)) return;
   const on = compUniforms.uCompZ.value.w;
   const mode = gradeUniforms.uGradeMode.value;
   const vis = peopleGroup.visible, vis3d = q3d.group.visible;
   const bg = scene.background;
+  // in VR the coach is moved onto the viewer (recenter()); the probe looks at it from its own place, so for a
+  // forced probe (a look preset changed in the headset) the coach goes back to the origin for this one render
+  const moved = renderer.xr.isPresenting ? [world.position.clone(), world.rotation.clone()] : null;
+  const place = (pos, rot) => { world.position.copy(pos); world.rotation.copy(rot); world.updateMatrixWorld(true); worldInv.copy(world.matrixWorld).invert(); coach.update(0, params); };
+  if (moved) place(new THREE.Vector3(), new THREE.Euler());
   compUniforms.uCompZ.value.w = 0;
   gradeUniforms.uGradeMode.value = 0; // scene-linear
   peopleGroup.visible = false;
@@ -499,6 +534,7 @@ function updateProbe() {
   } catch (e) {
     console.warn('ambient probe failed', e);
   }
+  if (moved) place(...moved);
   compUniforms.uCompZ.value.w = on;
   gradeUniforms.uGradeMode.value = mode;
   peopleGroup.visible = vis;
@@ -509,7 +545,7 @@ function updateProbe() {
 const lumOf = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 function applyProbe() {
   const look = peopleCfg?.look || {};
-  const gain = look.key ?? 1.0;          // trim on the probe's estimate of the light on the players
+  const gain = (look.key ?? 1.0) * (lookPreset?.video?.key ?? 1);   // trim on the probe's estimate of the light on the players (x the look preset's)
   const tint = look.tint ?? 0.45;        // how much of the coach's colour the light on the players takes
   const la = Math.max(lumOf(probe.amb), 1e-4);
   const key = lookUniforms.uKey.value.copy(probe.amb).multiplyScalar(1 / la).lerp(new THREE.Color(1, 1, 1), 1 - tint);
@@ -517,7 +553,7 @@ function applyProbe() {
   lookUniforms.uAmbCol.value.copy(probe.amb).multiplyScalar(0.5);
   // the wrap is a soft rim, not a light source: the glass counts as at most a few times the light on the players
   const lw = Math.max(lumOf(probe.win), 1e-4);
-  lookUniforms.uWinCol.value.copy(probe.win).multiplyScalar(Math.min(1, ((look.window ?? 3.0) * la * gain) / lw));
+  lookUniforms.uWinCol.value.copy(probe.win).multiplyScalar(Math.min(1, ((look.window ?? 3.0) * (lookPreset?.video?.window ?? 1) * la * gain) / lw));
   const L = coach.layout;
   if (L) {
     lookUniforms.uWin.value.set(L.sill ?? 0.8, L.win_top ?? 1.82, (L.win_w ?? 0.8) / 2, L.pitch ?? 1);
@@ -552,7 +588,7 @@ const filmU = {
   tScene: { value: null }, tA: { value: null }, tB: { value: null }, uTexel: { value: new THREE.Vector2() },
   uDir: { value: new THREE.Vector2() }, uStereo: { value: 0 }, uBloom: { value: 0.06 }, uVignette: { value: 0 },
   uKnee: { value: new THREE.Vector2() }, // bloom threshold (scene-linear, at exposure 1) and how much above it counts
-  uFlicker: { value: 1 }, ...gradeUniforms,
+  uFlicker: { value: 1 }, ...gradeUniforms, ...(qlook?.lens ? qlook.lens.uniforms : {}),
 };
 const downMat = fsMat(EYE_CLAMP + /* glsl */ `
   uniform sampler2D tScene; uniform vec2 uTexel, uKnee;
@@ -575,10 +611,10 @@ const blurMat = fsMat(EYE_CLAMP + /* glsl */ `
     c += (texture2D(tScene, eyeClamp(vUv + uDir * 3.2307692, pad)).rgb + texture2D(tScene, eyeClamp(vUv - uDir * 3.2307692, pad)).rgb) * 0.0702703;
     gl_FragColor = vec4(c, 1.0);
   }`, filmU);
-const printMat = fsMat(GRADE_GLSL + EYE_CLAMP + /* glsl */ `
+const printMat = fsMat(GRADE_GLSL + EYE_CLAMP + (qlook?.lens ? qlook.lens.GLSL : 'vec3 lookLens(sampler2D s, vec2 uv, vec3 c) { return c; }') + /* glsl */ `
   uniform sampler2D tScene, tA, tB; uniform vec2 uTexel; uniform float uBloom, uVignette, uFlicker;
   void main() {
-    vec3 c = texture2D(tScene, vUv).rgb;
+    vec3 c = lookLens(tScene, vUv, texture2D(tScene, vUv).rgb);    // ultra: depth of field, contact shading (quartet3d_look.js)
     vec2 q = eyeClamp(vUv, uTexel.x * 4.0);
     // the highlights' excess, spread a little: a tight bloom and a wider, warmer and weaker halation
     c += (texture2D(tA, q).rgb * 0.7 + texture2D(tB, q).rgb * vec3(0.36, 0.3, 0.24)) * uBloom;
@@ -723,6 +759,7 @@ function xrSelect(c) {
   c.updateWorldMatrix(true, false);
   xrRay.ray.origin.setFromMatrixPosition(c.matrixWorld);
   xrRay.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
+  if (qlook?.button.visible && xrRay.intersectObject(qlook.button, false).length > 0) { setLook(qlook.nextPreset()); lastSelect = -1e9; return; }
   const hit = q3d.button.visible && xrRay.intersectObject(q3d.button, false).length > 0;
   const twice = now - lastSelect < 450;
   lastSelect = twice ? -1e9 : now;
@@ -745,7 +782,8 @@ function sync() {
   $('#play').textContent = media().paused ? 'Play' : 'Pause';
   if ($('#post')) $('#post').checked = params.post;
   gradeUniforms.uGrade.value = params.grade;
-  gradeUniforms.uExposure.value = params.exposure;
+  gradeUniforms.uExposure.value = params.exposure * (lookPreset?.exposure ?? 1);
+  if ($('#look-mode')) $('#look-mode').value = params.look;
   peopleGroup.visible = params.people && !is3d();
   q3d.setVisible(params.people && is3d());
   if ($('#quartet-mode')) $('#quartet-mode').value = params.quartet;
@@ -757,6 +795,7 @@ for (const [id, key] of [['grade', 'grade'], ['exposure', 'exposure'], ['speed',
 $('#people').addEventListener('change', (e) => { params.people = e.target.checked; sync(); });
 $('#post')?.addEventListener('change', (e) => { params.post = e.target.checked; sync(); });
 $('#quartet-mode')?.addEventListener('change', (e) => setQuartet(e.target.value));
+$('#look-mode')?.addEventListener('change', (e) => setLook(e.target.value));
 // the live humanizer of the 3D quartet: mode, amount, seed and one gain per layer
 if ($('#hz-mode')) {
   $('#hz-mode').value = q3d.hzMode;
@@ -826,7 +865,17 @@ renderer.setAnimationLoop(() => {
   compUniforms.uCompZ.value.x = zFront;
   compUniforms.uCompZ.value.y = zBack;
   q3d.button.visible = presenting;
+  if (qlook) qlook.button.visible = presenting;
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
+  // the look: baked shadows on the coach take over from most of the matte's; the lens needs the scene's depth
+  if (probePending && coachLoaded) { probePending = false; probe.ok = false; updateProbe(true); }
+  qlook?.update(dt, { world, camera: presenting ? xrCam : camera, active: shade3d && q3d.group.visible });
+  if (qlook) compUniforms.uCompZ.value.z = (peopleCfg?.look?.shadow ?? 1) * (shade3d ? lookPreset?.matte ?? 0.3 : 1);
+  if (qlook?.lens) {
+    const on = !presenting && postOn && shade3d && query.get('lens') !== '0';
+    qlook.lens.uniforms.uLookLensOn.value = on ? 1 : 0;
+    if (on) qlook.lens.prepare(scene, camera);
+  }
   if (shade3d) renderOffscreen(matteRT, () => q3d.renderMatte(scene, MATTE));
   else if (shade) renderOffscreen(matteRT, () => renderer.render(matteScene, matteCam));
   renderer.render(scene, camera);
@@ -835,15 +884,15 @@ renderer.setAnimationLoop(() => {
 // test hook
 window.__train = {
   params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
-  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media,
+  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media, look: qlook, setLook, scene,
   get loaded() { return coachLoaded; },
   get post() { return postOn; },
 };
 
 resize();
 sync();
-coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updateProbe(); }).catch((e) => console.error('coach load failed', e));
-loadPeople().then(applyProbe);
+coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updateProbe(); qlook?.load().then(() => { qlook.patchCoach(world); qlook.addAtmosphere(world); probePending = qlook.preset !== 'warm'; }); }).catch((e) => console.error('coach load failed', e));
+loadPeople().then(applyLookVideo);
 if (params.quartet === '3d') setQuartet('3d');
 initXR();
 $('#hint').innerHTML = isSecureContext

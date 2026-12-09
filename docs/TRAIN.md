@@ -9,7 +9,8 @@ npm run dev:vr            # then on the headset: https://<PC-IP>:3881/train.html
 ```
 
 Headset controls: trigger or pinch plays and pauses (twice quickly: quartet Video / 3D); squeeze recenters. The view is recentred on entering VR.
-On the desktop page there are Grade, Exposure, Speed (landscape), Quartet and Film pass controls.
+Two switches lie on the aisle floor in VR: Video | 3D and Warm | Noir (point and select).
+On the desktop page there are Grade, Exposure, Speed (landscape), Quartet, Look (Warm / Noir, key L) and Film pass controls.
 
 ## The coach (`tools/train3d/build_coach.py`, Blender 5.2)
 
@@ -356,6 +357,95 @@ lights (the coach is lightmapped), so the players' materials are lit in the shad
   backs and floor get the same contact and cast shadows as in video mode;
 * `filmGrade()` last, so they are in the same print. Trims: `look` in `quartet.json` overrides the defaults
   in `quartet3d.js`.
+
+That is the plain shading of `quartet3d.js`. It is used with `?fx=0`, or when the look assets are missing. Otherwise the
+look module below replaces the players' materials (the matte, the clock and the humanizer stay as they are).
+
+## The look (`src/train/quartet3d_look.js`, `public/train/quartet3d/look/`)
+
+URL switches: `?look=warm|noir` (preset), `?q=ultra|high|quest` (tier; picked by device when absent), `?fx=0` (module
+off), `?lens=0` (ultra without depth of field and contact shading).
+
+**Baked light for the players.** They sit in fixed places under fixed light, so their light is path traced with the
+real coach around them (`look_bake.py`: Cycles, `.work/train3d/coach.blend`, the four animated players at their seats,
+five poses of the performance). For every texel of a player's UV0 the bake gives the diffuse irradiance; divided by
+what an unoccluded surface with the same normal would get from the coach's light at the player's chest (an SH9 of a
+panorama rendered there), that is a transfer map V. At run time light = V(uv) x SH(current normal): shadows, contact
+occlusion and the seats' bounce colour are path traced, and the shading still follows the motion. The baked AO (alpha)
+occludes the specular light, which is the coach's reflection probe. The players' shadow on the coach is the ratio of
+the coach's lightmap with and without them (near seats and shell); it multiplies the coach's own lightmap and takes
+over from most of the dynamic matte shadow (which stays at 0.3 for what moves).
+
+**Masks** (`look_dump.py`, `look_masks.py`). The characters have one mesh and one texture, so skin, hair, eyes, lips,
+brows, the cellist's sheer sleeves and glossy things (shoes, pearls) are side-car masks in UV0. A face-parsing network
+(SegFormer `jonathandinu/face-parsing`, public weights) labels 19 unlit renders of each head; a UV render of the same
+view carries the labels back to the texels. Everything keys on node names (`<person>_body`, `_instrument`, `_bow`),
+UV0 and rest positions, never on vertex order, so a re-export with new animation needs no new look assets.
+
+**Materials.**
+* Skin: red light reads a blurred transfer map and the smooth normal (subsurface bleed at terminators and contact
+  shadows), thin parts glow when lit from behind, a second sharper specular lobe, pores.
+* Eyes: the painted eye stays; inside the eye's opening (two parabolas per eye in the rest pose, `look.json`) it gets
+  the eyeball's own normal, a wet highlight that mirrors the windows and the lid's shadow; the upper lid comes down to
+  blink (every 2 to 7 s per player).
+* Hair: two shifted Kajiya-Kay lobes per window wall along the painted strands; at the silhouette, shells with
+  alpha-to-coverage strands (8 on ultra, 4 on high, none on quest).
+* Cloth: sheen at grazing angles, weave normal, little specular; sheer sleeves thicken at grazing angles.
+* Instruments: a clear coat over the wood that reads only the coarse mips of the probe (soft sheen, no hard shapes).
+* 4K base colour of faces, hands and hair as packed tiles (`<person>_hi.ktx2`, ultra and high), used where the 2K map
+  of the GLB is being magnified.
+* Air and lens: dust motes (ultra, high); on the desktop's ultra tier a depth pre-pass gives the film pass depth of
+  field, contact shading between moving parts and a trace of lateral colour.
+
+**Presets.** A preset is one look for the whole scene, in both quartet modes. `look.json: presets` holds what was baked
+under its lighting; `PRESETS` in `quartet3d_look.js` holds the numbers.
+
+| | warm | noir |
+|---|---|---|
+| lighting | the coach as built: overcast daylight through both window walls, dim lamps | blinds down on the viewer's side, lamps off: only the windows behind the players (`look_bake.py --light noir`) |
+| baked assets | players' transfer maps and SH, shadow on the coach | the same, plus coach lightmaps (1536 px) and a reflection probe of that lighting (`look/noir/`, loaded on demand) |
+| windows | as they are | players' side x 1.6, viewer's side almost black |
+| players (3D) | as baked | fill on surfaces turned away from the windows x 0.5, a rim towards them, varnish x 0.3 |
+| players (video) | as they are | key x 0.2, the light wrap as a window rim (2.2 x, 1.8 x wider, only where glass is behind), contrast x 1.15 |
+| print | saturation 0.84, warm mids, lifted blacks | black and white, toe gamma 1.18, contrast 1.2, grain x 2.2, deep blacks |
+| exposure, bloom | x 1, people.json's | x 1.6, bloom 0.14 from 1.4, vignette 0.18 |
+
+The print's numbers are uniforms of the shared grade (`uPrintA` saturation / toe gamma / contrast / gain, `uPrintLift`,
+`uPrintLo`, `uPrintHi`, `uPrintGrain`); their defaults are the warm print. With the look module on and the warm preset,
+Video mode draws the same picture as without the module (pixel difference at most one 8-bit level).
+A preset change measures the ambient probe afresh on the next frame (in VR too: the coach is put back at the origin for
+that one probe render).
+
+**Tiers.** GPU time of one frame on the development PC (RTX 5090, 4128 x 2208, film pass on, 3D quartet with the live
+humanizer; `.work/look_perf.mjs`). Headsets were not measured.
+
+| tier | what is on | ms | draw calls | triangles |
+|---|---|---|---|---|
+| module off (`?fx=0`) | | 1.73 | 75 | 0.92 M |
+| quest | baked light, skin (one blur tap), eyes, hair lobes, cloth, varnish | 1.84 | 75 | 0.92 M |
+| high | + detail normals, 4K tiles, 4 hair shells, dust | 2.33 | 92 | 1.03 M |
+| ultra | + 8 hair shells, depth pre-pass: depth of field, contact shading | 2.73 | 161 | 1.77 M |
+
+Noir adds about 0.2 ms. Downloads: `look/` is 57 MB in all; warm needs 39 MB on ultra / high (23 MB transfer maps and
+masks, 3.4 MB coach shadow, 12 MB 4K tiles) and 26 MB on quest; noir adds 18 MB when first chosen.
+
+**Rebuild** (work files in `T:\dt-work\lookdev`; the bakes take a few minutes on the GPU and skip finished files):
+
+```
+copy <perf work>/blend/<person>_anim.blend -> T:/dt-work/lookdev/src/                                      (only when meshes, seats or poses change)
+blender --background --factory-startup --python tools/train3d/look_bake.py -- scene
+blender ... look_bake.py -- probes
+blender ... look_bake.py -- bake  --frames 40,130,220,310,400 --size 2048 --samples 320 --gpu --bake-dir T:/dt-work/lookdev/bake2
+blender ... look_bake.py -- coach --frames 40,130,220,310,400 --lm 1536 --samples 512 --groups S1,N,S2 --gpu --bake-dir T:/dt-work/lookdev/bake2
+blender ... look_bake.py -- probes|bake|coach --light noir --gpu --bake-dir T:/dt-work/lookdev/bake_noir   (scripts/run_noir.cmd has the exact lines)
+blender --background --factory-startup --python tools/train3d/look_dump.py                                 (textures, mesh, head renders)
+python tools/train3d/look_masks.py                                                                         (masks, eyes, regions)
+python tools/train3d/look_encode.py --preset warm --bake-dir T:/dt-work/lookdev/bake2                      (KTX2, look.json)
+python tools/train3d/look_encode.py --preset noir --bake-dir T:/dt-work/lookdev/bake_noir --no-masks
+```
+`blender ... look_bake.py -- preview --frames 200 [--light noir]` renders the path-traced reference picture.
+Checks: `.work/look_shot.mjs` (views; env `Q`, `VIEWS`, `FOV`), `.work/look_parity.mjs` (stills on a fake clock, for
+pixel comparisons), `.work/look_xr_switch.mjs` (the floor switches in an emulated headset), `.work/look_perf.mjs`.
 
 ### Rebuild, stage by stage
 

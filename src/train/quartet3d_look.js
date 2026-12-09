@@ -618,19 +618,21 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
   //   warm  the coach as built: overcast daylight from both window walls, warm faded colour print
   //   noir  back light only (blinds down on the viewer's side, lamps off): players near silhouette with a rim from
   //         their windows, deep blacks, hard black-and-white print with coarse grain, blooming windows
-  // main.js applies preset.exposure (x its own exposure), preset.film (bloom, vignette) and preset.matte (strength of
-  // its dynamic matte shadows); the print's numbers go straight into gradeUniforms (uPrintA, uPrintLift, uPrintLo,
+  // main.js applies preset.exposure (x its own exposure), preset.film (bloom, vignette, on top of people.json's),
+  // preset.matte (strength of its dynamic matte shadows) and preset.video (trims for the video players: key, light
+  // wrap = window rim strength / width / ceiling, how bright the glass counts, contrast); the print's numbers go straight into gradeUniforms (uPrintA, uPrintLift, uPrintLo,
   // uPrintHi, uPrintGrain - see GRADE_GLSL filmLook()).
   const PRESETS = {
     warm: {
       label: 'Warm', exposure: 1, coach: 1, window: [1, 1], probe: 1, lamps: 1, players: 1, spec: 1, matte: 0.3, fill: 1, rim: 0, varnish: 1,
-      video: { key: 1, wrap: 1, rimMax: 0.35, tone: [1, 1] },
+      video: { key: 1, wrap: 1, rimPx: 1, rimMax: 0.35, rimOff: 0.2, window: 1, tone: [1, 1] },
       print: { sat: 0.84, gamma: 1, contrast: 1, gain: 0.905, lift: [0.046, 0.041, 0.032], lo: [1, 1, 1.02], hi: [1.05, 1, 0.915], grain: 1 },
-      film: { bloom: 0.06, bloomKnee: 2.0, bloomRange: 3.0, vignette: 0.06 },
+      film: {},                          // (the page's own bloom and vignette: people.json look.film)
     },
     noir: {
       label: 'Noir', exposure: 1.6, coach: 1, window: [1.6, 0.006], probe: 1, lamps: 0, players: 1, spec: 1.0, matte: 0.2, fill: 0.5, rim: 0.7, varnish: 0.3,
-      video: { key: 0.42, wrap: 3.0, rimMax: 0.8, tone: [1.25, 1] },    // the video players: less front light, a wider and stronger window rim, harder
+      // the video players: less front light, a wider, brighter window rim where the glass is behind them, harder
+      video: { key: 0.2, wrap: 2.2, rimPx: 1.8, rimMax: 0.85, rimOff: 0.0, window: 8, tone: [1.15, 1] },
       print: { sat: 0.0, gamma: 1.18, contrast: 1.2, gain: 1.0, lift: [0.016, 0.016, 0.017], lo: [1, 1, 1], hi: [1.015, 1.0, 0.975], grain: 2.2 },
       film: { bloom: 0.14, bloomKnee: 1.4, bloomRange: 8.0, vignette: 0.18 },
     },
