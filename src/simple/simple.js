@@ -46,6 +46,13 @@ const CSS = `
   .sx .vr:hover { background: #fff !important; }
   .sx-loading { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 18px; border-radius: 999px; background: rgba(12,12,12,.62);
     pointer-events: none; transition: opacity .4s; }
+  .sx-load { inset: 0; display: grid; place-items: center; background: rgba(8,8,8,.72); z-index: 20; transition: opacity .35s; }
+  .sx-load.off { opacity: 0; pointer-events: none; }
+  .sx-load .box { display: grid; justify-items: center; gap: 14px; }
+  .sx-load .spin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: #f2efe8;
+    animation: sxspin .9s linear infinite; }
+  .sx-load .sub { opacity: .55; font-size: 13px; }
+  @keyframes sxspin { to { transform: rotate(360deg); } }
   @media (max-width: 720px) { .sx-bottom { flex-direction: column; align-items: stretch; } .sx-pick a { padding: 8px 12px; font-size: 13px; } }
 `;
 
@@ -97,12 +104,41 @@ export function initSimple() {
   for (const el of [srcPlay, srcVr]) if (el) new MutationObserver(mirror).observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
   mirror();
 
-  // a hint until the first interaction
-  const hint = document.createElement('div');
-  hint.className = 'sx sx-loading';
-  hint.textContent = 'Drag to look around · press Play';
-  document.body.appendChild(hint);
-  const hide = () => { hint.style.opacity = 0; setTimeout(() => hint.remove(), 500); };
-  addEventListener('pointerdown', hide, { once: true });
-  setTimeout(hide, 6000);
+  // loading overlay: until the scene and its media are ready, and again whenever playback stalls to buffer
+  const big = location.pathname.endsWith('/train.html');
+  const load = document.createElement('div');
+  load.className = 'sx sx-load';
+  load.innerHTML = `<div class="box"><div class="spin"></div><div class="msg">${big ? 'Loading the 3D train…' : 'Loading the video…'}</div>
+    <div class="sub">${big ? 'The first visit can take a minute' : ''}</div></div>`;
+  document.body.appendChild(load);
+  const msg = load.querySelector('.msg'), sub = load.querySelector('.sub');
+  const media = () => (big ? window.__train?.media?.() : window.__vr?.video);
+  const ready = () => {
+    const m = media();
+    if (!m || m.readyState < 2) return false;
+    if (!big) return true;
+    const t = window.__train;
+    return t.loaded && (t.params.quartet !== '3d' || t.q3d.ready);
+  };
+  let loaded = false;
+  const tick = () => {
+    if (!loaded && ready()) { loaded = true; showHint(); }
+    const m = media();
+    const buffering = loaded && m && !m.paused && !m.ended && m.readyState < 3;
+    if (buffering) { msg.textContent = 'Buffering…'; sub.textContent = ''; }
+    load.classList.toggle('off', loaded && !buffering);
+  };
+  setInterval(tick, 250);
+  tick();
+
+  // a hint once it has loaded, until the first interaction
+  function showHint() {
+    const hint = document.createElement('div');
+    hint.className = 'sx sx-loading';
+    hint.textContent = 'Drag to look around · press Play';
+    document.body.appendChild(hint);
+    const hide = () => { hint.style.opacity = 0; setTimeout(() => hint.remove(), 500); };
+    addEventListener('pointerdown', hide, { once: true });
+    setTimeout(hide, 6000);
+  }
 }

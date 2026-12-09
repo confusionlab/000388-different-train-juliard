@@ -11,12 +11,10 @@
   <body>
     <main class="report">
       <header class="hero">
-        <p class="eyebrow">Different Trains · VR study · December 2026</p>
+        <p class="eyebrow">Different Trains · VR study · 12/10/2026</p>
         <h1>Rebuilding the performance in 3D</h1>
-        <p class="lede">Two days of experiments, and why I'm moving from footage to a fully 3D quartet.</p>
         <nav class="hero-actions">
           <a class="btn primary" href="#demo">Try the live demo</a>
-          <a class="btn" href="#tried">What I tried</a>
         </nav>
       </header>
 
@@ -57,16 +55,20 @@
         <p>I tested the options in order, from simple 2D to full 3D. Each one has a live demo you can open.</p>
 
         <article class="level">
-          <h3><span class="tag">Level 1</span> Flat 2D video placed in space</h3>
+          <p class="tag">Level 1</p>
+          <h3>Flat 2D video placed in space</h3>
           <figure><video data-src="flat" autoplay muted loop playsinline preload="metadata"></video></figure>
-          <p class="verdict"><b class="ok">Works:</b> simplest to do. <b class="bad">Breaks:</b> no depth at all. Moving your head shows it's a flat card.</p>
+          <p class="verdict"><b class="ok">Works:</b> simplest to do.</p>
+          <p class="verdict"><b class="bad">Breaks:</b> no depth at all. Moving your head shows it's a flat card.</p>
           <a class="try" data-demo="flat">Open live demo</a>
         </article>
 
         <article class="level">
-          <h3><span class="tag">Level 2</span> Depth map that pushes the video out into 3D</h3>
+          <p class="tag">Level 2</p>
+          <h3>Depth map that pushes the video out into 3D</h3>
           <figure><video data-src="depth" autoplay muted loop playsinline preload="metadata"></video></figure>
-          <p class="verdict"><b class="ok">Works:</b> some sense of volume. <b class="bad">Breaks:</b> lots of artifacts.</p>
+          <p class="verdict"><b class="ok">Works:</b> some sense of volume.</p>
+          <p class="verdict"><b class="bad">Breaks:</b> lots of artifacts.</p>
           <p>
             A depth map is fine for effects like shallow depth of field, but stereo needs a separate image for each eye. A
             depth map can't know what's <em>behind</em> an object, so the second eye's view has gaps that get guessed, and
@@ -76,32 +78,40 @@
         </article>
 
         <article class="level">
-          <h3><span class="tag">Level 3</span> Converting video straight to stereo with local models</h3>
+          <p class="tag">Level 3</p>
+          <h3>Converting video straight to stereo with local models</h3>
           <figure><video data-src="stereo" autoplay muted loop playsinline preload="metadata"></video>
             <figcaption>On a flat screen, the left and right eye alternate. In the headset, each eye sees its own image.</figcaption></figure>
-          <p class="verdict"><b class="ok">Works:</b> the best stereo result of the lot. <b class="bad">Breaks:</b> the depth is weak. Turning it up brings the artifacts back, because the model has to guess more of what's hidden.</p>
+          <p class="verdict"><b class="ok">Works:</b> the best stereo result of the lot.</p>
+          <p class="verdict"><b class="bad">Breaks:</b> the depth is weak. Turning it up brings the artifacts back, because the model has to guess more of what's hidden.</p>
           <a class="try" data-demo="stereo">Open live demo</a>
         </article>
 
         <article class="level">
-          <h3><span class="tag">Level 4</span> 360 panorama generated from a still frame</h3>
+          <p class="tag">Level 4</p>
+          <h3>360 panorama generated from a still frame</h3>
           <figure><video data-src="pano" autoplay muted loop playsinline preload="metadata"></video></figure>
-          <p class="verdict"><b class="ok">Works:</b> a full surround view. <b class="bad">Breaks:</b> the background doesn't move, and generated 360 <em>video</em> isn't good enough yet.</p>
+          <p class="verdict"><b class="ok">Works:</b> a full surround view.</p>
+          <p class="verdict"><b class="bad">Breaks:</b> the background doesn't move, and generated 360 <em>video</em> isn't good enough yet.</p>
           <a class="try" data-demo="pano">Open live demo</a>
         </article>
 
         <article class="level">
-          <h3><span class="tag">Level 5</span> Keyed-out musicians on a 3D train set</h3>
+          <p class="tag">Level 5</p>
+          <h3>Keyed-out musicians on a 3D train set</h3>
           <figure><video data-src="coach_video" autoplay muted loop playsinline preload="metadata"></video></figure>
-          <p class="verdict"><b class="ok">Works:</b> fairly well. The scene responds when you move your head up, down, left and right. <b class="bad">Breaks:</b> the musicians are still flat video. Move your head too far and the illusion breaks, and the footage quality doesn't blend with the 3D set.</p>
+          <p class="verdict"><b class="ok">Works:</b> fairly well. The scene responds when you move your head up, down, left and right.</p>
+          <p class="verdict"><b class="bad">Breaks:</b> the musicians are still flat video. Move your head too far and the illusion breaks, and the footage quality doesn't blend with the 3D set.</p>
           <a class="try" data-demo="coach">Open live demo</a>
         </article>
 
         <article class="level">
-          <h3><span class="tag">Level 6</span> Full 3D rebuild: motion capture plus avatars</h3>
+          <p class="tag">Level 6</p>
+          <h3>Full 3D rebuild: motion capture plus avatars</h3>
           <figure><video data-src="coach_3d" autoplay muted loop playsinline preload="metadata"></video>
             <figcaption>Rendered in Unreal Engine (quick preview quality). The live demo runs the same scene in the browser.</figcaption></figure>
-          <p class="verdict"><b class="ok">Works:</b> it holds from every angle and solves the problems above. <b class="bad">Costs:</b> it needs more computing power (see section 4). This is an early web version; the look keeps improving.</p>
+          <p class="verdict"><b class="ok">Works:</b> it holds from every angle and solves the problems above.</p>
+          <p class="verdict"><b class="bad">Costs:</b> it needs more computing power (see section 4). This is an early web version; the look keeps improving.</p>
           <a class="try" data-demo="full3d">Open live demo</a>
         </article>
       </section>
@@ -140,7 +150,7 @@
           <figcaption>The same scene in Unreal Engine with two lighting styles.</figcaption></figure>
         <dl class="points">
           <dt>We can add train motion. I think this one matters most.</dt>
-          <dd>The footage was shot on still ground, so the musicians' bodies don't move the way they would on a moving train. We could shake the camera, but there's no way to add subtle or strong train sway to the people in the footage. Even if the footage looked perfectly real, the missing motion would leave it in the uncanny valley. In 3D, train movement is a physics animation layered on top, which is very doable. <span class="next">Next on the list.</span></dd>
+          <dd>The footage was shot on still ground, so the musicians' bodies don't move the way they would on a moving train. We could shake the camera, but there's no way to add subtle or strong train sway to the people in the footage. Even if the footage looked perfectly real, the missing motion would leave it in the uncanny valley. In 3D, train movement is a physics animation layered on top, which is very doable.</dd>
         </dl>
       </section>
 
@@ -174,10 +184,7 @@
         <h2>Live demo</h2>
         <p class="demo-how" id="demo-how">Pick an approach. It opens full screen; drag to look around. On a Meta Quest 3, open this page in the headset's browser and press <b>Enter VR</b>.</p>
         <nav class="demo-grid" id="demo-grid" aria-label="Live demos"></nav>
-        <p class="small">Levels 5 and 6 load a full 3D train (about 100 MB and 350 MB). Give them a moment on the first visit.</p>
       </section>
-
-      <footer class="foot">Different Trains · ConFusion Lab</footer>
     </main>
     <script type="module" src="/src/report/report.js"></script>
   </body>
