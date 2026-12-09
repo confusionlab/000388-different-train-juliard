@@ -4,8 +4,11 @@
 #   prep    import each character, add the `instrument` and `bow` bones with the (decimated) instrument and bow
 #           parented to them, apply the seated corrective (<work>/solve/<person>_fix.npz, if present)  -> <work>/blend/<person>.blend
 #   preview --person P --frames 0,200 : pose from <work>/solve/<person>.npz, render check views        -> <work>/preview/
-#   export  key all 396 frames, write <work>/glb/<person>.glb (Draco, textures as they are; quartet3d_pack.py shrinks them)
+#   export  key every frame of the solve, write <work>/glb/<person>.glb (Draco, textures as they are; quartet3d_pack.py
+#           shrinks them). --loop N (default 20): the last N frames ease into frame 0 so the clip loops cleanly
 #   scene   the four players at their mocap places with the source camera, render --frames             -> <work>/verify/
+#           (--range a,b,step renders a sequence at --res WxH into <work>/verify/seq_<sub>/ for the side-by-side video)
+#   --sub solve|solve_raw : which solve to use (perf_solve.py writes both: with and without the humanising pass)
 # options: --work T:/dt-work/quartet3d  --assets tools/train3d/quartet3d_assets.json  --mocap T:/dt-work/mocap/out  --person P
 import bpy, sys, os, json, math
 import numpy as np
@@ -20,6 +23,7 @@ ASSETS = json.load(open(arg('--assets', os.path.join(os.path.dirname(os.path.abs
 MOCAP = arg('--mocap', 'T:/dt-work/mocap/out')
 PEOPLE = [arg('--person')] if arg('--person') else [k for k in ASSETS if not k.startswith('_')]
 FRAMES = [int(x) for x in arg('--frames', '200').split(',')]
+SUB = arg('--sub', 'solve')
 for d in ('blend', 'preview', 'glb', 'verify'):
     os.makedirs(f'{WORK}/{d}', exist_ok=True)
 
@@ -87,11 +91,22 @@ def prep(person):
     print('prep', person, [(o.name, o.type) for o in bpy.data.objects])
 
 
-def pose_frame(arm, sol, t):
-    """Set the armature to frame t of the solve (armature-space bone matrices)."""
+def pose_frame(arm, sol, t, loop=0):
+    """Set the armature to frame t of the solve (armature-space bone matrices).
+    loop: over the last `loop` frames every bone eases into its pose of frame 0, so the clip repeats without a jump."""
     names = [str(n) for n in sol['names']]
-    M = {n: Matrix(sol['bones'][t, i].tolist()) for i, n in enumerate(names)}
-    M['instrument'] = Matrix(sol['instrument'][t].tolist()); M['bow'] = Matrix(sol['bow'][t].tolist())
+    def mats(k):
+        M = {n: Matrix(sol['bones'][k, i].tolist()) for i, n in enumerate(names)}
+        M['instrument'] = Matrix(sol['instrument'][k].tolist()); M['bow'] = Matrix(sol['bow'][k].tolist())
+        return M
+    M = mats(t)
+    n_all = sol['bones'].shape[0]
+    if loop and t > n_all - 1 - loop:
+        x = (t - (n_all - 1 - loop)) / loop; w = x * x * (3 - 2 * x)
+        M0 = mats(0)
+        for k in M:
+            la, qa, _ = M[k].decompose(); lb, qb, _ = M0[k].decompose()
+            M[k] = Matrix.Translation(la.lerp(lb, w)) @ qa.slerp(qb, w).to_matrix().to_4x4()
     for b in arm.data.bones:                         # parents come first
         pb = arm.pose.bones[b.name]
         if b.name not in M:
@@ -139,8 +154,8 @@ def camera(name, pos, look, lens=50):
 def preview(person):
     bpy.ops.wm.open_mainfile(filepath=f'{WORK}/blend/{person}.blend')
     arm = bpy.data.objects[person]
-    sol = np.load(f'{WORK}/solve/{person}.npz')
-    meta = json.load(open(f'{WORK}/solve/quartet.json'))['players'][person]
+    sol = dict(np.load(f'{WORK}/{SUB}/{person}.npz'))
+    meta = json.load(open(f'{WORK}/{SUB}/quartet.json'))['players'][person]
     studio()
     sx, sz = meta['seat']; back = 1.1 if sx > 1 else 0.1
     # the bench and the next bench's back, in the seat frame (X = -(z - seat z), Y = -(x - seat x))
@@ -177,21 +192,33 @@ def preview(person):
 def export(person):
     bpy.ops.wm.open_mainfile(filepath=f'{WORK}/blend/{person}.blend')
     arm = bpy.data.objects[person]
-    sol = np.load(f'{WORK}/solve/{person}.npz')
     sc = bpy.context.scene
-    n = sol['bones'].shape[0]
     sc.render.fps = 30; sc.render.fps_base = 1.0      # glTF keys at frame / 30; the page indexes by frame
-    sc.frame_start = 0; sc.frame_end = n - 1
-    names = set(str(x) for x in sol['names']) | {'instrument', 'bow'}
     root = [b.name for b in arm.data.bones if b.parent is None]
-    for t in range(n):
-        pose_frame(arm, sol, t)
-        for pb in arm.pose.bones:
-            if pb.name not in names: continue
-            pb.keyframe_insert('rotation_quaternion', frame=t)
-            if pb.name in root:
-                pb.keyframe_insert('location', frame=t)
-    act = arm.animation_data.action; act.name = f'{person}_play'
+    loop = int(arg('--loop', '20'))
+    # Two clips in one file (same mesh and textures): <person>_play = the correction layer (solve_raw: the capture with
+    # all constraints, no humanising; the page adds the humanizer live), <person>_human = the same with the humanising
+    # pass baked in (fallback, ?humanize=baked). With only one solve present (older work folders) one clip is written.
+    clips = [(s_, n_) for s_, n_ in (('solve_raw', 'play'), ('solve', 'human')) if os.path.exists(f'{WORK}/{s_}/{person}.npz')]
+    if arg('--sub'): clips = [(SUB, 'play')]
+    for ci, (sub, cname) in enumerate(clips):
+        sol = dict(np.load(f'{WORK}/{sub}/{person}.npz'))
+        n = sol['bones'].shape[0]
+        sc.frame_start = 0; sc.frame_end = n - 1
+        names = set(str(x) for x in sol['names']) | {'instrument', 'bow'}
+        if arm.animation_data and arm.animation_data.action:          # keep the previous clip as an NLA strip, start a new action
+            prev = arm.animation_data.action
+            tr = arm.animation_data.nla_tracks.new(); tr.name = prev.name
+            tr.strips.new(prev.name, 0, prev)
+            arm.animation_data.action = None
+        for t in range(n):
+            pose_frame(arm, sol, t, loop)
+            for pb in arm.pose.bones:
+                if pb.name not in names: continue
+                pb.keyframe_insert('rotation_quaternion', frame=t)
+                if pb.name in root:
+                    pb.keyframe_insert('location', frame=t)
+        act = arm.animation_data.action; act.name = f'{person}_{cname}'
     bpy.ops.wm.save_as_mainfile(filepath=f'{WORK}/blend/{person}_anim.blend')
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.export_scene.gltf(
@@ -215,7 +242,7 @@ def scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     place = json.load(open(f'{MOCAP}/placement.json'))['people']
     camj = json.load(open(f'{MOCAP}/camera.json'))
-    meta = json.load(open(f'{WORK}/solve/quartet.json'))
+    meta = json.load(open(f'{WORK}/{SUB}/quartet.json'))
     arms = {}
     for person in ['cellist', 'violin_left', 'viola_right', 'violin_right']:
         with bpy.data.libraries.load(f'{WORK}/blend/{person}.blend') as (src, dst):
@@ -223,10 +250,18 @@ def scene():
         for o in dst.objects:
             bpy.context.scene.collection.objects.link(o)
         arm = bpy.data.objects[person]
-        hx, hy, hz = place[person]['hips_mean']
-        # seat frame C -> mocap world (x, y up, z) -> Blender (x, -z, y):  C = (z_m, x_m, y_m)
-        arm.matrix_world = Matrix(((0, 1, 0, hx), (-1, 0, 0, -hz), (0, 0, 1, 0), (0, 0, 0, 1)))
-        arms[person] = (arm, np.load(f'{WORK}/solve/{person}.npz'))
+        mp = meta['players'][person]
+        if 'C_origin_world' in mp:
+            # perf_solve.py: C -> footage world X_w = P^T X_C + C_origin, then world (x, y up, z) -> Blender (x, -z, y)
+            Pm = np.array(mp['P']); Cw = np.array(mp['C_origin_world'])
+            Bm_ = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]])
+            M4 = np.eye(4); M4[:3, :3] = Bm_ @ Pm.T; M4[:3, 3] = Bm_ @ Cw
+            arm.matrix_world = Matrix(M4.tolist())
+        else:
+            hx, hy, hz = place[person]['hips_mean']
+            # seat frame C -> mocap world (x, y up, z) -> Blender (x, -z, y):  C = (z_m, x_m, y_m)
+            arm.matrix_world = Matrix(((0, 1, 0, hx), (-1, 0, 0, -hz), (0, 0, 1, 0), (0, 0, 0, 1)))
+        arms[person] = (arm, dict(np.load(f'{WORK}/{SUB}/{person}.npz')))
     studio()
     sc = bpy.context.scene
     box('floor', (-4, -4, -0.02), (4, 4, 0), (0.25, 0.45, 0.25, 1))
@@ -240,11 +275,23 @@ def scene():
     cam.data.sensor_fit = 'HORIZONTAL'; cam.data.sensor_width = 36
     cam.data.lens = camj['fx'] / camj['image_size'][0] * 36
     sc.camera = cam
-    sc.render.resolution_x = 1920; sc.render.resolution_y = 1080
-    for t in FRAMES:
+    rx, ry = [int(v) for v in arg('--res', '1920x1080').split('x')]
+    sc.render.resolution_x = rx; sc.render.resolution_y = ry
+    frames = FRAMES; seq = arg('--range')
+    if seq:
+        a, b, st = [int(v) for v in seq.split(',')]
+        b = min(b, meta['frames']); frames = list(range(a, b, st))
+        os.makedirs(f'{WORK}/verify/seq_{SUB}', exist_ok=True)
+        sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 88
+        try: sc.eevee.taa_render_samples = 8
+        except Exception: pass
+    for t in frames:
+        out = f'{WORK}/verify/seq_{SUB}/{t:05d}.jpg' if seq else f'{WORK}/verify/render_{SUB}_{t:04d}.png'
+        if seq and os.path.exists(out) and os.path.getsize(out) > 2000 and '--force' not in argv:
+            continue                                  # resumable: frames already rendered are kept
         for arm, sol in arms.values():
             pose_frame(arm, sol, t)
-        sc.render.filepath = f'{WORK}/verify/render_{t:03d}.png'
+        sc.render.filepath = out
         bpy.ops.render.render(write_still=True)
     bpy.ops.wm.save_as_mainfile(filepath=f'{WORK}/blend/quartet_scene.blend')
 

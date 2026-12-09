@@ -27,10 +27,12 @@ if (-not $Labels) {
   & $py 'C:\Users\Kiha Ahn\code\000388-different-train-juliard\tools\train3d\composite_masks.py' $Source $Clicks $Labels @ref --preview "$w\labels_preview.jpg"; Check 'SAM 2 masks'
 }
 # 2. one video per musician with everybody else painted out (GEM-X captures one person per video); stamped at exactly 30 fps
-& $py "$s\isolate.py" $Source $Labels "$w\iso"; Check 'isolate'
+# (resumable: finished steps are kept; delete $w to redo)
+if (-not (Test-Path "$w\iso\mask_boxes.npz")) { & $py "$s\isolate.py" $Source $Labels "$w\iso"; Check 'isolate' }
 Set-Location $app
 foreach ($p in $people) {
   $proj = "$root\projects\${Tag}_$p"
+  if ((Test-Path "$w\incam\${Tag}_$p.npz") -and (Test-Path "$w\app_export\$p.bvh") -and (Test-Path "$w\app_export\$p.fbx")) { "skip $p (done)"; continue }
   # 3. GEM-X reconstruction (static camera, native 77-joint SOMA skeleton with fingers)
   .\RGBMoCapCLI.cmd reconstruct "$w\iso\iso_$p.mp4" --model gemx --project $proj --no-correction --json; Check "reconstruct $p"
   $res = (Get-ChildItem "$proj\gemx\results" -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName

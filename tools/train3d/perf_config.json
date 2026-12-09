@@ -1,0 +1,241 @@
+{
+ "_comment": "Performance capture of the quartet (tools/train3d/perf_*.py). Pixel values are 4K (3840x2160) coordinates of the cropped source.",
+ "bow2d": {
+  "cellist": {
+   "roi": [
+    200,
+    300,
+    1100,
+    1500
+   ],
+   "ang": [
+    -150,
+    -70
+   ],
+   "_note": "only the lifted bow is a clean line; while playing the cello bow is seen end-on and is solved from the tracked hand",
+   "min_len": 450
+  },
+  "violin_left": {
+   "roi": [
+    1300,
+    100,
+    1800,
+    1000
+   ],
+   "ang": [
+    -92,
+    -35
+   ],
+   "min_len": 90,
+   "x_at": [
+    0.3,
+    100,
+    500
+   ]
+  },
+  "violin_right": {
+   "roi": [
+    2100,
+    0,
+    3180,
+    1500
+   ],
+   "ang": [
+    -135,
+    -25
+   ],
+   "left_of": 0.3,
+   "hints": [
+    [
+     0,
+     -118,
+     330
+    ]
+   ],
+   "min_len": 90
+  },
+  "viola_right": {
+   "roi": [
+    2100,
+    0,
+    3180,
+    1500
+   ],
+   "ang": [
+    -135,
+    -25
+   ],
+   "hints": [
+    [
+     0,
+     -97,
+     450
+    ]
+   ],
+   "min_len": 90
+  }
+ },
+ "bow2d_groups": [
+  [
+   "cellist"
+  ],
+  [
+   "violin_left"
+  ],
+  [
+   "violin_right",
+   "viola_right"
+  ]
+ ],
+ "tracks": {
+  "cello_hand": {
+   "roi": [
+    280,
+    780,
+    1304,
+    1548
+   ],
+   "points": {
+    "cellist_rh": [
+     103,
+     764,
+     1034
+    ]
+   }
+  },
+  "left_pair": {
+   "roi": [
+    760,
+    300,
+    1784,
+    1068
+   ],
+   "points": {
+    "cello_scroll": [
+     100,
+     1416,
+     490
+    ],
+    "cellist_lh": [
+     100,
+     1000,
+     900
+    ],
+    "violin_left_body": [
+     100,
+     1600,
+     585
+    ],
+    "violin_left_end": [
+     100,
+     1740,
+     560
+    ],
+    "violin_left_upper": [
+     100,
+     1475,
+     575
+    ],
+    "violin_left_lh": [
+     100,
+     1385,
+     670
+    ]
+   }
+  },
+  "right_pair": {
+   "roi": [
+    2200,
+    330,
+    3224,
+    1098
+   ],
+   "points": {
+    "violin_right_scroll": [
+     100,
+     2330,
+     690
+    ],
+    "violin_right_body": [
+     100,
+     2700,
+     600
+    ],
+    "violin_right_end": [
+     100,
+     2840,
+     570
+    ],
+    "violin_right_lh": [
+     100,
+     2440,
+     610
+    ],
+    "violin_right_rh": [
+     100,
+     2540,
+     740
+    ],
+    "viola_right_scroll": [
+     100,
+     2590,
+     700
+    ],
+    "viola_right_body": [
+     100,
+     2950,
+     640
+    ],
+    "viola_right_end": [
+     100,
+     3150,
+     670
+    ],
+    "viola_right_lh": [
+     100,
+     2715,
+     650
+    ],
+    "viola_right_rh": [
+     100,
+     2705,
+     880
+    ]
+   }
+  }
+ },
+ "cello_endpin_px": [
+  392,
+  2112
+ ],
+ "cello_contact_px": [
+  708,
+  1186
+ ],
+ "cello_contact_frame": 102,
+ "solve": {
+  "violin_left": {
+   "yaw_add": 10.0,
+   "seat": [
+    1.39,
+    1.07
+   ],
+   "head_drop": 0.03
+  },
+  "violin_right": {
+   "yaw_add": 10.0,
+   "seat": [
+    0.37,
+    1.05
+   ],
+   "gap_play": 60
+  },
+  "cellist": {
+   "head_drop": 0.07
+  },
+  "viola_right": {
+   "gap_play": 60
+  }
+ },
+ "coach_scale": 0.95
+}

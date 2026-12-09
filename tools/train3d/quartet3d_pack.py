@@ -3,7 +3,9 @@
 # Each <work>/glb/<person>.glb (Blender export: Draco geometry, baked animation, original 4K textures) gets its
 # textures downscaled (character base colour and normal 2048, metal-rough 1024; instrument 1024 / 512; bow 512 / 256) and
 # re-encoded as KTX2 / UASTC with the repo's Basis encoder (tools/train3d/coach_ktx2.cjs), referenced through
-# KHR_texture_basisu. Also writes <out>/quartet.json (seats, frame count, files) for src/train/quartet3d.js.
+# KHR_texture_basisu. Also writes <out>/quartet.json (seats, frame count, files, scale, segment) for src/train/quartet3d.js
+# and, with --audio <clip.mp4>, the segment's sound <out>/audio.m4a (the clock of the 3D mode).
+#   [--segment-start 94.0] [--video-start 94.0]: seconds in the take where the 3D segment and the keyed video start
 import sys, os, io, json, struct, subprocess, tempfile
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
@@ -74,10 +76,20 @@ def pack(person):
         png = os.path.join(tmp, f'{i}.png'); ktx = os.path.join(tmp, f'{i}.ktx2')
         img.save(png)
         jobs.append((i, r, png, ktx, img.size))
-    args = ['node', os.path.join(HERE, 'coach_ktx2.cjs'), '--clamp']
+    # KTX2 encoding is the slow part and the textures rarely change: keep encoded files by content
+    import hashlib, shutil
+    cache = arg('--cache', os.path.join(WORK, '..', 'ktx_cache')); os.makedirs(cache, exist_ok=True)
+    args = ['node', os.path.join(HERE, 'coach_ktx2.cjs'), '--clamp']; todo = []
     for i, r, png, ktx, _ in jobs:
-        args += ['--srgb' if r == 'srgb' else '--linear', '--rdo', RDO if r != 'normal' else str(float(RDO) * 1.6), png, ktx]
-    print(subprocess.run(args, capture_output=True, text=True).stdout.strip())
+        rdo = RDO if r != 'normal' else str(float(RDO) * 1.6)
+        key = hashlib.sha1(open(png, 'rb').read() + f'{r}:{rdo}'.encode()).hexdigest()
+        hit = os.path.join(cache, key + '.ktx2')
+        if os.path.exists(hit): shutil.copyfile(hit, ktx)
+        else:
+            args += ['--srgb' if r == 'srgb' else '--linear', '--rdo', rdo, png, ktx]; todo.append((ktx, hit))
+    if todo:
+        print(subprocess.run(args, capture_output=True, text=True).stdout.strip())
+        for ktx, hit in todo: shutil.copyfile(ktx, hit)
     # rebuild the binary: every non-image view as it is, then the KTX2 files
     image_views = {im['bufferView'] for im in js['images']}
     out = bytearray(); views = []; remap = {}
@@ -122,12 +134,32 @@ meta_path = os.path.join(OUT, 'quartet.json')
 meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
 meta.update({'frames': solve['frames'], 'fps': [30000, 1001], 'cushion_top': solve['cushion_top'],
              'note': 'seat = [x, z] in the coach of the floor point under the pelvis; the GLB faces +z and is turned to face +x'})
+# captured performance (perf_solve.py): display scale, the segment and its sound
+meta['scale'] = solve.get('scale', 1.0)
+seg_start = float(arg('--segment-start', '94.0')); video_start = float(arg('--video-start', '94.0'))
+meta['segment'] = {'source': '287_0880.MXF', 'source_start_s': seg_start, 'duration_s': round(solve['frames'] * 1001 / 30000, 3),
+                   'video_offset_s': round(video_start - seg_start, 3),
+                   'note': 'segment time = keyed video time + video_offset_s; the 3D quartet follows audio.m4a (the whole segment)'}
+src_audio = arg('--audio', None)
+if src_audio:
+    n_s = solve['frames'] * 1001 / 30000
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src_audio, '-vn', '-t', f'{n_s:.4f}', '-af',
+                    f'afade=t=in:st=0:d=0.15,afade=t=out:st={n_s - 0.35:.3f}:d=0.35', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000',
+                    '-movflags', '+faststart', os.path.join(OUT, 'audio.m4a')], check=True)
+    meta['audio'] = 'audio.m4a'
+if os.path.exists(f'{WORK}/solve/drivers.json'):
+    import shutil as _sh
+    _sh.copyfile(f'{WORK}/solve/drivers.json', os.path.join(OUT, 'drivers.json'))
+    meta['drivers'] = 'drivers.json'
+if 'bowing' in next(iter(solve['players'].values())):
+    meta['motion'] = 'captured from the footage (tools/train3d/perf_*.py)'
+    meta['humanise'] = solve.get('humanise')
 meta.setdefault('players', {})
 for person in PEOPLE:
     if ONLY and person != ONLY: continue
     info = pack(person)
     sp = solve['players'][person]
-    info.update(seat=sp['seat'], instrument=sp['instrument'], clip=f'{person}_play')
+    info.update(seat=sp['seat'], instrument=sp['instrument'], clip=f'{person}_play', clip_baked=f'{person}_human')
     meta['players'][person] = info
 meta['total_mb'] = round(sum(p['mb'] for p in meta['players'].values()), 2)
 json.dump(meta, open(meta_path, 'w'), indent=1)

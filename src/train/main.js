@@ -349,6 +349,25 @@ const videoZ = new THREE.Vector2(0.45, 1.0); // z of the video layers (people.js
 // ------------------------------------------------------------------ quartet as 3D characters (src/train/quartet3d.js)
 const q3d = createQuartet3D({ renderer, world, video, base: BASE, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade });
 const is3d = () => params.quartet === '3d' && q3d.ready;
+// The clock and the sound: the keyed video in Video mode, the 3D quartet's own (longer) audio track in 3D mode.
+// Segment time = video time + q3d.videoOffset. On a mode change the play state and the time go to the other one.
+const media = () => (is3d() && q3d.audio ? q3d.audio : video);
+let mediaWas = video;
+function handover() {
+  const m = media();
+  if (m === mediaWas) return;
+  const from = mediaWas;
+  mediaWas = m;
+  const playing = !from.paused;
+  const seg = from === video ? (video.currentTime || 0) + q3d.videoOffset : from.currentTime || 0;
+  from.pause();
+  const t = m === video ? seg - q3d.videoOffset : seg;
+  const dur = Number.isFinite(m.duration) && m.duration > 0 ? m.duration : 0;
+  try { m.currentTime = dur ? ((t % dur) + dur) % dur : Math.max(t, 0); } catch { /* not seekable yet */ }
+  m.muted = from.muted;
+  if (playing) m.play().catch(() => {});
+  for (const ev of ['play', 'pause']) m.addEventListener(ev, sync);
+}
 function setQuartet(mode) {
   params.quartet = mode === '3d' ? '3d' : 'video';
   // the video layers stay up until the characters have loaded
@@ -665,8 +684,8 @@ async function initXR() {
   enterBtn.addEventListener('click', async () => {
     const s = renderer.xr.getSession();
     if (s) return s.end();
-    video.muted = false;
-    video.play().catch(() => {});
+    media().muted = false;
+    media().play().catch(() => {});
     updateProbe();
     const IS_VISIONOS = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
     const session = await navigator.xr.requestSession('immersive-vr', {
@@ -713,15 +732,17 @@ function xrSelect(c) {
 
 // ------------------------------------------------------------------ UI
 function togglePlay() {
-  video.muted = false;
-  if (video.paused) video.play().catch(() => {});
-  else video.pause();
+  const m = media();
+  m.muted = false;
+  if (m.paused) m.play().catch(() => {});
+  else m.pause();
 }
 function sync() {
   $('#grade-v').textContent = params.grade.toFixed(2);
   $('#exposure-v').textContent = params.exposure.toFixed(2);
   $('#speed-v').textContent = `${params.speed} m/s`;
-  $('#play').textContent = video.paused ? 'Play' : 'Pause';
+  handover();
+  $('#play').textContent = media().paused ? 'Play' : 'Pause';
   if ($('#post')) $('#post').checked = params.post;
   gradeUniforms.uGrade.value = params.grade;
   gradeUniforms.uExposure.value = params.exposure;
@@ -736,6 +757,24 @@ for (const [id, key] of [['grade', 'grade'], ['exposure', 'exposure'], ['speed',
 $('#people').addEventListener('change', (e) => { params.people = e.target.checked; sync(); });
 $('#post')?.addEventListener('change', (e) => { params.post = e.target.checked; sync(); });
 $('#quartet-mode')?.addEventListener('change', (e) => setQuartet(e.target.value));
+// the live humanizer of the 3D quartet: mode, amount, seed and one gain per layer
+if ($('#hz-mode')) {
+  $('#hz-mode').value = q3d.hzMode;
+  $('#hz-mode').addEventListener('change', (e) => q3d.setHumanize(e.target.value));
+  $('#hz-amount').value = q3d.hzParams.amount;
+  $('#hz-amount').addEventListener('input', (e) => { q3d.hzParams.amount = +e.target.value; $('#hz-amount-v').textContent = (+e.target.value).toFixed(2); });
+  $('#hz-amount-v').textContent = q3d.hzParams.amount.toFixed(2);
+  const box = $('#hz-layers');
+  const add = (key, min, max, step) => {
+    const l = document.createElement('label');
+    l.className = 'field slider';
+    l.innerHTML = `${key} <input type="range" min="${min}" max="${max}" step="${step}" value="${q3d.hzParams[key]}" /><output>${q3d.hzParams[key]}</output>`;
+    l.querySelector('input').addEventListener('input', (e) => { q3d.hzParams[key] = +e.target.value; l.querySelector('output').textContent = e.target.value; });
+    box.appendChild(l);
+  };
+  add('seed', 1, 99, 1);
+  for (const k of ['breath', 'cue', 'glance', 'viewer', 'sway', 'nod', 'scapula', 'follow', 'shifts', 'asym', 'drift', 'tremor']) add(k, 0, k === 'viewer' ? 1 : 3, 0.05);
+}
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
 video.addEventListener('pause', sync);
@@ -787,7 +826,7 @@ renderer.setAnimationLoop(() => {
   compUniforms.uCompZ.value.x = zFront;
   compUniforms.uCompZ.value.y = zBack;
   q3d.button.visible = presenting;
-  q3d.update(probe);
+  q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
   if (shade3d) renderOffscreen(matteRT, () => q3d.renderMatte(scene, MATTE));
   else if (shade) renderOffscreen(matteRT, () => renderer.render(matteScene, matteCam));
   renderer.render(scene, camera);
@@ -796,7 +835,7 @@ renderer.setAnimationLoop(() => {
 // test hook
 window.__train = {
   params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
-  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet,
+  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media,
   get loaded() { return coachLoaded; },
   get post() { return postOn; },
 };

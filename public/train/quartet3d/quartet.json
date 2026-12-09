@@ -1,5 +1,5 @@
 {
- "frames": 396,
+ "frames": 1700,
  "fps": [
   30000,
   1001
@@ -9,20 +9,50 @@
  "players": {
   "viola_right": {
    "file": "viola_right.glb",
-   "mb": 8.02,
+   "mb": 10.45,
    "triangles": 70555,
    "textures": {
-    "normal": [
+    "0:normal": [
+     2048,
+     2048,
+     2.37
+    ],
+    "1:srgb": [
+     2048,
+     2048,
+     2.01
+    ],
+    "2:mr": [
+     1024,
+     1024,
+     0.54
+    ],
+    "3:normal": [
+     512,
+     512,
+     0.15
+    ],
+    "4:srgb": [
+     512,
+     512,
+     0.2
+    ],
+    "5:mr": [
+     256,
+     256,
+     0.05
+    ],
+    "6:normal": [
      1024,
      1024,
      0.75
     ],
-    "Image_0": [
+    "7:srgb": [
      1024,
      1024,
      1.0
     ],
-    "Image_1": [
+    "8:mr": [
      512,
      512,
      0.2
@@ -33,11 +63,12 @@
     0.68
    ],
    "instrument": "viola",
-   "clip": "viola_right_play"
+   "clip": "viola_right_play",
+   "clip_baked": "viola_right_human"
   },
   "cellist": {
    "file": "cellist.glb",
-   "mb": 9.99,
+   "mb": 12.44,
    "triangles": 69896,
    "textures": {
     "0:normal": [
@@ -91,11 +122,12 @@
     0.63
    ],
    "instrument": "cello",
-   "clip": "cellist_play"
+   "clip": "cellist_play",
+   "clip_baked": "cellist_human"
   },
   "violin_left": {
    "file": "violin_left.glb",
-   "mb": 10.54,
+   "mb": 12.97,
    "triangles": 69400,
    "textures": {
     "0:normal": [
@@ -145,15 +177,16 @@
     ]
    },
    "seat": [
-    1.35,
-    1.12
+    1.39,
+    1.07
    ],
    "instrument": "violin",
-   "clip": "violin_left_play"
+   "clip": "violin_left_play",
+   "clip_baked": "violin_left_human"
   },
   "violin_right": {
    "file": "violin_right.glb",
-   "mb": 9.13,
+   "mb": 11.74,
    "triangles": 69400,
    "textures": {
     "0:normal": [
@@ -203,12 +236,60 @@
     ]
    },
    "seat": [
-    0.34,
-    1.1
+    0.37,
+    1.05
    ],
    "instrument": "violin",
-   "clip": "violin_right_play"
+   "clip": "violin_right_play",
+   "clip_baked": "violin_right_human"
   }
  },
- "total_mb": 37.68
+ "total_mb": 47.6,
+ "scale": 0.95,
+ "segment": {
+  "source": "287_0880.MXF",
+  "source_start_s": 94.0,
+  "duration_s": 56.723,
+  "video_offset_s": 0.0,
+  "note": "segment time = keyed video time + video_offset_s; the 3D quartet follows audio.m4a (the whole segment)"
+ },
+ "audio": "audio.m4a",
+ "motion": "captured from the footage (tools/train3d/perf_*.py)",
+ "humanise": {
+  "amount": 1.0,
+  "params": {
+   "breath": 1.0,
+   "cue": 1.0,
+   "glance": 1.0,
+   "sway": 1.0,
+   "nod": 1.0,
+   "scapula": 1.0,
+   "follow": 1.0,
+   "shifts": 1.0,
+   "asym": 1.0,
+   "drift": 1.0,
+   "tremor": 1.0,
+   "hair": 1.0,
+   "breath_chest_deg": 0.9,
+   "breath_shoulder_deg": 1.1,
+   "cue_chest_deg": 2.0,
+   "cue_head_deg": 3.0,
+   "glance_deg": 13.0,
+   "glance_chin_deg": 6.0,
+   "sway_yaw_deg": 2.6,
+   "sway_roll_deg": 1.2,
+   "lean_deg": 1.8,
+   "nod_deg": 1.3,
+   "scapula_reach_deg": 7.0,
+   "scapula_lift_deg": 3.0,
+   "shift_deg": 1.6,
+   "asym_deg": 1.3,
+   "drift_spine_deg": 0.5,
+   "drift_head_deg": 0.75,
+   "drift_hips_deg": 0.3,
+   "tremor_deg": 0.04,
+   "rest_gain": 1.4
+  }
+ },
+ "drivers": "drivers.json"
 }

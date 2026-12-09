@@ -166,53 +166,185 @@ Working files live in `T:\dt-work\gs` (the T5 SSD). `dt-work` is a junction to `
 
 An alternative to the video layers: the four players as animated 3D characters. Switch with the
 **Quartet: Video | 3D** control, `?quartet=3d`, or in VR with a quick double trigger / pinch, or by pointing at the
-small floor switch in the aisle and selecting. Video stays the default and is untouched. The clip's video
-element is the clock in both modes (`clip time = video.currentTime * 29.97 / 30`, one key per source frame), and
-the sound comes from it. The characters load the first time 3D is chosen (about 32 MB); until then the video
-layers stay up. The double select is checked in the IWER emulator (.work/q3d_xr.mjs); the floor switch is untested on a headset.
+small floor switch in the aisle and selecting. Video stays the default and is untouched. The characters load the first
+time 3D is chosen; until then the video layers stay up.
 
-**Sources.** Motion: `T:\dt-work\mocap\out` (GEM-X, SOMA 77 joints, monocular). Characters and instruments:
-`T:\dt-work\chars` (Meshy rigs with Mixamo names, Meshy instruments and bows with marker empties). Both have
-READMEs. `tools/train3d/quartet3d_assets.json` lists the character, instrument and bow file of each player
-(now: cellist and viola player v2, both violinists v1, all instruments and bows v2); pass `--assets` to the
-Blender steps to use another list. Bones are looked up by name and every rig is retargeted from its own rest pose.
+The motion is **captured from the footage** (bow strokes, bow lifts and rests, instrument and body motion); nothing is
+synthesised from the sound any more. It comes in two layers:
 
-**Pipeline** (`tools/train3d/quartet3d_*.py`, work files in `T:\dt-work\quartet3d`):
+1. **Correction** (offline, baked into the GLBs as clip `<person>_play`): everything that turns the capture into a
+   physically consistent performance using the video evidence: retarget, seat and feet, instrument pose, bow on the
+   string (contact point, squareness, tilt and string), left hand on the neck, right arm from the frog, bow-change
+   timing, inference where the bow is hidden, filtering, fingering and vibrato. This is `perf_solve.py` without its
+   humanising layers (`solve_raw/`).
+2. **Humanizer** (live, `src/train/humanize.js`): breathing and cues, sway, nods, glances (also at the viewer), scapula,
+   follow-through, weight shifts, asymmetries, 1/f drift and tremor, added procedurally every frame on a running clock
+   (so every loop is different), then the contacts are closed again live: violin and viola ride on jaw and chest, the bow
+   keeps its baked place on the instrument, both arms are re-solved by analytic two-bone IK with the baked elbow as
+   pole. What needs the whole performance (on-string weight, slow stroke position, reach, string level, hand lag, nod
+   impulses, vibrato, loudness, entries and exits) is computed offline and shipped as per-frame driver tracks,
+   `public/train/quartet3d/drivers.json`.
 
-1. `quartet3d_dump.py` (Blender): rest matrices, mesh and skin weights of each rig, instrument markers.
-2. `quartet3d_solve.py` (numpy): everything about the motion, in a seat frame per player.
-   * Retarget: per-bone world-rotation deltas from the SOMA T-pose onto each rig's own A-pose (arms and hands
-     re-aligned by rest directions), smoothed as quaternions (sigma 2 to 6 frames). The head is not allowed to
-     hang lower than 14 degrees (the capture drops it for the hidden players).
-   * Seat: the pelvis is locked over the seat, hip joints 8 cm above the cushion top (0.465 m). No root motion
-     is kept. Legs are two-bone IK to feet flat on the floor at fixed places. The pelvis, spine, head and
-     shoulders keep the captured rotation.
-   * Violin and viola: the chinrest marker is held under a jaw point of the skinned mesh; the neck points at the
-     captured left wrist, limited to 20 to 40 degrees left and 0 to 12 degrees down. The viola starts upright on
-     the lap and is raised (frames 13 to 33), as in the footage.
-   * Cello: endpin on the floor 0.56 m in front and 0.17 m left of the hips, leaning 60 degrees with the neck
-     over the left shoulder. The player sits with both knees to the right of it, as in the footage.
-   * Left hand: IK onto the neck at the place the captured hand has along the fingerboard, with an authored
-     hand attitude per instrument and curled fingers that move a little on each note.
-   * Bow: the hair passes through `bow_contact`, across the strings on the bridge's arc (the string changes
-     every few notes). The stroke is not captured, it is synthesised: note onsets of the clip's sound (spectral
-     flux, 83 onsets, about 4.8 frames apart) turn the bow, down and up alternately, all four players. The
-     cellist's captured wrist has the same period (11 to 12 frames per down and up bow), which is the only check
-     there is. When each player plays, rests the bow in the lap or lifts it is a timeline read off the footage
-     (`PLAYERS[...]['on' | 'sound' | 'elev']`). The right arm is IK from the bow, with a bow-hold finger pose;
-     the window-seat players' elbows are kept out of the wall.
-   * Seated corrective: at the mid-clip pose everything below the cushion (flesh, jacket hems, the back of the
-     skirts) is laid flat on it and baked back into the rest mesh.
-3. `quartet3d_build.py` (Blender): `prep` adds an `instrument` and a `bow` bone to each rig, parents the
-   decimated instrument and the bow to them and applies the corrective; `export` keys the 396 frames and
-   writes a GLB (Draco); `preview` and `scene` render checks (`scene` uses the source camera of `camera.json`).
-4. `quartet3d_pack.py`: textures to 2048 / 1024 (character colour and normal / metal-rough), 1024 / 512
-   (instrument), 512 / 256 (bow), KTX2 UASTC, `KHR_texture_basisu`; writes `public/train/quartet3d/quartet.json` (seats, sizes).
+   Controls: **Humanize: Live | Off | Baked**, **Amount** and per-layer gains under **Layers** in the desktop bar;
+   `?humanize=1|0|baked`, `?hz=<amount>`, `?hz_seed=<n>`, `?hz_<layer>=<gain>` (layers: breath, cue, glance, viewer, sway,
+   nod, scapula, follow, shifts, asym, drift, tremor). `Baked` plays the clip `<person>_human` of the same GLB, which
+   has the offline humanising pass (`perf_humanise.py`, same layers and amplitudes) baked in: the fallback and the
+   reference the live module was written against. Measured cost and stability are in the table below; `q3d.humanizer.stats`
+   has them live (`.work/perf_live.mjs` runs the check).
 
-Each GLB is 60k triangles of character, 8k to 9k of instrument and 1.4k of bow, in 3 or 4 draw calls; sizes are in `quartet.json`.
+**Segment and clock.** The captured segment is 94.0 to 150.7 s of take `287_0880` (56.7 s, 1700 frames; the players start
+at about 94 s): the first 1700 frames, one GEM-X run, of a 94 to 160 s cut (`T:\dt-work\quartet3d\perf_long`). The
+pipeline was developed on 94.0 to 108.7 s (441 frames, `T:\dt-work\quartet3d\perf`); any other length is one command.
+`quartet.json: segment` records `source_start_s`, `duration_s` and `video_offset_s`: segment time = keyed-video time +
+`video_offset_s` (0 now: the 13.2 s video is segment time 0 to 13.2 of the 56.7 s). The 3D mode has its own clock and sound,
+`public/train/quartet3d/audio.m4a` (the whole segment, looped; a 0.35 s fade at the loop point), and the last 20 frames
+of every clip ease into the first frame, so it loops without a jump. `main.js` hands play state and time from the video
+element to that audio element and back when the mode changes (`media()`, `handover()`); Video mode keeps its own clip.
+Clip time = segment time x 29.97 / 30 (one key per source frame, stamped at frame / 30).
 
-**In the scene.** `quartet.json` gives each player's seat (the floor point under the pelvis): cello pair on
-the bench at x = 1.1, the other pair at x = 0.1, aisle seats z = 0.63 and 0.68, window seats z = 1.12 and 1.10. There are no scene
+**Sources.** Footage: the camera original `G:\My Drive\Projects\000388-different-train-juliard\Main\287_0880.MXF`
+(Drive for desktop, streamed), cut to `T:\dt-work\quartet3d\perf_long\seg` (1080p and 4K). Body: GEM-X (SOMA 77 joints,
+monocular; first 1700 frames in `T:\dt-work\quartet3d\perf_long\gemx_tmp\out_000`). Characters and instruments: `T:\dt-work\chars` (`tools/train3d/quartet3d_assets.json`).
+
+### Pipeline (`tools/train3d/perf_*.py`, work files in `T:\dt-work\quartet3d\perf_long`)
+
+One entry point runs everything for a given cut, in resumable stages:
+
+```
+python tools/train3d/perf_run.py --source "G:/My Drive/Projects/000388-different-train-juliard/Main/287_0880.MXF" --start 94.0 --end 160.0        --work T:/dt-work/quartet3d/perf_long --mocap-out T:/dt-work/mocap/out_long [--frames N] [--stages cut,labels,tracks,bow2d,gemx,dump,solve,verify,build,pack,stills]
+```
+
+For another length change `--end`. Every stage skips work that is already done (`--force` redoes it), so the same
+command resumes after an interruption; run long stages detached (`Start-Process`) with their output in a log. GEM-X
+takes at most 1800 frames: it is run in chunks of 1700 frames with 100 frames of overlap and stitched in the first
+chunk's world through the static camera; SAM 2 in chunks of 600 frames, each prompted from the previous chunk's last
+masks; CoTracker in windows of 400 to 600 frames. SAM 2 on 600 frames fills most of a 32 GB card: do not run CoTracker
+at the same time (`labels,gemx` and `tracks,bow2d` can otherwise run side by side). On the 66 s cut: cut 2 min, labels
+13 min, tracks 3 min, bow lines 20 min, GEM-X about 17 min a player per 1700 frames. The per-stage commands are at the end.
+
+1. **2D evidence** (static camera, 4K):
+   * `composite_masks.py`: SAM 2.1 masks of the players and instruments (as for the composite).
+   * `perf_bow2d.py`: the bows as line segments. A per-pixel temporal median (over the samples in which the pixel shows green
+     screen, so a bow resting in one place for a long time does not become part of it) is a clean plate; the difference to it,
+     minus its morphological opening, keeps thin moving structures; the SAM masks cut bodies and instruments out, so
+     what is left is the bows in front of the green screen. A weighted Hough transform gives line candidates per frame,
+     a Viterbi pass picks one per player (the two bows of the right pair jointly), a least-squares refit and a profile
+     along the line give the line and its visible ends (the tip, and the lowest visible point towards the frog).
+   * `perf_tracks.py`: CoTracker3 (torch.hub, public weights) on 4K crops: the cellist's bow hand, the cello scroll,
+     two points on each violin / viola, the left hands. Points are placed once in `perf_config.json` (`--preview`).
+   * GEM-X per player (`mocap/run_quartet.ps1`): torso, head, legs, left arm.
+2. **3D solve** (`perf_solve.py`), in each player's seat frame, with the footage camera brought into that frame by
+   putting the rig's head where the capture's head is:
+   * *Body*: GEM-X rotations retargeted as before (quaternion smoothing: hips sigma 6 frames, legs 4, spine 2.5, the
+     rest 1.6); pelvis fixed on the seat, feet planted by IK (no foot or hip sliding by construction).
+   * *Violin / viola*: direction from two tracked points (near the chin and the scroll or upper bout), back-projected
+     with the known distance between them. Three things a side view does not give are calibrated from the footage
+     itself, once per player: the chinrest's place against the jaw (it sits under the jaw's side, well behind the
+     chin), the slide along the axis (the bow's mean sounding point must be about 4 cm above the bridge) and the roll
+     about the strings (the bow's median tilt must fall on the string planes).
+   * *Cello*: scroll on its tracked ray at the left shoulder's depth, endpin on the floor along the seen line; roll
+     from the bow's median tilt.
+   * *Bow, violin / viola*: the bow's image line and the camera span a plane. The bow is the line of that plane
+     perpendicular to the strings, through the point where the bowed string crosses the plane (that is the sounding
+     point). Its angle about the strings is the string plane (so elbow height follows the string); the tip's image
+     fixes which point of the hair is on the string (the stroke position). By construction the solved bow reprojects
+     onto the seen line and tip.
+   * *Bow, cello*: seen almost end-on, it pivots in the image about the point where it crosses the strings (hidden
+     behind the fingerboard; `cello_contact_px`). A polar search about that point in the thin-structure map (the
+     tip's motion-blurred fan on one side, the hand on the other) gives the image line; the tracked hand and the fan's
+     end along that line give stroke position and the bow's slant (it is not held square to the strings).
+   * *Off the string* (bow in the lap, cello bow in the air): frog where the visible bow ends, direction from line
+     and tip with the bow's length; where nothing is seen the neighbouring seen poses are carried over. A stretch with
+     no line between two playing stretches stays "playing" unless a resting bow is seen in it.
+   * *Filtering*: stroke position gets only a 5-frame quadratic (cubic for the cello) Savitzky-Golay filter, so bow
+     changes stay sharp; string angle a 3-frame median and sigma 0.8; sounding point sigma 3.
+   * *Hands (believable, not captured)*: left hand at the tracked place along the fingerboard; one stopping finger per
+     bowed note (bow changes are the notes), its tip put on the bowed string (the hand shifts by what is missing, eased),
+     lower fingers down, the others hovering; vibrato (5.4 to 6.4 Hz, cello 4.8 to 5.8) on notes held 0.3 s or more.
+     Right hand: bow hold with compliance (fingers reach and the hand pronates towards the tip, curl at the frog);
+     arm by IK from the frog with the elbow in the plane of the stroke; window-seat elbows and wrists kept off the wall.
+3. **Humanising layers** (offline version `perf_humanise.py`, run inside the solve: `--humanise <amount>`, amplitudes
+   in `perf_config.json: humanise`; live version `src/train/humanize.js`, same layers, same amplitudes, read from
+   `drivers.json`). They are added to the captured body *before* the constraints are closed again, so bow, string, left
+   hand, seat and feet stay exact; stroke position, string angle and sounding point are never touched. `solve_raw/` is
+   the correction layer alone (clip `_play`), `solve/` has the layers baked in (clip `_human`).
+
+   | layer | what it does | default |
+   |---|---|---|
+   | `breath` | chest and shoulders at each player's own wandering rate (3.3 to 4.2 s), inhale 40 % of the cycle | chest 0.9 deg, shoulders 1.1 deg |
+   | `cue` | before an entry (bow lands on the string) a sharper in-breath, the head lifts and nods into the note; the desk partner answers at a third | chest 2 deg, head 3 deg, peak 0.22 s before |
+   | `glance` | head turns to the desk partner before an entry and (sometimes) as a phrase ends | 13 deg (6 deg with a chin instrument) |
+   | `sway` | torso turns and tips with the slow part of the stroke, leans in with the loudness; the head counter-turns | yaw 2.6, roll 1.2, lean 1.8 deg |
+   | `nod` | small nod on strong down-bow changes | 1.3 deg |
+   | `scapula` | bow-arm shoulder reaches towards the tip and lifts for the low strings | 7 deg, 3 deg |
+   | `follow` | at a bow change the hand lags the stick (wrist and fingers follow through); the instrument gives a little | 9 deg wrist, 0.3 deg instrument |
+   | `shifts` | weight shifts on the seat every 5 to 11 s and after a phrase ends, with an out-breath and dropping shoulders | 1.6 deg |
+   | `asym` | fixed asymmetries per player (a shoulder higher, the head tilted) | 1.3 deg |
+   | `drift` | 1/f postural noise, 0.03 to 1.2 Hz, on pelvis, spine and head; 1.4 x while resting (never still) | 0.3 / 0.5 / 0.75 deg |
+   | `tremor` | 8 to 11 Hz physiological tremor on the instrument and the resting bow, plus slow wobble of the resting tip | 0.04 deg |
+   | `hair` | damped spring on hair bones where the rig has them (violin_right) | |
+
+   Not done: blinking and eye-lines (no face rig, no eye bones), skirt secondary motion (skirts are skinned to the thighs).
+4. **Build and pack**: `quartet3d_build.py` (`prep`; `export --loop 20`, one Blender per player in parallel, both
+   clips in one GLB; `scene` from the footage camera) and `quartet3d_pack.py` (KTX2 textures, kept in a cache by
+   content, `quartet.json`, `audio.m4a`, `drivers.json`). The characters are shown at `scale` 0.95
+   (`perf_config.json: coach_scale`): GEM-X's metric guess makes the players about 5 % larger than the video composite
+   shows them (cellist's head top 1.36 m against 1.30 m). The window-seat players are turned 10 degrees towards the aisle
+   and sit 5 cm nearer to it, which keeps the bow arm out of the window wall.
+
+### Measured (`perf_long/solve/quartet.json: diag`, `perf_long/verify/`)
+
+Segment 94.0 to 150.7 s, 1700 frames. Bow-change timing: sign changes of the solved stroke against a second detector
+on other evidence (violins and viola: the tip in the raw plate difference; cello: the CoTracker3 track of the bow hand
+where that track is alive, the solve itself taking the strokes from optical flow), and by hand on film strips of the
+development segment (violin_left 5 of 5 changes within 0.5 frame). Reprojection: solved bow against the seen bow line.
+
+| | cellist | violin_left | viola_right | violin_right |
+|---|---|---|---|---|
+| frames on the string (of 1700) | 1261 | 1432 | 1481 | 1019 |
+| stroke position directly seen, of playing frames | 72 % | 85 % | 52 % | 92 % |
+| bow line directly seen, of playing frames | 100 % | 85 % | 69 % | 95 % |
+| resting bow directly seen, of resting frames | 86 % | 0 % | 64 % | 81 % |
+| all frames with the bow directly observed (rest inferred) | 76 % | 72 % | 54 % | 88 % |
+| bow line reprojection while playing, px at 1080p (median / mean / p95) | 35.0 / 33.8 / 37.5 | 4.1 / 5.7 / 11.2 | 7.2 / 10.7 / 26.4 | 7.8 / 12.2 / 43.7 |
+| same, without the humanising pass | 35.0 / 33.7 / 37.3 | 4.3 / 5.9 / 10.6 | 6.3 / 9.8 / 26.3 | 7.8 / 12.4 / 45.2 |
+| same, instrument-anchored (rig-vs-footage offset of the instrument taken out) | 35.0 / 33.7 / 37.3 | 4.4 / 6.1 / 9.4 | 6.8 / 9.6 / 25.4 | 5.2 / 8.7 / 39.2 |
+| resting bow line, px (median / mean / p95) | 44.5 / 47.1 / 67.1 | 146.3 / 142.8 / 155.6 | 7.7 / 45.2 / 238.3 | 13.5 / 21.3 / 37.9 |
+| bow changes found by the solve | 216 | 289 | 58 | 149 |
+| independent detector: changes found / matched within 3 frames | 92 / 90 | 82 / 81 | 19 / 18 | 112 / 108 |
+| bow-change timing error, frames (median / mean / p90) | 0.41 / 0.67 / 1.82 | 0.21 / 0.39 / 0.89 | 0.84 / 0.98 / 2.12 | 0.06 / 0.10 / 0.17 |
+| independent changes matched within 1 / 2 frames | 73 % / 91 % | 91 % / 96 % | 58 % / 79 % | 95 % / 96 % |
+| hair to string, mm (mean / max) | 3.6 / 60.0 | 0.2 / 30.5 | 3.6 / 80.5 | 2.2 / 46.9 |
+| stopping fingertip to string, mm (mean / max) | 6.0 / 70.6 | 2.5 / 20.2 | 1.0 / 21.0 | 2.0 / 12.9 |
+| foot / hip slide, mm | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 |
+| closest bow to a neighbour's head centre, m | 0.58 | 0.15 | 0.26 | 0.17 |
+| bow frog / tip nearest the window wall (z, wall at 1.40 m) | 1.02 / 0.65 | 1.25 / 0.97 | 0.76 / 0.71 | 1.28 / 1.06 |
+
+Notes on the numbers.
+* The cello's line error is a constant offset of about 30 px between the model's and the seen pivot on the strings
+  (this rig is shorter than the player and sits lower); the direction of the bow follows the seen line.
+* violin_left's resting bow is never in view (hidden behind the cellist): his rests are inferred from the bow
+  disappearing above his violin for more than 1.5 s, and the "resting line" figure for him is not meaningful.
+* viola_right: the tip leaves the top of the frame whenever she plays near the frog, so about half of her stroke
+  positions are carried across from the seen parts (long notes stay long notes).
+* cello: on 28 % of her playing frames the bow is seen so nearly end-on that only the timing and the relative size of
+  the stroke are read from the image (hand travel at the usual scale about the usual place on the bow).
+* Keep-out between players (stick against the neighbours' skinned surface from the shoulders up, 8 cm; turned about
+  the contact point, timing untouched): smallest clearance before / after, m: cellist 0.463 / 0.463 (0 frames corrected, at most 0.0 deg), violin_left 0.063 / 0.080 (38 frames corrected, at most 5.0 deg), viola_right 0.079 / 0.079 (1 frames corrected, at most 0.0 deg), violin_right 0.004 / 0.080 (143 frames corrected, at most 20.7 deg).
+* Live humanizer (Chrome on the build PC, all four players, `.work/perf_live.mjs`): 0.075 ms per frame for the
+  humanizer with IK (mixers alone 0.057 ms). Over all 1700 frames: no non-finite values; elbow never more than
+  10.5 degrees from the baked elbow direction (no flips; 20.7 at three times the amount); left hand to instrument drift
+  0.0001 mm; wrist target missed by at most 11.2 mm (arms that are at full reach in the capture);
+  bow against instrument unchanged (0.0010 mm) except on the 5 frames where the live keep-out clamp turns the
+  bow (frog swings up to 9 mm about the contact point).
+* Assets: audio.m4a 0.92 MB, cellist.glb 12.44 MB, drivers.json 0.43 MB, quartet.json 0.00 MB, viola_right.glb 10.45 MB, violin_left.glb 12.97 MB, violin_right.glb 11.74 MB; total 49.0 MB (each GLB holds both clips).
+* Artefacts: `T:/dt-work/quartet3d/perf_long/verify/` (`sbs_still_*.jpg` and `sbs_stills_sheet.jpg`: footage above render from the footage camera;
+  `overlay_solve.mp4`: solved bows, instruments and arms drawn over the footage, every frame; `timing_*.png`, `timing.json`,
+  `checks.json`, `numbers.md`), `T:/dt-work/quartet3d/perf_long/solve/quartet.json` (`diag` per player), `.work/perf/` (browser stills, `live_long.json`).
+
+### In the scene
+
+`quartet.json` gives each player's seat (the floor point under the pelvis), the scale and the segment. There are no scene
 lights (the coach is lightmapped), so the players' materials are lit in the shader, in coach space:
 
 * fill from the ambient probe that also lights the video players (more from the windows across the aisle);
@@ -225,12 +357,21 @@ lights (the coach is lightmapped), so the players' materials are lit in the shad
 * `filmGrade()` last, so they are in the same print. Trims: `look` in `quartet.json` overrides the defaults
   in `quartet3d.js`.
 
+### Rebuild, stage by stage
+
 ```
-blender --background --factory-startup --python tools/train3d/quartet3d_dump.py
-ffmpeg -i T:/dt-work/gs/seg/quartet_gs.mp4 -ac 1 -ar 22050 T:/dt-work/quartet3d/ref/audio.wav
-python tools/train3d/quartet3d_solve.py
-blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- prep
-blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- export      (about 1.5 min a player)
-python tools/train3d/quartet3d_pack.py                                                           (about 3 min a player)
-blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- scene --frames 8,100,300
+python tools/train3d/perf_run.py --source <MXF> --start 94.0 --end <s> --stages cut,labels        (segment, SAM 2 masks)
+python tools/train3d/perf_tracks.py [--preview]                                                    (CoTracker3 points)
+python tools/train3d/perf_bow2d.py --stage all --recand --video                                    (bow lines; bow2d/overlay.mp4)
+python tools/train3d/perf_run.py --stages gemx                                                     (GEM-X; chunks are resumable)
+blender --background --factory-startup --python tools/train3d/quartet3d_dump.py                    (only when a character or instrument file changes)
+python tools/train3d/perf_solve.py [--humanise 1.0] [--only cellist]                               (about 3 min; not while Blender reads solve/)
+python tools/train3d/perf_verify.py overlay|timing|checks [--sub solve_raw]
+blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- prep --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf
+blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- export --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf [--loop 20]
+python tools/train3d/quartet3d_pack.py --work T:/dt-work/quartet3d/perf --audio T:/dt-work/quartet3d/perf/seg/perf_1080.mp4 --segment-start 94.0
+python tools/train3d/perf_run.py --stages stills                                                   (ten side-by-side stills from the footage camera; `render` = full videos)
+node .work/perf_shot.mjs ; node .work/perf_live.mjs                                                (browser: clock, loop, handover; humanizer cost and stability)
 ```
+
+`quartet3d_solve.py` is the earlier solver (bow strokes from audio onsets); it is kept for reference and no longer used.

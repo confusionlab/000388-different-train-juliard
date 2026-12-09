@@ -18,6 +18,9 @@
       <label class="field slider">Speed <input id="speed" type="range" min="0" max="40" step="1" value="22" /><output id="speed-v">22 m/s</output></label>
       <label class="field check"><input id="people" type="checkbox" checked /> Quartet</label>
       <label class="field" title="The players as stereo video layers, or as animated 3D characters (?quartet=3d)">Quartet: <select id="quartet-mode"><option value="video" selected>Video</option><option value="3d">3D</option></select></label>
+      <label class="field" title="3D quartet, second animation layer: live procedural humanizer on top of the captured performance (?humanize=1|0|baked, ?hz=amount, ?hz_seed, ?hz_<layer>)">Humanize: <select id="hz-mode"><option value="live" selected>Live</option><option value="off">Off</option><option value="baked">Baked</option></select></label>
+      <label class="field slider">Amount <input id="hz-amount" type="range" min="0" max="3" step="0.05" value="1" /><output id="hz-amount-v">1.00</output></label>
+      <details class="field" title="Per-layer gains of the live humanizer"><summary>Layers</summary><div id="hz-layers" style="display:flex;flex-wrap:wrap;gap:4px 12px;max-width:560px"></div></details>
       <label class="field check" title="Film pass: halation and bloom from the windows. Off: the same grade and grain inside every material."><input id="post" type="checkbox" checked /> Film pass</label>
       <button id="play" class="btn">Play</button>
       <button id="enter-vr" class="btn primary" disabled>Checking WebXR…</button>

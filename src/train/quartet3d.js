@@ -1,14 +1,21 @@
 // The quartet as four animated 3D characters (the alternative to the stereo video layers in main.js).
 //
 // Assets: public/train/quartet3d/<person>.glb (skinned character + instrument and bow on two extra bones, one
-// baked clip of 396 frames, Draco geometry, KTX2 textures) and quartet.json (seats). Built by
-// tools/train3d/quartet3d_{dump,solve,build,pack}.py; see docs/TRAIN.md, "3D quartet".
+// baked clip of the whole performance segment, one key per source frame, Draco geometry, KTX2 textures),
+// quartet.json (seats, scale, segment) and audio.m4a (the segment's sound). The motion is captured from the footage
+// (tools/train3d/perf_*.py) and built by quartet3d_{dump,build,pack}.py; see docs/TRAIN.md, "3D quartet".
+//
+// Clock. The 3D quartet has its own clock and sound: `audio` (public/train/quartet3d/audio.m4a), which covers the whole
+// captured segment and loops. The keyed video of main.js covers only part of it: segment time = video time +
+// meta.segment.video_offset_s (0: both start at 94.0 s of the take). main.js hands play state and time over when the
+// mode changes; until the audio can play (or if it is missing) the video element is the clock, as before.
 //
 // Interface (main.js):
 //   const q3d = createQuartet3D({ renderer, world, video, base, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade });
 //   await q3d.load(coachLayout)      // lazy: first time the 3D quartet is shown
 //   q3d.setVisible(on)
-//   q3d.update(probe)                // per frame: pose from video.currentTime, light from the ambient probe
+//   q3d.update(probe)                // per frame: pose from the clock (q3d.audio, else the video), light from the ambient probe
+//   q3d.audio                        // HTMLAudioElement of the segment (null until loaded); q3d.videoOffset (s)
 //   q3d.renderMatte(scene)           // the players into main.js's shadow matte (R aisle seat, G window seat)
 //   q3d.button                       // in-world "Video | 3D" switch for VR (a mesh; main.js ray-tests it)
 //
@@ -25,6 +32,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { createHumanizer, HUMANIZE_DEFAULTS, HUMANIZE_LAYERS } from './humanize.js';
 
 const MATTE_LAYER = 3;
 
@@ -160,6 +168,29 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   let loading = null;
   let ready = false;
   let meta = null;
+  let audio = null;
+  // Two animation layers: the GLB clip <person>_play is the correction layer (the capture with all constraints); the
+  // humanizer (humanize.js) adds the life live on top of it. mode: 'live' (default) | 'off' (correction only) |
+  // 'baked' (the clip <person>_human, humanising baked in offline: the fallback).
+  // URL: ?humanize=1|0|baked  &hz=<amount>  &hz_seed=<n>  &hz_<layer>=<gain>
+  const qs = new URLSearchParams(location.search);
+  const hzParams = { ...HUMANIZE_DEFAULTS };
+  if (qs.has('hz')) hzParams.amount = +qs.get('hz');
+  if (qs.has('hz_seed')) hzParams.seed = +qs.get('hz_seed');
+  for (const k of HUMANIZE_LAYERS) if (qs.has(`hz_${k}`)) hzParams[k] = +qs.get(`hz_${k}`);
+  const hq = qs.get('humanize');
+  let hzMode = hq === 'baked' ? 'baked' : hq === '0' || hq === 'off' ? 'off' : 'live';
+  let humanizer = null;
+  const hzClock = new THREE.Clock();
+  const camPos = new THREE.Vector3();
+  function applyMode() {
+    for (const p of players) {
+      const baked = hzMode === 'baked' && p.actionBaked;
+      p.action.setEffectiveWeight(baked ? 0 : 1);
+      if (p.actionBaked) p.actionBaked.setEffectiveWeight(baked ? 1 : 0);
+    }
+    lastT = -1;
+  }
   async function load(layout) {
     if (loading) return loading;
     loading = (async () => {
@@ -169,12 +200,22 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2);
       meta = await fetch(`${DIR}/quartet.json`).then((r) => r.json());
       Object.assign(look, meta.look || {});
+      if (meta.audio) {
+        audio = new Audio();
+        audio.crossOrigin = 'anonymous';
+        audio.preload = 'auto';
+        audio.loop = true;
+        audio.src = `${DIR}/${meta.audio}`;
+        audio.addEventListener('error', () => { audio = null; });   // no sound file: the video stays the clock
+      }
       uniforms.uQLook.value.set(look.wrap, look.floor, look.spec, look.shade_back);
       const names = Object.keys(meta.players);
-      const [probe, ...gltfs] = await Promise.all([
+      const [probe, drivers, ...gltfs] = await Promise.all([
         new EXRLoader().loadAsync(`${base}/${layout?.probe || 'coach_probe.exr'}`),
+        meta.drivers ? fetch(`${DIR}/${meta.drivers}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
         ...names.map((n) => loader.loadAsync(`${DIR}/${meta.players[n].file}`)),
       ]);
+      if (drivers) humanizer = createHumanizer(drivers, hzParams);
       probe.mapping = THREE.UVMapping;
       probe.wrapS = THREE.RepeatWrapping;
       probe.wrapT = THREE.ClampToEdgeWrapping;
@@ -194,6 +235,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
         const back = info.seat[1] > zMid;
         root.position.set(info.seat[0], 0, info.seat[1]);
         root.rotation.y = Math.PI / 2;             // the characters face +z in the file, +x in the coach
+        root.scale.setScalar(meta.scale || 1);     // footage metres -> the size the video composite shows them at
         const seen = new Map();
         const mattes = [];
         root.traverse((o) => {
@@ -214,16 +256,20 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
           o.parent.add(twin);
         }
         const mixer = new THREE.AnimationMixer(root);
-        const clip = gltf.animations[0];
+        const clip = gltf.animations.find((a) => a.name === info.clip) || gltf.animations[0];
+        const clipBaked = gltf.animations.find((a) => a.name === info.clip_baked && a !== clip) || null;
         const action = mixer.clipAction(clip);
         action.setLoop(THREE.LoopOnce); action.clampWhenFinished = true; action.play();
+        let actionBaked = null;
+        if (clipBaked) { actionBaked = mixer.clipAction(clipBaked); actionBaked.setLoop(THREE.LoopOnce); actionBaked.clampWhenFinished = true; actionBaked.play(); }
         group.add(root);
-        players.push({ name, root, mixer, clip, back });
+        players.push({ name, root, mixer, clip, back, action, actionBaked });
+        humanizer?.attach(name, root);
       });
       draco.dispose();
       ktx2.dispose();
       ready = true;
-      lastT = -1;
+      applyMode();
     })();
     return loading;
   }
@@ -231,13 +277,22 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   // ---------------------------------------------------------------- per frame
   let lastT = -1;
   const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-  function update(probe) {
+  function update(probe, camera) {
+    const hdt = hzClock.getDelta();
     if (!ready || !group.visible) return;
-    // the video is the clock: one clip key per source frame, stamped at frame / 30
-    const t = (video.currentTime || 0) * ((meta.fps[0] / meta.fps[1]) / 30);
+    // one clip key per source frame, stamped at frame / 30; segment time from the segment's own sound, or from the
+    // video (which shows the segment from video_offset_s on) while there is no sound to follow
+    const seg = audio ? audio.currentTime || 0 : (video.currentTime || 0) + videoOffset();
+    const t = seg * ((meta.fps[0] / meta.fps[1]) / 30);
+    const live = hzMode === 'live' && humanizer && humanizer.params.amount > 0;
+    humanizer?.restore();                                  // undo last frame's live offsets before the mixers write
     if (Math.abs(t - lastT) > 1e-4) {
       lastT = t;
       for (const p of players) p.mixer.setTime(Math.min(t, p.clip.duration - 1e-3));
+    }
+    if (live) {
+      if (camera) camera.getWorldPosition(camPos);
+      humanizer.update(seg, hdt, camera ? camPos : null);
     }
     world.updateWorldMatrix(true, false);
     uniforms.uQWorldInv.value.copy(world.matrixWorld).invert();
@@ -273,8 +328,17 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     scene.background = bg;
   }
 
+  const videoOffset = () => meta?.segment?.video_offset_s || 0;
   return {
     group, button, look, uniforms, players,
+    get audio() { return audio; },
+    get videoOffset() { return videoOffset(); },
+    get meta() { return meta; },
+    // the humanizer: mode 'live' | 'off' | 'baked', live parameters (amount, seed, per-layer gains), cost and stability
+    get humanizer() { return humanizer; },
+    hzParams,
+    get hzMode() { return hzMode; },
+    setHumanize(mode) { hzMode = mode === 'baked' ? 'baked' : mode === 'off' || mode === '0' || mode === false ? 'off' : 'live'; if (ready) applyMode(); },
     load, update, renderMatte, drawButton,
     get ready() { return ready; },
     get seatZ() {                                  // z of the aisle-seat and window-seat players (for the coach's shadows)
