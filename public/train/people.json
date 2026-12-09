@@ -1,8 +1,18 @@
 {
-  "video": "quartet_stereo.mp4",
+  "video": "quartet_layers.mp4",
+  "size": [3840, 2160],
   "frame_m": [2.84, 1.6],
-  "groups": [
-    { "name": "cello pair", "uv": [0.0, 0.0, 0.52, 1.0], "position": [1.73, 0.77, 0.44] },
-    { "name": "violin pair", "uv": [0.52, 0.0, 1.0, 1.0], "position": [0.50, 0.77, 0.44] }
-  ]
+  "tiles": {
+    "colour": [[0, 0, 1920, 1080], [1920, 0, 1920, 1080]],
+    "matte": [[0, 1080, 1440, 810], [1440, 1080, 1440, 810]],
+    "plate": [[2880, 1080, 960, 540], [2880, 1620, 960, 540]]
+  },
+  "layers": [
+    { "name": "cellist", "kind": "front", "uv": [0.0, 0.0, 0.52, 1.0], "anchor": [0.0, 1.0], "at": [2.468, -0.03, 0.45], "scale": 1.0, "disparity": 0.0026 },
+    { "name": "violinist 2", "kind": "front", "uv": [0.52, 0.0, 1.0, 1.0], "anchor": [0.0, 1.0], "at": [2.658, -0.03, 0.45], "scale": 1.0, "disparity": 0.0016 },
+    { "name": "violist", "kind": "back", "uv": [0.15, 0.0, 0.52, 1.0], "anchor": [0.39, 0.838], "at": [1.62, 0.0, 1.0], "scale": 1.18, "disparity": 0.0042 },
+    { "name": "violinist 1", "kind": "back", "uv": [0.52, 0.0, 1.0, 1.0], "anchor": [0.74, 0.856], "at": [0.309, 0.0, 1.0], "scale": 1.18, "disparity": 0.0026 }
+  ],
+  "look": { "key": 2.5, "tint": 0.25, "window": 3.0, "wrap": 0.2, "floor": 0.8, "shade_back": 0.15, "shadow": 1.0, "edge": [0.05, 0.9, 0.6, 3.0], "behind": [0.8, 1.0], "tone": [1.35, 1.15],
+    "film": { "bloom": 0.1, "bloomKnee": 2.0, "bloomRange": 3.0, "vignette": 0.06, "flicker": 0 } }
 }

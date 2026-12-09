@@ -9,7 +9,7 @@ npm run dev:vr            # then on the headset: https://<PC-IP>:3881/train.html
 ```
 
 Headset controls: trigger or pinch plays and pauses; squeeze recenters. The view is recentred on entering VR.
-On the desktop page there are Grade, Exposure, Speed (landscape) and Quartet toggles.
+On the desktop page there are Grade, Exposure, Speed (landscape), Quartet and Film pass controls.
 
 ## The coach (`tools/train3d/build_coach.py`, Blender 5.2)
 
@@ -40,9 +40,8 @@ blender ... --python tools/train3d/build_coach.py -- --no-bake --preview   # qui
 30 m outside each window wall, so it has parallax as you move. It is hazy and bluish-white like the
 composite's windows. The Speed slider sets the train speed.
 
-**Look.** A film grade runs in every material, including the people and the windows, so it also works in
-VR where post-processing is not available. It is slightly desaturated and warm, with lifted blacks, soft
-whites, and 24 fps grain.
+**Look.** One film print covers the coach, the windows and the players, on the desktop and in VR: see
+"The composite" below.
 
 ## The quartet (green screen → stereo → key)
 
@@ -63,16 +62,78 @@ at 4.09 GB, which is the first 107 s. The musicians start playing at about 1:34,
    blobs removed.
 4. **Key (CorridorKey 2.0).** `infer.py --hint_video` runs on each eye, with hint quality 0.9 and despill
    0.85. It produces clean hair, bow and string edges, and no chairs.
-5. **Pack.** `tools/train3d/pack_people.py`: one H.264 at 3840×2160, with colour on top (L|R, graded out of
-   the flat camera log) and the matte below (L|R). Colour, matte and both eyes stay frame-locked on every
-   headset, with no VP9 or HEVC alpha needed.
+5. **Person masks.** `tools/train3d/composite_masks.py`. SAM 2.1 tracks each musician and each instrument in
+   both eyes from the clicks in `tools/train3d/people_clicks.json` (made on the left eye, moved into the right
+   eye by optical flow). Bows and anything else in the matte go to the nearest object.
+6. **Pack as depth layers.** `tools/train3d/composite_pack.py` writes one H.264, 3840×2160
+   (`public/train/quartet_layers.mp4`): the two eyes' colour on top (1920×1080 each); below them the two eyes'
+   matte tiles (1440×810) and two half-size "back plates". Colour, mattes and both eyes stay frame-locked on
+   every headset, with no VP9 or HEVC alpha needed. The packer also
+   * grades the camera log to a neutral picture (BT.709 tagged) and extends the solid colours out through
+     the soft edge, so there is no dark or green fringe;
+   * drops stray matte islands (chair remnants) and keys the cello's endpin back in;
+   * writes three mattes into each matte tile so the sharp one survives 4:2:0: G = everybody, B marks the
+     aisle-seat players, R says how far the window-seat players continue behind them;
+   * paints the aisle-seat players out of the back plate (push-pull fill);
+   * measures each player's mean left/right disparity.
+
+## The composite (`src/train/main.js`, `public/train/people.json`)
 
 **Placement** (`public/train/people.json`). The cellist's seated height (880 px ≈ 1.30 m) gives the scale:
-the frame is 2.84 × 1.60 m at the musicians' depth. The folding-chair seats then land at 0.47 m, matching
-the coach cushions (0.46 m). The pairs sit 1.19 m apart on set but the coach rows are 1.0 m apart, so each
-pair is its own layer (a rectangle of the frame) seated on its own bench. Both layers sit just in front of
-the aisle armrests, with the aisle-seat players' knees in the aisle. Each eye sees only its own view
-(three.js layers 1 and 2).
+the frame is 2.84 × 1.60 m at the front players' depth, which puts the folding-chair seats at 0.47 m, level
+with the coach cushions (0.46 m). The pairs sat 1.19 m apart on set but the coach rows are 1.0 m apart, so
+each pair is placed on its own bench. Each layer has a frame rectangle (`uv`), a frame point (`anchor`) that
+stands at a coach position (`at`), a `scale` and a `disparity`. Each eye sees only its own view (three.js
+layers 1 and 2). `look` holds the trims: `key` (light level), `tint`, `window`, `wrap`, `floor`,
+`shade_back`, `shadow`, `edge`, `behind`, `tone`, `film`.
+
+**Depth layers.** Each pair is two planes: the aisle-seat player just in front of the aisle armrests
+(z = 0.45) and the window-seat player on the bench (z = 1.0, enlarged 1.18× because he sat further from the
+camera, feet on the floor). The planes are depth-tested, so backrests, armrests and handles cover the players
+behind them, and the players shift against each other as the viewer moves. Each eye's picture is moved by
+half the player's mean disparity, so the stereo places the player at the plane and StereoPilot's disparity
+only adds the relief within the player. Where a front player moves off a back player, the back plate shows
+him continued for a few centimetres (`look.behind`).
+
+**Light.** The players are linearised and relit in the coach's scene-linear light:
+
+* An ambient probe (a 64×40 HDR render of the coach from the aisle, without the players, redone every few
+  seconds on the desktop and once before entering VR) measures the light on pale surfaces facing the aisle
+  and the radiance of the glass. That sets the players' level and white balance and the colour of the light
+  wrap, and it follows whatever the coach's materials and lighting become.
+* Light wrap: on the outermost 2-3 pixels of the silhouette only, a little (0.2) of the light of whatever is
+  behind on the window wall (glass or wall, found from `coach.json`'s window layout along the view ray).
+* A contrast and saturation trim on the footage (`look.tone`), so faces keep their contrast under AgX.
+* The light falls off toward the floor, and the front players shade the back ones.
+* Matte: four extra taps soften it by about half a pixel, then a small choke. Inside the matte the players
+  are fully opaque.
+
+**Shadows.** Every frame the players' matte is drawn into a 384×192 target as seen from the aisle
+(R = front layer, G = back layer) and mip-blurred. `addGrade()` patches every coach material to look it up:
+contact shading where a body is just off a surface (cushions, backrests, floor under the shoes, the wall
+behind), and a soft shadow cast toward the aisle by the window light. It works on any built-in material the
+coach uses (unlit or lit), and it is the same world-space shadow in both eyes.
+
+**One film print.** Materials produce scene-linear light. The print is AgX, then the grade (warm, slightly
+faded, lifted blacks, soft whites), then 24 fps grain that is identical in both eyes.
+
+* With the film pass (the default): the renderer has a half-float output buffer and `renderer.setEffects()`
+  (three r186). three renders the scene, in XR both eyes side by side, into the HDR buffer; the film pass
+  takes only what is brighter than a threshold (the window highlights), blurs that at 1/4 and 1/8 resolution
+  (clamped per eye) and adds a little of it back as bloom and warm halation, then prints. It does not veil
+  the picture. A faint vignette is added on the desktop only; flicker is off (`look.film`).
+* Without it (`?post=0`, the Film pass checkbox, or automatically when a headset cannot hold 77% of its
+  frame rate over the first seconds): the same tone curve, grade and grain run inside every material
+  (`filmGrade()` / `filmFinish()`), straight to the headset's framebuffer with its MSAA and foveation. Only
+  the bloom is missing.
+
+`filmGrade(c)` contract for coach shaders: call it last, on the colour after `tonemapping_fragment` and
+`colorspace_fragment`. The renderer's own tone mapping stays off (`NoToneMapping`); the print does it.
+A coach shader that calls `filmGrade()` on a finished display colour without three's tonemapping chunk (the
+first `coach.js` window shader) is switched to `filmGradeDisplay()` on load, which keeps that colour.
+
+Checks: `.work/comp_shot.mjs` (desktop views), `.work/comp_xr.mjs` (a real WebXR session under the IWER
+emulator, film pass on and off), `.work/comp_perf.mjs`.
 
 ```
 ffmpeg -ss 94.0 -t 13.3 -i 287_0880.MXF -filter_complex "[0:v:0]crop=3840:2160:128:0,scale=1920:1080:flags=lanczos[v];..." seg/quartet_gs.mp4
@@ -82,8 +143,9 @@ python tools/vr/build_wide_sbs.py --clip seg/quartet_gs.mp4 --right .../gs_right
 python tools/train3d/chair_hint.py seg/eye_L.mp4 seg/chairs.json seg/hint_L.mp4 --src seg/quartet_gs.mp4   (and R)
 CorridorKey2.0/venv/Scripts/python infer.py --input seg/eye_L.mp4 --hint_video seg/hint_L.mp4 \
     --hint_quality 0.9 --despill_strength 0.85 --outputs alpha fg --crf 12 --output_dir ck_L        (and R)
-python tools/train3d/pack_people.py --fg-l ck_L/eye_L_fg.mp4 --a-l ck_L/eye_L_alpha.mp4 \
-    --fg-r ck_R/eye_R_fg.mp4 --a-r ck_R/eye_R_alpha.mp4 --audio seg/quartet_gs.mp4 --out public/train/quartet_stereo.mp4
+python tools/train3d/composite_masks.py seg/eye_L.mp4 tools/train3d/people_clicks.json comp/labels_L.mp4
+python tools/train3d/composite_masks.py seg/eye_R.mp4 tools/train3d/people_clicks.json comp/labels_R.mp4 --ref seg/eye_L.mp4
+python tools/train3d/composite_pack.py --work T:/dt-work/gs --out public/train/quartet_layers.mp4   (about 12 min)
 ```
 
 Working files live in `T:\dt-work\gs` (the T5 SSD). `dt-work` is a junction to `T:\dt-work`.

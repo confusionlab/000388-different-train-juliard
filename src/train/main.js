@@ -1,12 +1,19 @@
 // Different Trains — the quartet in a 3D railway coach (WebXR: Quest 3 / Vision Pro).
 //
-// Coach: public/train/coach.glb (tools/train3d/build_coach.py). Every static surface carries a second UV set
-// with a Cycles-baked lightmap (public/train/coach_lightmap.jpg, irradiance / lmax in sRGB), rendered as
-// albedo x lightmap with unlit materials: path-traced daylight for almost no GPU cost.
-// Windows: a motion-blurred landscape scrolls past, sampled along the real view ray so it has parallax.
-// Quartet: green-screen footage, keyed with CorridorKey (people only, no chairs), made stereoscopic with
-// StereoPilot wide; public/train/people.json describes the video and where it sits in the coach.
-// Look: a film grade (warm, slightly faded, lifted blacks, grain) is applied in every material, in VR too.
+// Coach: src/train/coach.js (the environment). It calls addGrade() on its materials and filmGrade() in its
+// window shader; both are defined here.
+// Quartet: green-screen footage, keyed with CorridorKey, stereoscopic (StereoPilot wide), split into an
+// aisle-seat layer and a window-seat layer (SAM 2) and packed by tools/train3d/composite_pack.py;
+// public/train/people.json places the layers in the coach. See docs/TRAIN.md, "The composite".
+//
+// The composite, in the order light travels:
+//   * the players are relit in scene-linear light by an ambient probe of the coach (level and white balance),
+//     get a light wrap from the windows behind them, and shade each other;
+//   * a small matte of the players (rendered every frame, mip-blurred) is projected into every coach material:
+//     contact shadows on cushions, backrests and floor, and soft shadows cast by the window light;
+//   * one film print for everything: AgX, grade, grain. With post-processing (desktop, and XR through three's
+//     output pipeline) a film pass adds halation and bloom from the windows; without it the same tone curve,
+//     grade and grain run inside every material, so the headset shows the same picture either way.
 import '../vr/style.css';
 import * as THREE from 'three';
 import { createCoach } from './coach.js';
@@ -14,19 +21,23 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const $ = (s) => document.querySelector(s);
 const BASE = '/train';
+const query = new URLSearchParams(location.search);
 
-const params = { grade: 1, exposure: 1, speed: 22, people: true };
+const params = { grade: 1, exposure: 1, speed: 22, people: true, post: query.get('post') !== '0' };
 // where the viewer sits: across the aisle from the quartet, looking at the far (window) wall (+z)
 const VIEW = new THREE.Vector3(0.95, 1.2, -0.42); // standing in the aisle, at its near edge
 
 // ------------------------------------------------------------------ renderer / scene
 const canvas = $('#xr-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+// HalfFloat output buffer: three renders the scene (also each XR eye) into an HDR target and resolves it
+// through renderer.setEffects(); with no effects and no tone mapping it draws straight to the screen / headset.
+const renderer = new THREE.WebGLRenderer({
+  canvas, antialias: true, powerPreference: 'high-performance', outputBufferType: THREE.HalfFloatType,
+});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.xr.enabled = true;
 renderer.xr.setFoveation(0.3);
-renderer.toneMapping = THREE.AgXToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMapping = THREE.NoToneMapping; // the film print (below) does the tone mapping in both paths
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0b0a);
@@ -43,39 +54,167 @@ controls.update();
 // everything in the coach hangs off `world`; in VR it is moved so VIEW lands on the user's head
 const world = new THREE.Group();
 scene.add(world);
+const worldInv = new THREE.Matrix4();
 
-// ------------------------------------------------------------------ film grade (shared GLSL)
-const gradeUniforms = { uGrade: { value: 1 }, uTime: { value: 0 }, uExposure: { value: 1 } };
+// ------------------------------------------------------------------ the film print (shared GLSL)
+// uGradeMode 0: materials write scene-linear light and the film pass prints it (post-processing path).
+// uGradeMode 1: every material prints itself (straight to the screen or the headset, no post-processing).
+const gradeUniforms = {
+  uGrade: { value: 1 }, uTime: { value: 0 }, uExposure: { value: 1 },
+  uGradeMode: { value: 1 }, uEyeW: { value: 1e6 }, uGrain: { value: 0.05 },
+};
 const GRADE_GLSL = /* glsl */ `
-  uniform float uGrade, uTime, uExposure;
+  uniform float uGrade, uTime, uExposure, uGradeMode, uEyeW, uGrain;
+  vec3 compSrgbToLin(vec3 c) { c = max(c, 0.0); return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+  vec3 compLinToSrgb(vec3 c) { c = max(c, 0.0); return mix(c * 12.92, 1.055 * pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }
+  // AgX, as in three's tonemapping_pars_fragment (the coach is authored for it)
+  vec3 compAgX(vec3 color) {
+    const mat3 toRec2020 = mat3(vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
+    const mat3 fromRec2020 = mat3(vec3(1.6605, -0.1246, -0.0182), vec3(-0.5876, 1.1329, -0.1006), vec3(-0.0728, -0.0083, 1.1187));
+    const mat3 inset = mat3(vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+      vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903), vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+    const mat3 outset = mat3(vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+      vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294), vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+    color = inset * (toRec2020 * color);
+    color = clamp((log2(max(color, 1e-10)) + 12.47393) / 16.5, 0.0, 1.0);
+    vec3 x2 = color * color, x4 = x2 * x2;
+    color = 15.5 * x4 * x2 - 40.14 * x4 * color + 31.96 * x4 - 6.868 * x2 * color + 0.4298 * x2 + 0.1191 * color - 0.00232;
+    color = pow(max(vec3(0.0), outset * color), vec3(2.2));
+    return clamp(fromRec2020 * color, 0.0, 1.0);
+  }
+  float compGrain(vec2 fc) {
+    // the same grain in both eyes (it sits at the screen, not in front of things), a new pattern 24 times a second
+    vec2 p = vec2(mod(fc.x, uEyeW), fc.y) + floor(uTime * 24.0) * vec2(37.0, 17.0);
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z) - 0.5;
+  }
+  // the print: d is display-referred sRGB; warm, slightly faded, lifted blacks, soft whites, grain
+  vec3 filmLook(vec3 d, vec2 fc) {
+    float l = dot(d, vec3(0.2126, 0.7152, 0.0722));
+    vec3 g = mix(vec3(l), d, 0.84);
+    g *= mix(vec3(1.0, 1.0, 1.02), vec3(1.05, 1.0, 0.915), smoothstep(0.0, 0.6, l));   // cool toe, warm mids and highs
+    g = g * 0.905 + vec3(0.046, 0.041, 0.032);
+    g += compGrain(fc) * uGrain * (1.1 - 0.6 * l);
+    return g;
+  }
+  // scene-linear light -> what the material writes
+  vec3 filmFinish(vec3 lin) {
+    if (uGradeMode < 0.5) return lin;
+    vec3 d = compLinToSrgb(compAgX(lin * uExposure));
+    return mix(d, filmLook(d, gl_FragCoord.xy), uGrade);
+  }
+  // for materials: c is the colour the material is about to write, after its own colour-space conversion
   vec3 filmGrade(vec3 c) {
-    vec3 g = c;
-    float l = dot(g, vec3(0.299, 0.587, 0.114));
-    g = mix(vec3(l), g, 0.8);               // a little desaturated
-    g *= vec3(1.04, 1.0, 0.93);             // slightly warm, like the composite
-    g = g * 0.9 + vec3(0.045, 0.04, 0.03);  // lifted blacks, soft whites (old print)
-    float n = fract(sin(dot(gl_FragCoord.xy + floor(uTime * 24.0) * 37.0, vec2(12.9898, 78.233))) * 43758.5453);
-    g += (n - 0.5) * 0.045;                 // grain, 24 fps
-    return mix(c, g, uGrade);
+    if (uGradeMode < 0.5) return c;            // scene-linear into the HDR buffer: the film pass prints it
+    return filmFinish(compSrgbToLin(c));       // straight to the screen: c is sRGB-encoded scene light
+  }
+  // for shaders that hand over a finished display colour (no tone mapping of their own): keep that colour,
+  // as the scene light that prints to it (an approximate inverse of AgX)
+  vec3 filmGradeDisplay(vec3 c) {
+    if (uGradeMode > 0.5) return mix(c, filmLook(c, gl_FragCoord.xy), uGrade);
+    vec3 l = clamp(compSrgbToLin(c), 0.0, 0.97);
+    return 0.45 * pow(l, vec3(0.736)) / pow(1.0 - l, vec3(1.107)) / uExposure;
   }
 `;
+
+// ------------------------------------------------------------------ the players' matte in the coach's light
+// A small picture of the players seen from the aisle (R = aisle-seat layer, G = window-seat layer), rendered
+// every frame from the left eye and mip-blurred. Coach materials look it up to shade themselves.
+const MATTE = { x0: -0.7, x1: 2.9, y0: -0.06, y1: 1.74, w: 384, h: 192 };
+const matteRT = new THREE.WebGLRenderTarget(MATTE.w, MATTE.h, {
+  depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+});
+const matteScene = new THREE.Scene();
+const matteCam = new THREE.OrthographicCamera(
+  -(MATTE.x1 - MATTE.x0) / 2, (MATTE.x1 - MATTE.x0) / 2, (MATTE.y1 - MATTE.y0) / 2, -(MATTE.y1 - MATTE.y0) / 2, 0.1, 20);
+matteCam.position.set((MATTE.x0 + MATTE.x1) / 2, (MATTE.y0 + MATTE.y1) / 2, -5);
+matteCam.lookAt((MATTE.x0 + MATTE.x1) / 2, (MATTE.y0 + MATTE.y1) / 2, 0);
+const compUniforms = {
+  uCompMatte: { value: matteRT.texture },
+  uCompRect: { value: new THREE.Vector4(MATTE.x1, MATTE.y0, 1 / (MATTE.x1 - MATTE.x0), 1 / (MATTE.y1 - MATTE.y0)) },
+  uCompZ: { value: new THREE.Vector4(0.45, 1.0, 1, 0) }, // z of the front layer, z of the back layer, strength, on
+  uCompWorldInv: { value: worldInv },
+};
+const COMP_GLSL = /* glsl */ `
+  uniform sampler2D uCompMatte; uniform vec4 uCompRect, uCompZ;
+  vec2 compUv(vec2 xy) { return vec2((uCompRect.x - xy.x) * uCompRect.z, (xy.y - uCompRect.y) * uCompRect.w); }
+`;
+const COMP_SHADE_GLSL = COMP_GLSL + /* glsl */ `
+  varying vec3 vCompP;
+  // how much light the players take away from the coach surface at P (coach space)
+  float compShade(vec3 P) {
+    if (uCompZ.w < 0.5 || P.x < -0.9 || P.x > 3.1 || P.y > 1.9 || P.z < -0.7) return 1.0;
+    vec3 dx = dFdx(P), dy = dFdy(P);
+    vec3 N = normalize(cross(dx, dy) + vec3(0.0, 1e-6, 0.0));  // geometric normal, towards the viewer
+    vec3 L = normalize(vec3(0.0, 0.62, 1.0));                  // the window wall behind the players
+    float ndl = clamp(dot(N, L) * 1.6 + 0.25, 0.0, 1.0);
+    float occ = 0.0;
+    for (int i = 0; i < 2; i++) {
+      float z = i == 0 ? uCompZ.x : uCompZ.y;
+      // contact: the body (a slab around its plane) just off the surface
+      vec3 q = P + N * 0.09;
+      float dz = abs(q.z - z);
+      vec2 m = textureLod(uCompMatte, compUv(q.xy), 2.2 + dz * 5.0).rg;
+      occ += (i == 0 ? m.r : m.g) * (1.0 - smoothstep(0.04, 0.40, dz)) * 0.75;
+      // cast: the window light is behind the players, so their shadows fall towards the aisle
+      float t = (z - P.z) / L.z;
+      if (t > 0.0) {
+        vec3 hp = P + L * t;
+        vec2 s = textureLod(uCompMatte, compUv(hp.xy), 1.6 + t * 3.2).rg;
+        occ += (i == 0 ? s.r : s.g) * ndl * exp(-t * 0.9) * 0.55;
+      }
+    }
+    return 1.0 - clamp(occ, 0.0, 0.8) * uCompZ.z;
+  }
+`;
+
+// addGrade(material): the film print, and the players' shadows, for a built-in three.js material
 function addGrade(material) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, gradeUniforms);
-    shader.fragmentShader = GRADE_GLSL + shader.fragmentShader.replace(
+    let f = shader.fragmentShader;
+    if (shader.vertexShader.includes('#include <project_vertex>') && f.includes('#include <tonemapping_fragment>')) {
+      Object.assign(shader.uniforms, compUniforms);
+      shader.vertexShader = 'uniform mat4 uCompWorldInv;\nvarying vec3 vCompP;\n' + shader.vertexShader.replace(
+        '#include <project_vertex>', /* glsl */ `#include <project_vertex>
+        {
+          vec4 compW = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            compW = instanceMatrix * compW;
+          #endif
+          vCompP = (uCompWorldInv * (modelMatrix * compW)).xyz;
+        }`);
+      f = COMP_SHADE_GLSL + f.replace('#include <tonemapping_fragment>',
+        'gl_FragColor.rgb *= compShade(vCompP);\n#include <tonemapping_fragment>');
+    }
+    shader.fragmentShader = GRADE_GLSL + f.replace(
       '#include <colorspace_fragment>',
       '#include <colorspace_fragment>\n gl_FragColor.rgb = filmGrade(gl_FragColor.rgb);',
     );
   };
-  material.customProgramCacheKey = () => 'graded';
+  material.customProgramCacheKey = () => 'film2';
   return material;
 }
 
 // ------------------------------------------------------------------ coach (src/train/coach.js)
-const coach = createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base: BASE });
+const coach = createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base: BASE, renderer });
 let coachLoaded = false;
+// a coach shader that calls filmGrade() on a display colour without three's tonemapping chunk (the first
+// coach.js did) is switched to filmGradeDisplay(), so its windows keep their brightness under the print
+function adoptCoachShaders() {
+  world.traverse((o) => {
+    for (const m of [].concat(o.material || [])) {
+      if (!m.isShaderMaterial || m.userData.film || !m.fragmentShader.startsWith(GRADE_GLSL)) continue;
+      m.userData.film = true;
+      if (m.fragmentShader.includes('tonemapping_fragment')) continue;
+      m.fragmentShader = GRADE_GLSL + m.fragmentShader.slice(GRADE_GLSL.length).replaceAll('filmGrade(', 'filmGradeDisplay(');
+      m.needsUpdate = true;
+    }
+  });
+}
 
-// ------------------------------------------------------------------ quartet (stereo video with alpha)
+// ------------------------------------------------------------------ quartet (stereo video layers)
 const video = document.createElement('video');
 video.crossOrigin = 'anonymous';
 video.playsInline = true;
@@ -84,52 +223,380 @@ video.loop = true;
 video.preload = 'auto';
 video.muted = true;
 const vtex = new THREE.VideoTexture(video);
-vtex.colorSpace = THREE.NoColorSpace; // raw values, graded like everything else
+vtex.colorSpace = THREE.NoColorSpace; // the shader linearises the colour tile itself; the matte tile is data
 vtex.minFilter = vtex.magFilter = THREE.LinearFilter;
 vtex.generateMipmaps = false;
 const peopleGroup = new THREE.Group();
 world.add(peopleGroup);
-function peopleMaterial(eye, rect) {
-  // layout: top half = left | right colour, bottom half = left | right alpha (CorridorKey matte);
-  // rect = (u0, v0, du, dv) of the eye frame this group shows
-  return new THREE.ShaderMaterial({
-    uniforms: { map: { value: vtex }, eye: { value: eye }, rect: { value: new THREE.Vector4(...rect) }, ...gradeUniforms },
-    vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: GRADE_GLSL + /* glsl */ `
-      uniform sampler2D map; uniform float eye; uniform vec4 rect; varying vec2 vUv;
-      void main(){
-        vec2 q = rect.xy + vUv * rect.zw;            // position in the eye frame
-        vec2 c = vec2(eye * 0.5 + q.x * 0.5, 0.5 + q.y * 0.5);
-        vec2 a = vec2(eye * 0.5 + q.x * 0.5, q.y * 0.5);
-        float alpha = texture2D(map, a).r;
-        if (alpha < 0.02) discard;
-        vec3 col = texture2D(map, c).rgb;
-        gl_FragColor = vec4(filmGrade(col), smoothstep(0.02, 0.98, alpha));
+const lookUniforms = {
+  uKey: { value: new THREE.Color(1, 1, 1) },       // light on the players (scene-linear), from the ambient probe
+  uWinCol: { value: new THREE.Color(3, 3.2, 3.5) }, // what the windows send (light wrap)
+  uAmbCol: { value: new THREE.Color(0.3, 0.3, 0.3) },
+  uWin: { value: new THREE.Vector4(0.8, 1.82, 0.4, 1.0) },   // sill, top, half width, pitch
+  uWall: { value: new THREE.Vector4(1.45, 0.5, 0.2, 0.8) }, // wall z, bay offset, wrap strength, light at the floor
+  uEdge: { value: new THREE.Vector4(0.05, 0.9, 0.6, 3.0) }, // matte choke lo / hi, soften radius, wrap radius (px)
+  uShadeBack: { value: 0.15 },
+  uTone: { value: new THREE.Vector2(1.15, 1.12) }, // contrast, saturation of the footage
+};
+const extUniform = { value: new THREE.Vector2(0.8, 1.0) };
+const PEOPLE_VERT = /* glsl */ `
+  uniform vec4 uFrame; uniform mat4 uToCoach;
+  varying vec2 vF; varying vec3 vCoach;
+  void main() {
+    vF = uFrame.xy + uv * uFrame.zw;                   // position in the eye frame (v up)
+    vCoach = (uToCoach * vec4(position, 1.0)).xyz;     // position in the coach
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+const PEOPLE_MATTE_GLSL = /* glsl */ `
+  uniform sampler2D map; uniform vec4 tM; uniform float uKind, uShift; uniform vec2 uExt;
+  varying vec2 vF;
+  vec3 matteAt(vec2 f) { return texture2D(map, tM.xy + clamp(f, 0.002, 0.998) * tM.zw).rgb; }
+  // G = everybody, B = a (0.5 + 0.5 front), R = a (1 - 0.5 behind): see tools/train3d/composite_pack.py
+  float layerAlpha(vec3 m) {
+    float a = m.g, ia = 1.0 / max(a, 0.04);
+    float front = smoothstep(0.15, 0.85, (m.b * ia - 0.5) * 2.0);   // dead zones: codec noise must not thin a layer
+    // how far the back players are continued behind the front ones (seen when the viewer moves off axis)
+    float behind = smoothstep(uExt.x, uExt.y, clamp((1.0 - m.r * ia) * 2.0, 0.0, 1.0));
+    return uKind < 0.5 ? a * front : a * (1.0 - front * (1.0 - behind));
+  }`;
+function peopleMaterial(cfg, layer, eye, frame) {
+  const tile = ([x, y, w, h]) => new THREE.Vector4(x / cfg.size[0], 1 - (y + h) / cfg.size[1], w / cfg.size[0], h / cfg.size[1]);
+  const uniforms = {
+    map: { value: vtex },
+    tC: { value: tile(cfg.tiles.colour[eye]) }, tM: { value: tile(cfg.tiles.matte[eye]) }, tP: { value: tile(cfg.tiles.plate[eye]) },
+    uFrame: { value: new THREE.Vector4(...frame) },
+    uToCoach: { value: new THREE.Matrix4() },
+    uKind: { value: layer.kind === 'back' ? 1 : 0 },
+    // each eye shows its picture moved by half the player's mean disparity: the player sits AT the plane
+    uShift: { value: (eye ? 0.5 : -0.5) * (layer.disparity || 0) },
+    uPx: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
+    uExt: extUniform,
+  };
+  const material = new THREE.ShaderMaterial({
+    uniforms: { ...uniforms, ...lookUniforms, ...gradeUniforms, ...compUniforms },
+    vertexShader: PEOPLE_VERT,
+    fragmentShader: GRADE_GLSL + COMP_GLSL + PEOPLE_MATTE_GLSL + /* glsl */ `
+      uniform vec4 tC, tP, uWin, uWall, uEdge; uniform vec2 uPx; uniform vec3 uKey, uWinCol, uAmbCol;
+      uniform float uShadeBack; uniform vec2 uTone; uniform mat4 uCompWorldInv;
+      varying vec3 vCoach;
+      void main() {
+        vec2 f = vF + vec2(uShift, 0.0);
+        vec3 m0 = matteAt(f);
+        // matte: a little softer than the keyer left it, then choked (no fringe, no crisp cut-out edge)
+        vec2 o = uPx * uEdge.z;
+        float a = layerAlpha(m0) * 2.0
+          + layerAlpha(matteAt(f + o * vec2(1.0, 0.4))) + layerAlpha(matteAt(f + o * vec2(-0.4, 1.0)))
+          + layerAlpha(matteAt(f + o * vec2(-1.0, -0.4))) + layerAlpha(matteAt(f + o * vec2(0.4, -1.0)));
+        float alpha = clamp((a / 6.0 - uEdge.x) / (uEdge.y - uEdge.x), 0.0, 1.0);
+        if (alpha < 0.004) discard;
+        // how close to the outer silhouette (of everybody, so no rim where one player covers another)
+        vec2 w = uPx * uEdge.w;
+        float wide = 0.25 * (matteAt(f + w * vec2(1.0, 0.3)).g + matteAt(f + w * vec2(-0.3, 1.0)).g
+          + matteAt(f + w * vec2(-1.0, -0.3)).g + matteAt(f + w * vec2(0.3, -1.0)).g);
+        float edge = clamp(0.9 - wide * 1.3, 0.0, 1.0);
+
+        vec2 cuv = clamp(f, 0.001, 0.999);
+        vec3 col = texture2D(map, tC.xy + cuv * tC.zw).rgb;
+        if (uKind > 0.5) {
+          float ia = 1.0 / max(m0.g, 0.04);
+          col = mix(col, texture2D(map, tP.xy + cuv * tP.zw).rgb, smoothstep(0.15, 0.85, (m0.b * ia - 0.5) * 2.0));
+        }
+        // relight: the coach's ambient light, dimmer towards the floor; the front players shade the back ones
+        // a contrast and saturation trim on the footage (AgX flattens it otherwise), then into linear light
+        col = clamp((col - 0.45) * uTone.x + 0.45, 0.0, 1.0);
+        col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, uTone.y);
+        vec3 lit = compSrgbToLin(col) * uKey * mix(uWall.w, 1.0, smoothstep(0.05, 1.05, vCoach.y));
+        if (uKind > 0.5) lit *= 1.0 - uShadeBack * textureLod(uCompMatte, compUv(vCoach.xy), 3.2).r * uCompZ.w;
+        // light wrap: what is behind this edge on the window wall, as light
+        vec3 cam = (uCompWorldInv * vec4(cameraPosition, 1.0)).xyz;
+        vec3 d = vCoach - cam;
+        vec3 hp = cam + d * ((uWall.x - cam.z) / max(d.z, 1e-3));
+        float wx = abs(fract((hp.x - uWall.y) / uWin.w + 0.5) - 0.5) * uWin.w;
+        float win = smoothstep(uWin.z + 0.1, uWin.z - 0.1, wx) * smoothstep(uWin.x - 0.1, uWin.x + 0.1, hp.y)
+          * smoothstep(uWin.y + 0.1, uWin.y - 0.1, hp.y);
+        vec3 behind = mix(uAmbCol, uWinCol, win);
+        // a thin rim on the outermost pixels of the silhouette, nothing further in
+        lit = mix(lit, behind, clamp(edge * uWall.z * mix(0.2, 1.0, win), 0.0, 0.35));
+        gl_FragColor = vec4(filmFinish(lit) * alpha, alpha);
       }`,
     transparent: true,
     depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
+  material.userData.own = uniforms;
+  return material;
+}
+function matteMaterial(cfg, layer, frame, toCoach) {
+  const [x, y, w, h] = cfg.tiles.matte[0];
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      map: { value: vtex }, tM: { value: new THREE.Vector4(x / cfg.size[0], 1 - (y + h) / cfg.size[1], w / cfg.size[0], h / cfg.size[1]) },
+      uFrame: { value: new THREE.Vector4(...frame) }, uToCoach: { value: toCoach },
+      uKind: { value: layer.kind === 'back' ? 1 : 0 }, uShift: { value: -0.5 * (layer.disparity || 0) }, uExt: extUniform,
+    },
+    vertexShader: PEOPLE_VERT,
+    fragmentShader: PEOPLE_MATTE_GLSL + /* glsl */ `
+      void main() { float a = layerAlpha(matteAt(vF + vec2(uShift, 0.0))); gl_FragColor = uKind < 0.5 ? vec4(a, 0.0, 0.0, 1.0) : vec4(0.0, a, 0.0, 1.0); }`,
+    blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, transparent: true,
   });
 }
+let peopleCfg = null;
 async function loadPeople() {
   const cfg = await fetch(`${BASE}/people.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!cfg) return;
+  peopleCfg = cfg;
   video.src = `${BASE}/${cfg.video}`;
-  // the frame is cfg.frame_m wide/high at the musicians' depth; each group shows a rectangle of it
-  for (const g of cfg.groups) {
-    const [u0, v0, u1, v1] = g.uv;
-    const geo = new THREE.PlaneGeometry((u1 - u0) * cfg.frame_m[0], (v1 - v0) * cfg.frame_m[1]);
-    const rect = [u0, v0, u1 - u0, v1 - v0];
-    const left = new THREE.Mesh(geo, peopleMaterial(0, rect));
-    const right = new THREE.Mesh(geo, peopleMaterial(1, rect));
-    left.layers.set(1); // three.js WebXR: left eye renders layer 1, right eye layer 2
-    right.layers.set(2);
-    for (const m of [left, right]) {
-      m.position.fromArray(g.position);
-      m.rotation.y = Math.PI; // face the viewer (who looks along +z)
-      m.renderOrder = 5;
-      peopleGroup.add(m);
+  const [FW, FH] = cfg.frame_m;
+  const look = cfg.look || {};
+  if (look.edge) lookUniforms.uEdge.value.fromArray(look.edge);
+  if (look.wrap != null) lookUniforms.uWall.value.z = look.wrap;
+  if (look.floor != null) lookUniforms.uWall.value.w = look.floor;
+  if (look.shade_back != null) lookUniforms.uShadeBack.value = look.shade_back;
+  if (look.shadow != null) compUniforms.uCompZ.value.z = look.shadow;
+  if (look.behind) extUniform.value.fromArray(look.behind);
+  Object.assign(film, look.film || {});
+  if (look.tone) lookUniforms.uTone.value.fromArray(look.tone);
+  // each layer shows a rectangle of the eye frame (u, v from the top left) on a plane; `anchor` is the frame
+  // point that stands at `at` in the coach, `scale` enlarges the players who sat further from the camera
+  for (const layer of cfg.layers) {
+    const [u0, v0, u1, v1] = layer.uv;
+    const s = layer.scale || 1;
+    const geo = new THREE.PlaneGeometry((u1 - u0) * FW * s, (v1 - v0) * FH * s);
+    const frame = [u0, 1 - v1, u1 - u0, v1 - v0];
+    const [au, av] = layer.anchor;
+    const pos = new THREE.Vector3(
+      layer.at[0] - ((u0 + u1) / 2 - au) * FW * s,   // the picture's u runs towards -x (the viewer looks along +z)
+      layer.at[1] - ((v0 + v1) / 2 - av) * FH * s,
+      layer.at[2]);
+    if (layer.kind === 'back') compUniforms.uCompZ.value.y = layer.at[2];
+    else compUniforms.uCompZ.value.x = layer.at[2];
+    for (const eye of [0, 1]) {
+      const mesh = new THREE.Mesh(geo, peopleMaterial(cfg, layer, eye, frame));
+      mesh.layers.set(eye + 1); // three.js WebXR: the left eye renders layer 1, the right eye layer 2
+      mesh.position.copy(pos);
+      mesh.rotation.y = Math.PI; // face the viewer (who looks along +z)
+      mesh.renderOrder = layer.kind === 'back' ? 5 : 6;
+      mesh.updateMatrix();
+      mesh.material.userData.own.uToCoach.value.copy(mesh.matrix);
+      mesh.name = `${layer.name} ${eye ? 'R' : 'L'}`;
+      peopleGroup.add(mesh);
+      if (eye === 0) {
+        const m = new THREE.Mesh(geo, matteMaterial(cfg, layer, frame, mesh.matrix.clone()));
+        m.applyMatrix4(mesh.matrix);
+        m.frustumCulled = false;
+        matteScene.add(m);
+      }
     }
   }
+}
+function renderOffscreen(target, fn) {
+  const xr = renderer.xr.enabled;
+  const prev = renderer.getRenderTarget();
+  renderer.xr.enabled = false; // an ordinary camera, also during an XR frame
+  renderer.setRenderTarget(target);
+  fn();
+  renderer.setRenderTarget(prev);
+  renderer.xr.enabled = xr;
+}
+
+// ------------------------------------------------------------------ ambient probe: the coach's light on the players
+// A tiny HDR render of the coach from the aisle, without the players. The middle of its brightness range is
+// the light on seats and walls (level and tint for the players); the top of it is the windows (light wrap).
+// It follows whatever the environment does to its materials and lighting.
+const probeRT = new THREE.WebGLRenderTarget(64, 40, { type: THREE.HalfFloatType });
+const probeCam = new THREE.PerspectiveCamera(72, 64 / 40, 0.05, 100);
+probeCam.position.copy(VIEW);
+probeCam.lookAt(VIEW.x, 1.0, 1.45);
+probeCam.layers.enableAll();
+const probeBuf = new Uint16Array(64 * 40 * 4);
+const probe = { amb: new THREE.Color(0.25, 0.25, 0.25), win: new THREE.Color(2, 2, 2), ok: false, n: 0 };
+function updateProbe() {
+  if (!coachLoaded || renderer.xr.isPresenting) return;
+  const on = compUniforms.uCompZ.value.w;
+  const mode = gradeUniforms.uGradeMode.value;
+  const vis = peopleGroup.visible;
+  const bg = scene.background;
+  compUniforms.uCompZ.value.w = 0;
+  gradeUniforms.uGradeMode.value = 0; // scene-linear
+  peopleGroup.visible = false;
+  scene.background = null;
+  try {
+    renderOffscreen(probeRT, () => renderer.render(scene, probeCam));
+    renderer.readRenderTargetPixels(probeRT, 0, 0, 64, 40, probeBuf);
+    // sort the pixels into glass (by the window layout) and everything else
+    const L = coach.layout || {};
+    const sill = L.sill ?? 0.8, top = L.win_top ?? 1.82, hw = (L.win_w ?? 0.8) / 2, pitch = L.pitch ?? 1;
+    const wallZ = L.half_width ?? 1.45, bay = L.bays ? ((L.bays[0] % 1) + 1) % 1 : 0.5;
+    const px = [], glass = [];
+    const ray = new THREE.Vector3();
+    for (let j = 0; j < 40; j++) for (let i = 0; i < 64; i++) {
+      const o = (j * 64 + i) * 4;
+      const r = THREE.DataUtils.fromHalfFloat(probeBuf[o]);
+      const g = THREE.DataUtils.fromHalfFloat(probeBuf[o + 1]);
+      const b = THREE.DataUtils.fromHalfFloat(probeBuf[o + 2]);
+      if (!Number.isFinite(r + g + b)) continue;
+      ray.set(((i + 0.5) / 64) * 2 - 1, ((j + 0.5) / 40) * 2 - 1, 0.5).unproject(probeCam).sub(probeCam.position);
+      const t = (wallZ - probeCam.position.z) / Math.max(ray.z, 1e-4);
+      const hx = probeCam.position.x + ray.x * t, hy = probeCam.position.y + ray.y * t;
+      const wx = Math.abs(((((hx - bay) / pitch + 0.5) % 1) + 1) % 1 - 0.5) * pitch;
+      const e = [0.2126 * r + 0.7152 * g + 0.0722 * b, r, g, b];
+      if (wx < hw - 0.06 && hy > sill + 0.06 && hy < top - 0.06) glass.push(e);
+      else if (wx > hw + 0.06 || hy < sill - 0.06 || hy > top + 0.06) px.push(e);
+    }
+    px.sort((a, b) => a[0] - b[0]);
+    glass.sort((a, b) => a[0] - b[0]);
+    const mean = (arr, lo, hi) => {
+      const s = [0, 0, 0];
+      const a = Math.floor(arr.length * lo), b = Math.max(a + 1, Math.floor(arr.length * hi));
+      for (let i = a; i < b && i < arr.length; i++) for (let k = 0; k < 3; k++) s[k] += arr[i][k + 1] / (b - a);
+      return s;
+    };
+    // the brightest quarter of the interior is pale paint and steel facing the aisle: about 60% of the light
+    // that falls on it, which is the light that falls on the players' near side
+    const amb = mean(px, 0.72, 0.97).map((v) => v / 0.6);
+    const win = glass.length > 8 ? mean(glass, 0.3, 0.95) : mean(px, 0.97, 1.0);
+    if (amb[1] > 1e-4) {
+      const k = probe.ok ? 0.35 : 1;
+      probe.amb.lerp(new THREE.Color(...amb), k);
+      probe.win.lerp(new THREE.Color(...win.map((v) => Math.min(v, 12))), k);
+      probe.ok = true;
+      probe.n++;
+    }
+  } catch (e) {
+    console.warn('ambient probe failed', e);
+  }
+  compUniforms.uCompZ.value.w = on;
+  gradeUniforms.uGradeMode.value = mode;
+  peopleGroup.visible = vis;
+  scene.background = bg;
+  applyProbe();
+}
+const lumOf = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+function applyProbe() {
+  const look = peopleCfg?.look || {};
+  const gain = look.key ?? 1.0;          // trim on the probe's estimate of the light on the players
+  const tint = look.tint ?? 0.45;        // how much of the coach's colour the light on the players takes
+  const la = Math.max(lumOf(probe.amb), 1e-4);
+  const key = lookUniforms.uKey.value.copy(probe.amb).multiplyScalar(1 / la).lerp(new THREE.Color(1, 1, 1), 1 - tint);
+  key.multiplyScalar(la * gain);
+  lookUniforms.uAmbCol.value.copy(probe.amb).multiplyScalar(0.5);
+  // the wrap is a soft rim, not a light source: the glass counts as at most a few times the light on the players
+  const lw = Math.max(lumOf(probe.win), 1e-4);
+  lookUniforms.uWinCol.value.copy(probe.win).multiplyScalar(Math.min(1, ((look.window ?? 3.0) * la * gain) / lw));
+  const L = coach.layout;
+  if (L) {
+    lookUniforms.uWin.value.set(L.sill ?? 0.8, L.win_top ?? 1.82, (L.win_w ?? 0.8) / 2, L.pitch ?? 1);
+    lookUniforms.uWall.value.x = L.half_width ?? 1.45;
+    lookUniforms.uWall.value.y = L.bays ? ((L.bays[0] % 1) + 1) % 1 : 0.5;
+  }
+}
+
+// ------------------------------------------------------------------ film pass (post-processing path)
+// renderer.setEffects([filmPass]): three renders the scene (in XR: both eyes, side by side) into its HDR
+// buffer and hands it to this pass. Quarter- and eighth-resolution blurs of the HDR picture give the halation
+// and bloom of the windows; then the same print as filmFinish(), plus a vignette on the desktop.
+const fsGeo = new THREE.BufferGeometry();
+fsGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+fsGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+const fsCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const fsMesh = new THREE.Mesh(fsGeo, null);
+fsMesh.frustumCulled = false;
+const FS_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+// in XR the buffer holds the two eyes side by side: blurs must not reach across the middle
+const EYE_CLAMP = /* glsl */ `
+  uniform float uStereo; varying vec2 vUv;
+  vec2 eyeClamp(vec2 uv, float pad) {
+    if (uStereo < 0.5) return uv;
+    float h = step(0.5, vUv.x) * 0.5;
+    return vec2(clamp(uv.x, h + pad, h + 0.5 - pad), uv.y);
+  }`;
+const fsMat = (fragmentShader, uniforms) => new THREE.ShaderMaterial({
+  uniforms, vertexShader: FS_VERT, fragmentShader, depthTest: false, depthWrite: false, toneMapped: false,
+});
+const filmU = {
+  tScene: { value: null }, tA: { value: null }, tB: { value: null }, uTexel: { value: new THREE.Vector2() },
+  uDir: { value: new THREE.Vector2() }, uStereo: { value: 0 }, uBloom: { value: 0.06 }, uVignette: { value: 0 },
+  uKnee: { value: new THREE.Vector2() }, // bloom threshold (scene-linear, at exposure 1) and how much above it counts
+  uFlicker: { value: 1 }, ...gradeUniforms,
+};
+const downMat = fsMat(EYE_CLAMP + /* glsl */ `
+  uniform sampler2D tScene; uniform vec2 uTexel, uKnee;
+  void main() {
+    vec3 c = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      vec2 o = vec2(i < 2 ? -1.0 : 1.0, mod(float(i), 2.0) < 0.5 ? -1.0 : 1.0) * uTexel;
+      vec3 s = texture2D(tScene, eyeClamp(vUv + o, uTexel.x)).rgb;
+      // uKnee.x > 0: keep only what is brighter than the threshold (window highlights), and not all of that
+      c += uKnee.x > 0.0 ? min(max(s - uKnee.x, 0.0), vec3(uKnee.y)) : s;
+    }
+    gl_FragColor = vec4(c * 0.25, 1.0);
+  }`, filmU);
+const blurMat = fsMat(EYE_CLAMP + /* glsl */ `
+  uniform sampler2D tScene; uniform vec2 uDir;
+  void main() {
+    float pad = abs(uDir.x) * 0.5 + 1e-4;
+    vec3 c = texture2D(tScene, eyeClamp(vUv, pad)).rgb * 0.2270270;
+    c += (texture2D(tScene, eyeClamp(vUv + uDir * 1.3846154, pad)).rgb + texture2D(tScene, eyeClamp(vUv - uDir * 1.3846154, pad)).rgb) * 0.3162162;
+    c += (texture2D(tScene, eyeClamp(vUv + uDir * 3.2307692, pad)).rgb + texture2D(tScene, eyeClamp(vUv - uDir * 3.2307692, pad)).rgb) * 0.0702703;
+    gl_FragColor = vec4(c, 1.0);
+  }`, filmU);
+const printMat = fsMat(GRADE_GLSL + EYE_CLAMP + /* glsl */ `
+  uniform sampler2D tScene, tA, tB; uniform vec2 uTexel; uniform float uBloom, uVignette, uFlicker;
+  void main() {
+    vec3 c = texture2D(tScene, vUv).rgb;
+    vec2 q = eyeClamp(vUv, uTexel.x * 4.0);
+    // the highlights' excess, spread a little: a tight bloom and a wider, warmer and weaker halation
+    c += (texture2D(tA, q).rgb * 0.7 + texture2D(tB, q).rgb * vec3(0.36, 0.3, 0.24)) * uBloom;
+    c *= uFlicker;
+    vec3 d = compLinToSrgb(compAgX(c * uExposure));
+    d = mix(d, filmLook(d, gl_FragCoord.xy), uGrade);
+    vec2 v = (vUv - 0.5) * vec2(1.0, 0.8);
+    d *= 1.0 - uVignette * smoothstep(0.25, 0.85, length(v) * 1.4);
+    gl_FragColor = vec4(compSrgbToLin(d), 1.0);   // three's output pass encodes to sRGB
+  }`, filmU);
+// trims (people.json look.film): bloom strength, threshold and range, desktop vignette and flicker
+const film = { bloom: 0.06, bloomKnee: 2.0, bloomRange: 3.0, vignette: 0.06, flicker: 0 };
+const bloomOpts = { type: THREE.HalfFloatType, depthBuffer: false };
+const bloomRT = [0, 1, 2, 3].map(() => new THREE.WebGLRenderTarget(4, 4, bloomOpts));
+const filmPass = {
+  enabled: true,
+  needsSwap: true,
+  setSize() {},
+  render(r, writeBuffer, readBuffer) {
+    const W = readBuffer.width, H = readBuffer.height;
+    const w4 = Math.max(2, Math.round(W / 4)), h4 = Math.max(2, Math.round(H / 4));
+    const w8 = Math.max(2, Math.round(W / 8)), h8 = Math.max(2, Math.round(H / 8));
+    if (bloomRT[0].width !== w4 || bloomRT[0].height !== h4) {
+      bloomRT[0].setSize(w4, h4); bloomRT[1].setSize(w4, h4); bloomRT[2].setSize(w8, h8); bloomRT[3].setSize(w8, h8);
+    }
+    const pass = (mat, src, dst, tx, ty, dx = 0, dy = 0, knee = 0) => {
+      filmU.uKnee.value.set(knee / gradeUniforms.uExposure.value, film.bloomRange / gradeUniforms.uExposure.value);
+      filmU.tScene.value = src.texture;
+      filmU.uTexel.value.set(tx, ty);
+      filmU.uDir.value.set(dx, dy);
+      fsMesh.material = mat;
+      r.setRenderTarget(dst);
+      r.render(fsMesh, fsCam);
+    };
+    pass(downMat, readBuffer, bloomRT[0], 1 / W, 1 / H, 0, 0, film.bloomKnee); // 1/4: 4 bilinear taps = a 4x4 box
+    pass(blurMat, bloomRT[0], bloomRT[1], 1 / w4, 1 / h4, 1 / w4, 0);
+    pass(blurMat, bloomRT[1], bloomRT[0], 1 / w4, 1 / h4, 0, 1 / h4);
+    pass(downMat, bloomRT[0], bloomRT[2], 0.5 / w4, 0.5 / h4);    // 1/8
+    pass(blurMat, bloomRT[2], bloomRT[3], 1 / w8, 1 / h8, 1.5 / w8, 0);
+    pass(blurMat, bloomRT[3], bloomRT[2], 1 / w8, 1 / h8, 0, 1.5 / h8);
+    filmU.tA.value = bloomRT[0].texture;
+    filmU.tB.value = bloomRT[2].texture;
+    pass(printMat, readBuffer, writeBuffer, 1 / W, 1 / H);
+  },
+};
+let postOn = null;
+function setPost(on) {
+  if (on === postOn) return;
+  postOn = on;
+  renderer.setEffects(on ? [filmPass] : []);
+  gradeUniforms.uGradeMode.value = on ? 0 : 1;
 }
 
 // ------------------------------------------------------------------ VR: recenter VIEW onto the head
@@ -156,6 +623,23 @@ function recenter() {
   return true;
 }
 
+// the film pass costs two full-resolution passes per frame; if the headset cannot hold its frame rate with
+// it, fall back to the in-material print (same grade and grain, no bloom)
+const xrStats = { frames: 0, acc: 0, avg: 0, fellBack: false };
+function xrGovernor(dt) {
+  xrStats.frames++;
+  if (xrStats.frames <= 90) return;
+  xrStats.acc += dt;
+  if (xrStats.frames !== 270) return;
+  xrStats.avg = xrStats.acc / 180;
+  const rate = renderer.xr.getSession()?.frameRate || 72;
+  if (params.post && query.get('post') !== '1' && xrStats.avg > 1.3 / rate) {
+    params.post = false;
+    xrStats.fellBack = true;
+    sync();
+  }
+}
+
 const enterBtn = $('#enter-vr');
 async function initXR() {
   if (!navigator.xr || !(await navigator.xr.isSessionSupported('immersive-vr').catch(() => false))) {
@@ -169,6 +653,7 @@ async function initXR() {
     if (s) return s.end();
     video.muted = false;
     video.play().catch(() => {});
+    updateProbe();
     const IS_VISIONOS = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
     const session = await navigator.xr.requestSession('immersive-vr', {
       optionalFeatures: IS_VISIONOS ? ['local-floor'] : ['local-floor', 'hand-tracking'],
@@ -177,11 +662,14 @@ async function initXR() {
     renderer.xr.setReferenceSpaceType(xrSpace);
     await renderer.xr.setSession(session);
     recenterPending = true;
+    xrStats.frames = 0;
+    xrStats.acc = 0;
     enterBtn.textContent = 'Exit VR';
     session.addEventListener('end', () => {
       enterBtn.textContent = 'Enter VR';
       world.position.set(0, 0, 0);
       world.rotation.set(0, 0, 0);
+      resize(); // the HDR buffer was sized for the headset
     });
   });
   // select (trigger / pinch): play-pause; squeeze or a second hand: recenter
@@ -204,14 +692,16 @@ function sync() {
   $('#exposure-v').textContent = params.exposure.toFixed(2);
   $('#speed-v').textContent = `${params.speed} m/s`;
   $('#play').textContent = video.paused ? 'Play' : 'Pause';
+  if ($('#post')) $('#post').checked = params.post;
   gradeUniforms.uGrade.value = params.grade;
-  renderer.toneMappingExposure = params.exposure;
+  gradeUniforms.uExposure.value = params.exposure;
   peopleGroup.visible = params.people;
 }
 for (const [id, key] of [['grade', 'grade'], ['exposure', 'exposure'], ['speed', 'speed']]) {
   $(`#${id}`).addEventListener('input', (e) => { params[key] = +e.target.value; sync(); });
 }
 $('#people').addEventListener('change', (e) => { params.people = e.target.checked; sync(); });
+$('#post')?.addEventListener('change', (e) => { params.post = e.target.checked; sync(); });
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
 video.addEventListener('pause', sync);
@@ -226,25 +716,54 @@ addEventListener('resize', resize);
 
 // ------------------------------------------------------------------ loop
 const clock = new THREE.Clock();
+let probeTimer = 0;
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1);
+  const raw = clock.getDelta();
+  const dt = Math.min(raw, 0.1);
+  const presenting = renderer.xr.isPresenting;
   gradeUniforms.uTime.value += dt;
   coach.update(dt, params);
-  if (renderer.xr.isPresenting) {
+  if (presenting) {
     if (recenterPending && recenter()) recenterPending = false;
+    xrGovernor(raw);
   } else {
     controls.update();
+    probeTimer -= dt;
+    if (probeTimer <= 0 && coachLoaded) {
+      updateProbe();
+      probeTimer = probe.n < 6 ? 0.5 : 3; // textures and lightmaps may still be arriving
+    }
   }
+  world.updateMatrixWorld();
+  worldInv.copy(world.matrixWorld).invert();
+  setPost(params.post);
+  // the print: grain wraps at the eye's width so both eyes get the same grain; finer and quieter in the headset
+  const xrCam = presenting ? renderer.xr.getCamera() : null;
+  gradeUniforms.uEyeW.value = xrCam?.cameras?.[0]?.viewport?.z || 1e6;
+  gradeUniforms.uGrain.value = presenting ? 0.035 : 0.05;
+  filmU.uStereo.value = presenting ? 1 : 0;
+  filmU.uBloom.value = film.bloom;
+  filmU.uVignette.value = presenting ? 0 : film.vignette;     // a vignette glued to the head is wrong in VR
+  filmU.uFlicker.value = presenting ? 1 : 1 + film.flicker * Math.sin(Math.floor(gradeUniforms.uTime.value * 24) * 12.9898);
+  // the players' matte for shadows
+  const shade = params.people && peopleGroup.children.length > 0 && video.readyState >= 2;
+  compUniforms.uCompZ.value.w = shade ? 1 : 0;
+  if (shade) renderOffscreen(matteRT, () => renderer.render(matteScene, matteCam));
   renderer.render(scene, camera);
 });
 
 // test hook
-window.__train = { params, camera, controls, video, world, peopleGroup, sync, get loaded() { return coachLoaded; } };
+window.__train = {
+  params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
+  updateProbe, applyProbe, matteRT, VIEW, film,
+  get loaded() { return coachLoaded; },
+  get post() { return postOn; },
+};
 
 resize();
 sync();
-coach.load(world).then(() => (coachLoaded = true)).catch((e) => console.error('coach load failed', e));
-loadPeople();
+coach.load(world).then(() => { adoptCoachShaders(); coachLoaded = true; updateProbe(); }).catch((e) => console.error('coach load failed', e));
+loadPeople().then(applyProbe);
 initXR();
 $('#hint').innerHTML = isSecureContext
   ? 'Quest 3 / Vision Pro: press <b>Enter VR</b>. Trigger / pinch: play-pause. Squeeze: recenter.'
