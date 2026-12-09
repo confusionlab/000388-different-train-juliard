@@ -171,7 +171,7 @@ small floor switch in the aisle and selecting. Video stays the default and is un
 time 3D is chosen; until then the video layers stay up.
 
 The motion is **captured from the footage** (bow strokes, bow lifts and rests, instrument and body motion); nothing is
-synthesised from the sound any more. It comes in two layers:
+synthesised from the sound any more. It comes in three layers (clip, then the two live ones, in this order every frame):
 
 1. **Correction** (offline, baked into the GLBs as clip `<person>_play`): everything that turns the capture into a
    physically consistent performance using the video evidence: retarget, seat and feet, instrument pose, bow on the
@@ -192,6 +192,13 @@ synthesised from the sound any more. It comes in two layers:
    has the offline humanising pass (`perf_humanise.py`, same layers and amplitudes) baked in: the fallback and the
    reference the live module was written against. Measured cost and stability are in the table below; `q3d.humanizer.stats`
    has them live (`.work/perf_live.mjs` runs the check).
+3. **Live corrector** (`src/train/corrector.js`, last): *how the instruments are held* is no longer taken from the
+   capture. Every frame, after the humanizer (and with Humanize Off or Baked as well), the corrector places the
+   instrument from body anchors, closes the jaw onto the chinrest, puts the left hand on the neck and the right hand on
+   the frog, locks the bow hair onto the played string and plants the feet, by logic. What the capture still decides:
+   which string, where along the bow, bow direction and changes, on / off the string, the hand's position along the
+   neck, body sway, cues and breaths. See **Live corrector** below. The humanizer's own contact closing (above) still
+   runs, but the corrector overrides the holds; with **Corrector: Off** the picture is clip + humanizer as before.
 
 **Segment and clock.** The captured segment is 94.0 to 150.7 s of take `287_0880` (56.7 s, 1700 frames; the players start
 at about 94 s): the first 1700 frames, one GEM-X run, of a 94 to 160 s cut (`T:\dt-work\quartet3d\perf_long`). The
@@ -359,7 +366,188 @@ lights (the coach is lightmapped), so the players' materials are lit in the shad
   in `quartet3d.js`.
 
 That is the plain shading of `quartet3d.js`. It is used with `?fx=0`, or when the look assets are missing. Otherwise the
-look module below replaces the players' materials (the matte, the clock and the humanizer stay as they are).
+look module below replaces the players' materials (the matte, the clock, the humanizer and the corrector stay as they are).
+
+## Live corrector (`src/train/corrector.js`, `src/train/corrector_rigs.js`)
+
+The capture is good at *what* is played and at the body's motion, and bad at *how* the instruments are held (the
+violins sat in front of the chest, the jaw 4 to 18 cm off the chinrest, left hands beside the neck, a thigh inside the
+cello). The corrector replaces the holds with logic, live, as the **last** animation layer:
+
+```
+mixers (clip <p>_play, or <p>_human when Baked)  ->  humanizer (Live)  ->  corrector (Live)        every frame, quartet3d.update
+corrector.restore() ; humanizer.restore() ; mixers.setTime ; corrector.captureBase() ; humanizer.update() ; corrector.update()
+```
+
+`restore()` puts back what the layer wrote last frame (three's mixer only rewrites changed values), `captureBase()` notes
+where the clip has the feet and knees before the humanizer turns the hips. Being last, nothing after it reopens a
+contact. Off → on and on → off fade over 0.35 s.
+
+**Constraints, per frame and per player.**
+
+* *Violin, viola.* The long axis from the chest frame (Spine2's bind-pose anatomical frame): `instAz` 42 deg left of
+  forward, `instEl` 6 deg up (plus 0.2 x the chest's pitch), rolled `instRoll` 32 deg with the top towards the bow arm
+  (viola: 40 / 4 / 30). Its back on the left collarbone (skin anchor `clavL`), the end button against the neck (`endGap`).
+  The head: turned left 36, nodded 14, tilted 10 deg relative to the chest (85 % of the way, so the humanizer's life stays),
+  then neck (<= 40 %) and head close the jaw (skin anchor `jawL`) towards the chinrest within `headClose` 25 deg, never
+  pitching the face back. What the head cannot close the instrument takes: up off the collarbone by at most
+  `shoulderLift` 3.5 cm (a shoulder rest's height; half of it, <= 1.5 cm, as a raised shoulder), down by at most
+  `shoulderDrop` 5 cm, and sliding by at most `chinSlide` 3 cm; the vertical part comes from the jaw's real skin over the
+  instrument (gap `chinGap` 0), the horizontal part from the anchor. In each of two rounds the instrument is then pushed
+  out of the body (below).
+* *Cello.* Endpin on the floor between the knees (`endpinX` 0), as far in front of the sternum as the chest contact's
+  distance from the endpin allows (the back touches the sternum `chestX` 7 cm towards the bass side, so the neck passes the
+  left side of the head; a lean about the endpin if the neck still meets the head); top facing away, `celloRoll` 0. Pushed
+  out of the thighs' flesh by at most `celloPush` 3 cm, the endpin put back on the floor by sliding the cello along itself.
+  Each knee goes to its own side of the lower bout (`kneeHold` 1, `kneeGap` 1 cm, by the leg IK's pole), the feet are set
+  apart under the knees once (`feetApart` 0.85; start and seek) so they never slide.
+* *Out of the body.* Skin samples near the instrument (left collarbone, chest, neck, lower left face; the cellist's
+  thighs) are skinned live and tested against a height field of the whole instrument (all its meshes: per cell of its
+  outline the back and the top surface, and the distance to the outline). Each sample inside asks for the shortest way
+  out (soft choice of back, top or outline; jaw and cheek only from above), the asks add up as a 4-norm per direction:
+  continuous in the pose, so no popping when a different sample becomes the deepest.
+* *Left hand.* Position along the neck from the capture's hand (index base -> semitone), quantised to positions with
+  hysteresis and 0.14 / 0.2 s eased shifts (or fixed: `lhPosition`); hand frame from the neck (fingers up the treble side,
+  `lhPitch` 24 / 6 deg towards the scroll, `lhLean` 14 / 34 deg over the fingerboard); violin and viola: the index base
+  against the treble edge of the neck, the thumb pad on the bass side opposite fingers 1-2 (`lhThumb` 0.5); cello: the
+  knuckles 2.4 cm above the fingerboard at the A edge (`lhKnuckleX/Y`), thumb behind the neck. The stopping finger (the
+  capture's nearest fingertip to a string) and those below it on the bowed string at their notes, the others hovering
+  `lhHover` 9 mm; fingers by hinge CCD (warm-started), last joint never flat; wrist straightened `lhWrist` 0.6; elbow
+  under the instrument (violin, viola) or out (cello); vibrato on held notes from the drivers' `vib` track.
+* *Bow.* Hair on the played string (from the capture's bow tilt) at the capture's place along the hair, at the sounding
+  point (`soundPoint` 0.4 between bridge and fingerboard end, `spFollow` 0.5 of the capture's), square to the string
+  (`bowSkew` 0), stick tilted to the fingerboard (`stickTilt` 12 / 8 deg). Off the string: the capture's bow where the
+  capture's hand holds it; the on-string weight is smoothed 50 ms. Out of the arm's reach the bow slides along itself
+  (hair stays on the string) and the shoulder girdle reaches up to 5 cm. Keep-out against the neighbours' head, neck and
+  shoulder spheres (`keepOut` 9 cm): the bow turns about its contact point.
+* *Bow hold.* Hand frame from the bow (palm to the stick, fingers slanted `bowSlant` 32 deg towards the tip, pronated
+  `bowPronate` 14 deg onto the index); the middle knuckle `bowKnuckle` 3 cm above the stick, nearer (>= `bowKnuckleMin`
+  1.5 cm) if the bent thumb could not reach under the frog; thumb tip under the stick at the frog, middle and ring fingers
+  over the far side opposite it, index on the stick at its middle joint, curved pinky on top near the screw; arm IK with
+  half the twist on the forearm.
+* *Everyone.* Hips stay where clip and humanizer put them; feet planted (leg IK to the clip's feet).
+* *Rests.* Violin / viola down (end button > 14 cm below the left collarbone, or steeper than ~45 deg in the capture):
+  the instrument and left hand blend back to the capture (weight smoothed 0.35 s). In this segment only the viola's first
+  second is such a rest; the violins stay up (as in the footage). Bow rests (off the string) blend to the capture's bow.
+* *Smoothing.* Instrument target `smooth` 80 ms (reset on a seek > 0.5 s), jaw / body contact offset `chinSmooth` 120 ms;
+  the head follows the smoothed instrument exactly.
+
+**Parameters.** One JSON-serialisable object (`corrector.exportParams()` / `importParams()` / `reset()` / `set(key, v,
+scope)` / `get(key, scope)`): `{ version, enabled, amount, chin: {...}, cello: {...}, players: { <name>: {...} } }`; a
+player's own entries win over its group's (the viola's own defaults are such entries, written when it is attached; a
+group-wide `set` clears them for that key). Defaults look right without tuning and apply in VR.
+
+| key | group | default | range | meaning |
+|---|---|---|---|---|
+| `instAz` | chin | 42 | 0 .. 80 | instrument azimuth, deg left of the chest |
+| `instEl` | chin | 6 | -20 .. 30 | instrument elevation, deg (scroll up) |
+| `instRoll` | chin | 32 | 0 .. 60 | instrument roll, deg (top towards the bow arm) |
+| `chinGap` | chin | 0 | -0.01 .. 0.03 | chinrest to jaw gap, m |
+| `headClose` | chin | 25 | 0 .. 50 | neck + head may turn further to close the jaw, deg |
+| `headTurn` | chin | 36 | 0 .. 60 | head turned left (vs the chest), deg |
+| `headTilt` | chin | 10 | -10 .. 30 | head tilted left (vs the chest), deg |
+| `headNod` | chin | 14 | -10 .. 40 | head nodded down (vs the chest), deg |
+| `shoulderDrop` | chin | 0.05 | 0 .. 0.08 | instrument may sit lower than the collarbone anchor (the skin is the floor), m |
+| `chinSlide` | chin | 0.03 | 0 .. 0.06 | instrument may slide on the collarbone to meet the jaw, m |
+| `shoulderLift` | chin | 0.035 | 0 .. 0.05 | instrument may rise off the collarbone (shoulder rest + shoulder), m |
+| `shoulderHeight` | chin | 0 | -0.01 .. 0.04 | instrument back above the collarbone, m |
+| `endGap` | chin | 0.004 | -0.01 .. 0.04 | end button to the neck, m |
+| `endpinX` | cello | 0 | -0.15 .. 0.15 | endpin left of the middle between the knees, m |
+| `chestX` | cello | -0.07 | -0.15 .. 0.15 | chest contact off the centre (bass side -), m |
+| `celloRoll` | cello | 0 | -30 .. 30 | cello turned, deg (top to the right +) |
+| `kneeHold` | cello | 1 | 0 .. 1 | knees close on the lower bout |
+| `celloPush` | cello | 0.03 | 0 .. 0.1 | cello may move out of the thighs, m |
+| `feetApart` | cello | 0.85 | 0 .. 1 | feet follow the knees apart (share) |
+| `kneeGap` | cello | 0.01 | -0.02 .. 0.05 | knee to cello gap, m |
+| `lhPosition` | both | 0 | 0 .. 7 | left-hand position (0 = from the capture) |
+| `lhThumb` | both | 0.5 | 0 .. 1 | thumb opposite finger 1 (0) .. 2 (1) |
+| `lhPitch` | both | violin/viola 24, cello 6 | -20 .. 50 | left hand turned towards the scroll, deg |
+| `lhLean` | both | violin/viola 14, cello 34 | -10 .. 60 | fingers over the fingerboard, deg |
+| `lhKnuckleX` | cello | 0.012 | -0.02 .. 0.05 | cello: knuckles out from the A-string edge, m |
+| `lhKnuckleY` | cello | 0.024 | -0.02 .. 0.06 | cello: knuckles above the fingerboard, m |
+| `lhHover` | both | 0.009 | 0 .. 0.03 | free fingers above the string, m |
+| `lhWrist` | both | 0.6 | 0 .. 1 | left wrist straightness |
+| `lhElbow` | both | 0 | -1 .. 1 | left elbow (- in, + out) |
+| `vibrato` | both | 0.0025 | 0 .. 0.008 | vibrato amplitude, m |
+| `soundPoint` | both | 0.4 | 0 .. 1 | sounding point (0 bridge .. 1 fingerboard) |
+| `spFollow` | both | 0.5 | 0 .. 1 | sounding point: share of the capture |
+| `stickTilt` | both | violin/viola 12, cello 8 | -10 .. 40 | stick tilted to the fingerboard, deg |
+| `bowSkew` | both | 0 | -15 .. 15 | bow off square to the string, deg |
+| `bowKnuckle` | both | 0.03 | 0.01 .. 0.06 | bow hold: middle knuckle above the stick, m |
+| `bowKnuckleMin` | both | 0.015 | 0.005 .. 0.04 | bow hold: the knuckles at least this far above the stick, m |
+| `bowCurl` | both | 0.55 | 0 .. 1 | bow-hold finger curl |
+| `bowSlant` | both | 32 | 0 .. 60 | fingers slanted to the tip, deg |
+| `bowPronate` | both | 14 | -30 .. 40 | hand pronation onto the index, deg |
+| `rhElbow` | both | 0 | -1 .. 1 | right elbow (- low, + high) |
+| `keepOut` | both | 0.09 | 0 .. 0.15 | bow clearance to neighbours, m |
+| `chinSmooth` | chin | 0.12 | 0 .. 0.3 | jaw / body contact smoothing, s |
+| `smooth` | both | 0.08 | 0 .. 0.3 | instrument smoothing, s |
+
+**Controls.** Desktop bar: **Corrector: Live | Off** next to Humanize, and the **Corrector** panel (scope: all / violins +
+viola / cello / one player; a slider per parameter; **Copy JSON**, **Download JSON**, **Defaults**). URL: `?corr=1|0`,
+`?corr_amount=`, `?corr_<param>=` (both groups), `?corr_chin_<param>=` / `?corr_cello_<param>=`,
+`?corr_<player>_<param>=`, `?corr_json=<url>` (a downloaded parameter file; the URL's own params go on top). VR: a
+**Corrector On | Off** floor switch beside **Video | 3D** and **Warm | Noir** (shown in 3D mode). Live: `q3d.corrector`,
+`q3d.setCorrector(on)`, `q3d.corrector.stats` (`ms`, `fade`), `measure()` (the metrics below for the current pose),
+`debugPoints(name)` (anchors, markers, finger targets).
+
+**Cost.** Chrome on the build PC, all four players, `.work/corr_live.mjs`: 0.22 ms per frame for `corrector.update`
+with the machine idle (whole pose with corrector 0.35 ms, without 0.12 ms); 0.39 ms while four Blender processes held the
+CPU at 88 % (whole pose without it 0.18 ms; the idle run was before the cello's skin push was added). No object allocation per frame (scratch vectors, matrices and per-player state are made at
+attach); V8 still boxes some doubles at non-inlined calls (heap sampling: ~16 KB of short-lived numbers per frame for four
+players, young-generation garbage). No non-finite values over 1700 frames, nor in 400 random seeks at 3x the humanizer.
+Quest: not measured on the headset; the work is a few hundred skinned points and small IK solves per player.
+
+**Metrics.** Over all 1700 frames, `.work/corr/metrics.json` (`.work/corr_live.mjs`; before = corrector off, i.e. clip +
+live humanizer; p50 / p95, mm at character size unless noted; chin and hand metrics over frames with the instrument up,
+bow metrics over frames on the string):
+
+| metric (p50 / p95) | violin_left before → after | violin_right before → after | viola_right before → after | cellist before → after |
+|---|---|---|---|---|
+| jaw skin to instrument (gap +) | 9.8 / 13.5 → 3.4 / 5.6 | – → – | 207 / 233.6 → 3.6 / 8.9 |  |
+| jaw anchor above chinrest, along its normal | 31.4 / 36.5 → 4.5 / 6.4 | 42.8 / 52.6 → -10.1 / -6.6 | 124 / 130.7 → 5.6 / 10 |  |
+| end button to collarbone anchor | 82.5 / 85.8 → 11.7 / 13.7 | 42.1 / 49.8 → 69.7 / 74.6 | 119.4 / 144.3 → 39.4 / 41.4 |  |
+| scroll above the chin | -162.6 / -142.4 → -11.1 / -6.7 | -247 / -175.6 → 29.6 / 38.8 | -189.2 / -154.3 → -12 / -3.3 |  |
+| endpin above the floor |  |  |  | 0 / 0 → 0 / 0 |
+| sternum to cello back |  |  |  | 49.1 / 60.3 → 50.8 / 55.8 |
+| left knee to cello surface |  |  |  | 45.1 / 49.7 → 79.7 / 89.8 |
+| right knee to cello surface |  |  |  | 68.3 / 72.9 → 105.9 / 118.3 |
+| skin inside the instrument | 18.6 / 24.6 → 0 / 2 | 32.4 / 36.4 → 6 / 6 | 32.6 / 37.5 → 0.9 / 3.5 | 87.1 / 88.8 → 3.8 / 39.3 |
+| cloth inside the instrument | 0 / 0 → 0 / 0 | 0 / 0 → 0 / 0 | 0 / 0 → 0 / 0 | 81.3 / 87.4 → 37.5 / 71.8 |
+| bow stick inside own skin | 0 / 4.4 → 0 / 4.5 | 0 / 1.6 → 0 / 1 | 0 / 0 → 0 / 0 | 0 / 0 → 0 / 0 |
+| left thumb pad to neck surface | -8.6 / 1 → 6.2 / 6.3 | -8.8 / 6.7 → 4.8 / 5.7 | 7.9 / 17.8 → -5.9 / -5.6 | 9.4 / 23 → -16.5 / -6.5 |
+| stopping fingertip to string | -1.8 / 1.3 → -3 / 0.8 | -1.8 / 2.3 → 0.3 / 8.8 | -0.8 / 1 → -1.6 / 1.2 | 12.1 / 80.3 → 5.5 / 9.5 |
+| bow thumb to stick | 50.8 / 51 → -0.9 / 8.2 | 47.5 / 48.5 → -0.9 / -0.9 | 26.2 / 27.9 → -0.9 / -0.9 | 41.2 / 43.2 → -0.9 / 2.9 |
+| bow middle finger to stick | 9.8 / 10.5 → -0.5 / -0.2 | 10.8 / 12.9 → 7.2 / 7.2 | 11.3 / 12.2 → -0.6 / -0.6 | 12.8 / 14.2 → -1 / -0.5 |
+| bow hair to string | 2.2 / 2.4 → 0.2 / 0.4 | 2.3 / 20.3 → 0.3 / 0.4 | 2.1 / 4.5 → 0.3 / 0.4 | 2.2 / 11.5 → 0.2 / 0.4 |
+| bow off square, deg | 0.5 / 1.6 → 0 / 10.9 | 0.5 / 4.2 → 0 / 1.1 | 0.5 / 1.6 → 0 / 0.8 | 8.8 / 16.4 → 0 / 0 |
+| bow to neighbours (keep-out spheres) | 115.4 / 347 → 112.3 / 343.3 | 144.9 / 316.9 → 172 / 299.4 | 438.2 / 525.5 → 339.1 / 394.8 | 580.6 / 672.6 → 661.1 / 715.7 |
+| joint-limit violations per frame | 2 / 2 → 1 / 2 | 2 / 2 → 1 / 2 | 2 / 3 → 1 / 2 | 0 / 2 → 0 / 2 |
+| foot slide per frame, p95 | 0.2 → 0.1 | 0.5 → 0.1 | 0.6 → 0 | 0.2 → 0.1 |
+| jitter (2nd difference, p99): chinrest / left hand / bow hand | 0.7 / 13.6 / 57.7 → 2.5 / 4.3 / 49.3 | 1.5 / 8.7 / 69.4 → 1.8 / 5.1 / 75.7 | 5.7 / 13.3 / 55.2 → 6.4 / 6.9 / 54.8 | 2.1 / 40 / 78.6 → 2.3 / 7.2 / 58.4 |
+
+Not closed: the cellist's skirt (cloth between her knees) still meets the cello where it drapes between the legs (cloth
+is not simulated; counted separately as `cloth`); her knees sit at the cello's sides 8-11 cm from its surface rather
+than pressing it (her captured feet and hips are kept); violin_right's jaw meets the chinrest at its outer edge (no head
+sample over the outline, so `chinSkin` has no value; his end button is 7 cm from the collarbone anchor because his
+jacket is bulky). The thumb-to-neck number is negative where the pad presses into the neck (cello: up to 16 mm).
+
+**Unreal seams.** The same file is meant to run headless on Unreal MetaHuman skeletons later (not built):
+
+* rig data, not code: bone names, finger chains, skin anchors (box rules on the bind-pose skin) and capsules are entries of
+  `RIGS` in `corrector_rigs.js`; instrument markers, strings and bow geometry are `INSTRUMENTS`. A MetaHuman rig is one
+  more `RIGS` entry (`match: /^(spine_0|clavicle_)/`, `bones: { chest: 'spine_05', clavL: 'clavicle_l', handL: 'hand_l', ... }`,
+  fingers `index_01_l ..`); the solver only uses the logical names;
+* all tunables in one JSON object (export / import, above);
+* a pure core: `corrector.js` imports only three.js and the rig data, no DOM, no renderer; it needs posed bones
+  (`matrixWorld`), a skinned body mesh and the instrument / bow meshes, so it runs in Node or headless Chromium. Per
+  frame the caller does `restore`, poses the bones, `captureBase`, (humanizer), `update`.
+
+**Checks.** `node .work/corr_live.mjs` (metrics, cost, allocation, stability), `node .work/corr_bowclear.mjs` (bow to
+the viola player's real body with the corrector on: at least 6.6 cm; base clip 6.8 cm), `node .work/corr_shot.mjs` /
+`.work/corr_sheets.mjs` (close-ups and before / after sheets: `.work/corr/corr_sheet_<player>.jpg`,
+`corr_close_<player>.jpg`, `corr_wide.jpg`), `node .work/corr_ui.mjs` (controls), `node .work/corr_alloc.mjs` (heap
+sampling).
 
 ## The look (`src/train/quartet3d_look.js`, `public/train/quartet3d/look/`)
 
@@ -464,6 +652,7 @@ blender --background --factory-startup --python tools/train3d/quartet3d_build.py
 python tools/train3d/quartet3d_pack.py --work T:/dt-work/quartet3d/perf --audio T:/dt-work/quartet3d/perf/seg/perf_1080.mp4 --segment-start 94.0
 python tools/train3d/perf_run.py --stages stills                                                   (ten side-by-side stills from the footage camera; `render` = full videos)
 node .work/perf_shot.mjs ; node .work/perf_live.mjs                                                (browser: clock, loop, handover; humanizer cost and stability)
+node .work/corr_live.mjs ; node .work/corr_bowclear.mjs ; node .work/corr_sheets.mjs                 (live corrector: metrics, cost, keep-out, before / after sheets)
 ```
 
 `quartet3d_solve.py` is the earlier solver (bow strokes from audio onsets); it is kept for reference and no longer used.

@@ -33,6 +33,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { createHumanizer, HUMANIZE_DEFAULTS, HUMANIZE_LAYERS } from './humanize.js';
+import { createCorrector, CORRECTOR_KEYS } from './corrector.js';
 
 const MATTE_LAYER = 3;
 
@@ -162,6 +163,31 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     btnTex.needsUpdate = true;
   }
   drawButton('video', false);
+  // in-world "Corrector: On | Off" switch for VR, next to the other two
+  const corrCanvas = document.createElement('canvas');
+  corrCanvas.width = 512; corrCanvas.height = 160;
+  const corrTex = new THREE.CanvasTexture(corrCanvas);
+  corrTex.colorSpace = THREE.SRGBColorSpace;
+  const corrButton = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.1), addGrade(new THREE.MeshBasicMaterial({ map: corrTex })));
+  corrButton.name = 'corrector switch';
+  corrButton.position.set(1.31, 0.16, 0.34);
+  corrButton.rotation.set(-Math.PI * 0.32, Math.PI, 0, 'YXZ');
+  corrButton.visible = false;
+  world.add(corrButton);
+  function drawCorrButton(on) {
+    const g = corrCanvas.getContext('2d');
+    g.fillStyle = '#14130f'; g.fillRect(0, 0, 512, 160);
+    g.strokeStyle = '#6f6a58'; g.lineWidth = 6; g.strokeRect(3, 3, 506, 154);
+    g.font = '600 30px system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'center';
+    g.fillStyle = '#a9a48f'; g.fillText('Corrector', 256, 34);
+    g.font = '600 40px system-ui, sans-serif';
+    for (const [label, x, sel] of [['On', 140, on], ['Off', 372, !on]]) {
+      if (sel) { g.fillStyle = '#d8c79a'; g.fillRect(x - 100, 60, 200, 84); }
+      g.fillStyle = sel ? '#14130f' : '#a9a48f';
+      g.fillText(label, x, 103);
+    }
+    corrTex.needsUpdate = true;
+  }
 
   // ---------------------------------------------------------------- load
   const players = [];
@@ -181,6 +207,21 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   const hq = qs.get('humanize');
   let hzMode = hq === 'baked' ? 'baked' : hq === '0' || hq === 'off' ? 'off' : 'live';
   let humanizer = null;
+  // Third layer, last: the live posture corrector (corrector.js) holds instrument, bow, hands, head and feet by logic.
+  // URL: ?corr=1|0  &corr_amount=<0..1>  &corr_<param>=<v> (both groups)  &corr_chin_<param>= / &corr_cello_<param>=
+  //      &corr_<player>_<param>=<v> (one player)  &corr_json=<url of a saved parameter object>
+  const corrParams = { chin: {}, cello: {}, players: {} };
+  if (qs.has('corr')) corrParams.enabled = !/^(0|off|false)$/.test(qs.get('corr'));
+  if (qs.has('corr_amount')) corrParams.amount = +qs.get('corr_amount');
+  for (const [k, v] of qs) {
+    const m = /^corr_(?:(chin|cello|[a-z]+_[a-z]+|cellist)_)?([A-Za-z]+)$/.exec(k);
+    if (!m || !CORRECTOR_KEYS.includes(m[2])) continue;
+    if (!m[1]) { corrParams.chin[m[2]] = +v; corrParams.cello[m[2]] = +v; }
+    else if (m[1] === 'chin' || m[1] === 'cello') corrParams[m[1]][m[2]] = +v;
+    else (corrParams.players[m[1]] ||= {})[m[2]] = +v;
+  }
+  let corrector = null;
+  queueMicrotask(() => drawCorrButton(corrParams.enabled !== false));
   const hzClock = new THREE.Clock();
   const camPos = new THREE.Vector3();
   function applyMode() {
@@ -218,6 +259,12 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
         ...names.map((n) => loader.loadAsync(`${DIR}/${meta.players[n].file}`)),
       ]);
       if (drivers) humanizer = createHumanizer(drivers, hzParams);
+      // ?corr_json=<url>: a saved parameter object (the panel's Download JSON); the URL's own corr_ params go on top
+      const saved = qs.get('corr_json') ? await fetch(qs.get('corr_json')).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+      const cp = saved ? { ...saved, ...('enabled' in corrParams ? { enabled: corrParams.enabled } : {}), ...('amount' in corrParams ? { amount: corrParams.amount } : {}),
+        chin: { ...saved.chin, ...corrParams.chin }, cello: { ...saved.cello, ...corrParams.cello }, players: { ...saved.players } } : corrParams;
+      if (saved) for (const [n, o] of Object.entries(corrParams.players)) cp.players[n] = { ...cp.players[n], ...o };
+      corrector = createCorrector(drivers, cp);
       await fxLoad;
       probe.mapping = THREE.UVMapping;
       probe.wrapS = THREE.RepeatWrapping;
@@ -270,6 +317,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
         group.add(root);
         players.push({ name, root, mixer, clip, back, action, actionBaked });
         humanizer?.attach(name, root);
+        corrector?.attach(name, root, { instrument: info.instrument });
       });
       draco.dispose();
       ktx2.dispose();
@@ -290,15 +338,18 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     const seg = audio ? audio.currentTime || 0 : (video.currentTime || 0) + videoOffset();
     const t = seg * ((meta.fps[0] / meta.fps[1]) / 30);
     const live = hzMode === 'live' && humanizer && humanizer.params.amount > 0;
-    humanizer?.restore();                                  // undo last frame's live offsets before the mixers write
+    corrector?.restore();                                  // undo last frame's corrections, then the live offsets, before the mixers write
+    humanizer?.restore();
     if (Math.abs(t - lastT) > 1e-4) {
       lastT = t;
       for (const p of players) p.mixer.setTime(Math.min(t, p.clip.duration - 1e-3));
     }
+    corrector?.captureBase();                              // the clip's feet (the humanizer turns the hips)
     if (live) {
       if (camera) camera.getWorldPosition(camPos);
       humanizer.update(seg, hdt, camera ? camPos : null);
     }
+    corrector?.update(seg, hdt, { hz: live ? humanizer : null });
     world.updateWorldMatrix(true, false);
     uniforms.uQWorldInv.value.copy(world.matrixWorld).invert();
     uniforms.uQRot.value.setFromMatrix4(m4.extractRotation(uniforms.uQWorldInv.value));
@@ -336,11 +387,22 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   const videoOffset = () => meta?.segment?.video_offset_s || 0;
   return {
     group, button, look, uniforms, players,
+    get corrDefaults() { return corrector ? null : corrParams; },
     get audio() { return audio; },
     get videoOffset() { return videoOffset(); },
     get meta() { return meta; },
     // the humanizer: mode 'live' | 'off' | 'baked', live parameters (amount, seed, per-layer gains), cost and stability
     get humanizer() { return humanizer; },
+    // the live corrector: params (one JSON object: exportParams / importParams / set / get), cost, metrics
+    get corrector() { return corrector; },
+    corrParams,
+    setCorrector(on) {
+      const v = !!on && on !== 'off' && on !== '0';
+      if (corrector) corrector.params.enabled = v; else corrParams.enabled = v;
+      drawCorrButton(v);
+    },
+    corrButton,
+    get corrOn() { return corrector ? corrector.params.enabled : corrParams.enabled !== false; },
     hzParams,
     get hzMode() { return hzMode; },
     setHumanize(mode) { hzMode = mode === 'baked' ? 'baked' : mode === 'off' || mode === '0' || mode === false ? 'off' : 'live'; if (ready) applyMode(); },

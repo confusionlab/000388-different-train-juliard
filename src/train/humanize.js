@@ -1,4 +1,5 @@
-// Live humanizer for the 3D quartet (the second animation layer).
+// Live humanizer for the 3D quartet (the second animation layer; the live corrector, corrector.js, runs after it and
+// holds the instruments by logic: see instLife below).
 //
 // Layer 1, CORRECTION, is baked into the GLBs (clip <person>_play): the performance as captured from the footage with all
 // constraints closed (seat and feet, instrument pose, bow on the string, left hand on the neck, right arm from the frog,
@@ -127,12 +128,14 @@ export function createHumanizer(drivers, userParams = {}) {
     for (let i = 0; i < 6; i++) { pl.keep.push({ c: new THREE.Vector3(), r: 0 }); pl.keepA.push({ c: new THREE.Vector3(), r: 0 }); }
     pl.saved = [...need].map((n) => ({ bone: bones[n], q: new THREE.Quaternion(), p: new THREE.Vector3() }));
     pl.dirty = false;
+    pl.life = new THREE.Quaternion(); pl.lifeOn = false;     // the instrument's own motion this frame (world), for the corrector
     buildNoise(pl);
     players.push(pl);
   }
 
   function restore() {
     for (const pl of players) {
+      pl.lifeOn = false;
       if (!pl.dirty) continue;
       for (const s of pl.saved) { s.bone.quaternion.copy(s.q); s.bone.position.copy(s.p); }
       pl.dirty = false;
@@ -344,6 +347,7 @@ export function createHumanizer(drivers, userParams = {}) {
       c0.setFromMatrixPosition(A.inst);
       rv(qR, off.inst[0], off.inst[1], off.inst[2]);
       q1.copy(pl.rootQ).multiply(qR).multiply(pl.rootQi);                     // own motion, world
+      pl.life.copy(q1); pl.lifeOn = true;
       if (cello) { c1.copy(c0); dR.copy(q1); }
       else {
         c1.copy(c0).applyMatrix4(m1.copy(A.head).invert()).applyMatrix4(b.Head.matrixWorld);
@@ -423,5 +427,9 @@ export function createHumanizer(drivers, userParams = {}) {
     return stats;
   }
 
-  return { params, stats, attach, update, restore, get loop() { return loop; }, get players() { return players.map((p) => p.name); } };
+  // the instrument's own small motion (tremor, kick, vibrato give) of this frame as a world rotation, or null when the
+  // humanizer did not run this frame: the live corrector (corrector.js) holds the instrument by logic and adds only this
+  const instLife = (name) => { const pl = players.find((p) => p.name === name); return pl && pl.lifeOn ? pl.life : null; };
+
+  return { params, stats, attach, update, restore, instLife, get loop() { return loop; }, get players() { return players.map((p) => p.name); } };
 }

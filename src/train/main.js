@@ -17,6 +17,7 @@
 import '../vr/style.css';
 import * as THREE from 'three';
 import { createCoach } from './coach.js';
+import { CORRECTOR_PARAMS } from './corrector.js';
 import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -760,6 +761,7 @@ function xrSelect(c) {
   xrRay.ray.origin.setFromMatrixPosition(c.matrixWorld);
   xrRay.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
   if (qlook?.button.visible && xrRay.intersectObject(qlook.button, false).length > 0) { setLook(qlook.nextPreset()); lastSelect = -1e9; return; }
+  if (q3d.corrButton.visible && xrRay.intersectObject(q3d.corrButton, false).length > 0) { q3d.setCorrector(!q3d.corrOn); if ($('#corr-mode')) $('#corr-mode').value = q3d.corrOn ? 'live' : 'off'; lastSelect = -1e9; return; }
   const hit = q3d.button.visible && xrRay.intersectObject(q3d.button, false).length > 0;
   const twice = now - lastSelect < 450;
   lastSelect = twice ? -1e9 : now;
@@ -814,6 +816,48 @@ if ($('#hz-mode')) {
   add('seed', 1, 99, 1);
   for (const k of ['breath', 'cue', 'glance', 'viewer', 'sway', 'nod', 'scapula', 'follow', 'shifts', 'asym', 'drift', 'tremor']) add(k, 0, k === 'viewer' ? 1 : 3, 0.05);
 }
+// the live corrector (third layer): Live / Off, and a panel with every parameter (global, per group, per player) and
+// Copy / Download of the whole parameter object (JSON; load it back with ?corr_json=<url> or corrector.importParams)
+if ($('#corr-mode')) {
+  $('#corr-mode').value = q3d.corrOn ? 'live' : 'off';
+  $('#corr-mode').addEventListener('change', (e) => q3d.setCorrector(e.target.value === 'live'));
+  const box = $('#corr-box');
+  let scope = 'all';
+  const build = () => {
+    const c = q3d.corrector;
+    box.textContent = '';
+    if (!c) { box.textContent = 'Switch the quartet to 3D first.'; return; }
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;gap:8px;align-items:center;flex-basis:100%';
+    const sel = document.createElement('select');
+    for (const s of ['all', 'chin', 'cello', ...c.players]) { const o = document.createElement('option'); o.value = s; o.textContent = s === 'chin' ? 'violins + viola' : s; sel.appendChild(o); }
+    sel.value = scope;
+    sel.addEventListener('change', () => { scope = sel.value; build(); });
+    const btn = (label, fn) => { const b = document.createElement('button'); b.className = 'btn'; b.textContent = label; b.addEventListener('click', fn); return b; };
+    const json = () => JSON.stringify(c.exportParams(), null, 1);
+    head.append(sel,
+      btn('Copy JSON', () => navigator.clipboard?.writeText(json()).catch(() => {})),
+      btn('Download JSON', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json()], { type: 'application/json' })); a.download = 'corrector_params.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }),
+      btn('Defaults', () => { c.reset(); build(); }));
+    box.appendChild(head);
+    const add = (key, min, max, step, value, onInput, label) => {
+      const l = document.createElement('label');
+      l.className = 'field slider';
+      l.title = label || key;
+      l.innerHTML = `${key} <input type="range" min="${min}" max="${max}" step="${step}" value="${value}" /><output>${+(+value).toFixed(3)}</output>`;
+      l.querySelector('input').addEventListener('input', (e) => { onInput(+e.target.value); l.querySelector('output').textContent = +(+e.target.value).toFixed(3); });
+      box.appendChild(l);
+    };
+    add('amount', 0, 1, 0.05, c.params.amount, (v) => { c.params.amount = v; }, 'how much of the correction is applied');
+    const grp = scope === 'all' ? null : scope === 'chin' || scope === 'cello' ? scope : (c.get('instAz', scope) === undefined ? 'cello' : 'chin');
+    for (const p of CORRECTOR_PARAMS) {
+      if (grp && p.group !== 'both' && p.group !== grp) continue;
+      const read = scope === 'all' ? (p.group === 'cello' ? 'cello' : 'chin') : scope;
+      add(p.key, p.min, p.max, p.step, c.get(p.key, read), (v) => c.set(p.key, v, scope), p.label);
+    }
+  };
+  $('#corr-panel').addEventListener('toggle', (e) => { if (e.target.open) build(); });
+}
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
 video.addEventListener('pause', sync);
@@ -865,6 +909,7 @@ renderer.setAnimationLoop(() => {
   compUniforms.uCompZ.value.x = zFront;
   compUniforms.uCompZ.value.y = zBack;
   q3d.button.visible = presenting;
+  q3d.corrButton.visible = presenting && is3d();
   if (qlook) qlook.button.visible = presenting;
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
   // the look: baked shadows on the coach take over from most of the matte's; the lens needs the scene's depth
