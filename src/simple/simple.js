@@ -36,14 +36,20 @@ const CSS = `
   .sx .on .n { opacity: .6; }
   .sx-top { top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; gap: 10px; pointer-events: none; }
   .sx-top > * { pointer-events: auto; }
-  .sx-title { padding: 10px 16px; border-radius: 999px; background: rgba(12,12,12,.62); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-  .sx-title:empty { display: none; }
   .sx-bottom { bottom: 14px; left: 14px; right: 14px; display: flex; gap: 10px; justify-content: space-between; align-items: flex-end; pointer-events: none; }
   .sx-bottom > * { pointer-events: auto; }
   .sx-pick { display: flex; flex-wrap: wrap; gap: 6px; }
   .sx-act { display: flex; gap: 8px; }
   .sx .vr { background: #f2efe8; color: #111; border-color: #f2efe8; font-weight: 600; }
   .sx .vr:hover { background: #fff !important; }
+  .sx .vr.na { background: rgba(12,12,12,.62); color: rgba(238,238,238,.45); border-color: rgba(255,255,255,.12); font-weight: 500; cursor: not-allowed; }
+  .sx .vr.na:hover { background: rgba(12,12,12,.62) !important; border-color: rgba(255,255,255,.12); }
+  .sx-act { position: relative; }
+  .sx-pop { position: absolute; right: 0; bottom: calc(100% + 10px); width: max-content; max-width: 260px; padding: 10px 14px; border-radius: 12px;
+    background: #f2efe8; color: #111; font-size: 13px; line-height: 1.35; box-shadow: 0 6px 24px rgba(0,0,0,.35); opacity: 0; transform: translateY(4px);
+    transition: opacity .2s, transform .2s; pointer-events: none; }
+  .sx-pop.show { opacity: 1; transform: none; }
+  .sx-pop::after { content: ''; position: absolute; right: 34px; top: 100%; border: 6px solid transparent; border-top-color: #f2efe8; }
   .sx-loading { top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 18px; border-radius: 999px; background: rgba(12,12,12,.62);
     pointer-events: none; transition: opacity .4s; }
   .sx-load { inset: 0; display: grid; place-items: center; background: rgba(8,8,8,.72); z-index: 20; transition: opacity .35s; }
@@ -67,7 +73,7 @@ export function initSimple() {
 
   const top = document.createElement('div');
   top.className = 'sx sx-top';
-  top.innerHTML = `<a href="/">&larr; Report</a><span class="sx-title">${cur ? `${cur.n}. ${cur.label}` : ''}</span><span></span>`;
+  top.innerHTML = '<a href="/">&larr; Report</a>';
 
   const bottom = document.createElement('div');
   bottom.className = 'sx sx-bottom';
@@ -86,7 +92,11 @@ export function initSimple() {
   const play = document.createElement('button');
   const vr = document.createElement('button');
   vr.className = 'vr';
-  act.append(play, vr);
+  const pop = document.createElement('div');
+  pop.className = 'sx-pop';
+  pop.setAttribute('role', 'status');
+  pop.textContent = 'VR only available in Meta Quest 3 or other VR headsets.';
+  act.append(play, vr, pop);
   bottom.append(pick, act);
   document.body.append(top, bottom);
 
@@ -96,11 +106,19 @@ export function initSimple() {
   const mirror = () => {
     play.textContent = srcPlay?.textContent?.startsWith('Pause') ? 'Pause' : 'Play';
     const t = srcVr?.textContent || '';
-    vr.hidden = !srcVr || srcVr.disabled; // no VR on this device: no button (desktop: drag to look around)
+    const na = !srcVr || srcVr.disabled; // no WebXR here (desktop, phone): shown disabled, a click says why
+    vr.classList.toggle('na', na);
+    vr.setAttribute('aria-disabled', String(na));
     vr.textContent = /exit/i.test(t) ? 'Exit VR' : 'Enter VR';
   };
   play.addEventListener('click', () => srcPlay?.click());
-  vr.addEventListener('click', () => srcVr?.click());
+  let popTimer = 0;
+  vr.addEventListener('click', () => {
+    if (!vr.classList.contains('na')) return srcVr?.click();
+    pop.classList.add('show');
+    clearTimeout(popTimer);
+    popTimer = setTimeout(() => pop.classList.remove('show'), 3500);
+  });
   for (const el of [srcPlay, srcVr]) if (el) new MutationObserver(mirror).observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
   mirror();
 

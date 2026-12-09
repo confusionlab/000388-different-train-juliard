@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0d0c" />
     <title>Different Trains — Stereoscopic VR</title>
+    <!-- ?ui=simple (the public site): hide the full control bar before anything renders, so it never flashes -->
+    <script>if (/[?&]ui=simple(&|$)/.test(location.search)) document.documentElement.classList.add('simple');</script>
+    <style>html.simple .bar, html.simple .hint { display: none !important; }</style>
     <link rel="icon" href="data:," />
   </head>
   <body>
