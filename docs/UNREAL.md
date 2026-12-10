@@ -340,6 +340,48 @@ Head accessories go through the hat pipeline (`bl_glasses.py` -> `<p>_hat_ue.fbx
 Port to the main project: `ue_port_deps.py` (all built players) + `port_main.py` + `dt.ps1 build` (MetaHuman step loops over the ported
 players) - prepared, not run yet.
 
+### Characters round 2 (10 Dec): cellist arms, younger skin, grooms, accessories
+
+Log and resume commands: `T:\unreal\musician\characters\PROGRESS.md` (round 2 section) and the sub-logs `hair_r2.md`, `acc_r2.md`,
+`cloth_r2.md` in the same folder. Sheets: `T:\unreal\musician\characters\compare\<p>_sheet_r2*.jpg` (`ba_sheet.py`: source model, round 1,
+round 2 at y 0/30/60/90).
+
+**Cellist arms.** Creator "Upper / Lower Arm Length" are not joint lengths: on all four bodies the joint length is ~0.83 x (upper) and
+~0.98 x (lower) the constraint, and the solve warm-starts, so the same constraints give different joints depending on the state they are
+solved from (34.9 / 23.9 give 30.1 / 23.9 cm from a long-arm state, 27.5 / 23.7 from her round-1 body). Her new body was iterated on a copy
+(`MHC_cellist_E`, `ue_body.py -Set "MH_PLAYER=cellist;MH_VARIANT=E"` + `bl_measure_mh.py -- cellist_E`, six passes): joint upper / fore arm
+30.1 / 23.9 cm (round 1 24.0 / 22.7; target 0.204 / 0.160 x 148.5 cm), every other joint within 0.3 cm; exports
+`body/cellist_E_mh_body.fbx` / `_mh_head.fbx` (for `[motion]`'s `bl_rig_extract.py` / `bl_skin_extract.py`). The final `MHC_cellist` is a copy
+of `MHC_cellist_E`: `ue_character.py -Set "MH_PLAYER=cellist;MH_FROM=MHC_cellist_E;MH_STEPS=dup,rig,textures,assemble"` - never the
+`body` step on her. Procplay retarget onto it (`bl_retarget.py -- cellist --mh cellist_E --action cellist_procplay --tag procplayE`):
+bow-arm reach shortfall 3.3 mm mean / 43.6 mm max (433 frames) -> 0, left-hand finger curl added -14 -> -1.4 deg; `ue_anim.py -Set
+MH_ANIM_JSON=<work>/anim/cellist_body_anim_procplayE.json` loads it without replacing `anim/cellist_body_anim.json`.
+
+**Younger faces.** Rendered with the source model's own albedo, the conformed heads read as young as the sources; the 20-30 extra years
+were in Epic's synthesized maps: the 8K head normal carries nasolabial folds, forehead / glabella lines, crow's feet, eye bags and jowl
+lines, and the base colour darkens the same creases.
+```
+mh.ps1 ue_export_tex.py -NoLock -Set MH_PLAYER=<p>                         # Epic's maps of the assembled character -> skin/<p>_T_Head_*.png
+blender -b --factory-startup -P bl_bake_albedo.py -- body/<p>_B_mh_head.fbx <glb> head/<tag>_xform.json body/<p>_B_mh_head.fbx skin/<p>_src --res 2048   # (only its _pos.npy is used)
+blender -b --factory-startup -P bl_src_albedo.py -- skin/<p>_src_pos.npy <glb> head/<tag>_xform.json skin/<p> --res 2048 --icp 40
+python skin_young.py --player <p> --source 0.7 --qa                        # -> skin/<p>_head_normal.png, _head_albedo.png, _young_qa.jpg
+mh.ps1 ue_skin_apply.py -Cmd -Set MH_PLAYER=<p>                            # 'Normal Baked VT' + 'Basecolor Baked VT' on the face materials
+```
+`skin_young.py` splits each map into bands: the low band (face forms, regional tone) and the high band (pores, fine texture) stay Epic's;
+the middle band (3-160 px at 8K: wrinkles, folds, bags) is multiplied by 0.2 (normal) / 0.5 (base colour) inside a face + neck UV mask
+(ears, nostrils, lips and the lash line keep it). `--source` replaces the base colour's middle band, between the brows and the chin, by the
+source model's (brows, lids, lips, freckles, stubble shadow) where its skin was found within 3-6 mm and looks like skin (hair, glasses,
+clothing rejected by colour distance). `bl_src_albedo.py` looks the source colour up per texel (nearest surface, as `bl_compare_views.py`
+does per vertex) after a translation-only ICP: the head-fit xforms put the models 4-5 cm off the conformed heads now that the reference
+head they were fitted to has been overwritten (violin_right 31 / 40 / 2 mm, face distance 0.6 mm median after it). The ray bake of
+`bl_bake_albedo.py` missed half the face on these rigged models (it now bakes the rest mesh and skips untextured parts). Re-run the five
+steps after every `ue_character.py` build (the build regenerates the baked materials).
+
+**Grooms, accessories, garments** (sub-agents, details in their logs): violin_right wears a custom strand groom (`hair_quiff.py`: faded
+sides + curly top, 113,500 strands, `look/violin_right_hair_look.json`, applied by `ue_dress_stock.py`); viola_right's hair colour moved
+from auburn to neutral light-medium brown with lighter ends (`look/viola_right_look.json` `groom_mi`); accessories (pearl necklace and
+earrings, headband, watch) in `acc_r2.md`; garments on the `[motion]` bakes in the next section.
+
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
 One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
@@ -365,3 +407,26 @@ Bones come from the bake's `<name>_qa.json` `"blender"` block when present (pose
 from the anim JSON's local rotations (translations only for the pelvis, so a body with other bone lengths keeps its own); both paths
 reproduce the bake's own `checks` joint positions to 0.001 cm on violin_right, and the instrument / bow placements of the two paths agree
 exactly.
+
+Garment fixes (round 2; `bl_suit_build.py`, `bl_cloth_sim.py`, `bl_cloth_fix.py`), measured with `bl_cloth_export.py --check 50` (deepest
+cloth vertex inside the posed skin over the take, frames > 2 mm of 34) on the procplay take, round 1 -> round 2:
+
+| garment | violin_left | viola_right |
+|---|---|---|
+| string-arm (left) sleeve | 21.4 mm (30) -> 0.0 (0) | 15.0 (32) -> 0.0 (0) |
+| bow-arm sleeve | 8.1 (17) -> 1.5 (0) | 15.2 (3) -> 0.7 (0) |
+| jacket / bodice | 2.1 (1) -> 1.8 (0) | 2.7 (7) -> 2.0 (0) |
+| trousers / skirt | 1.9 (0) -> 0.0 (0) | 2.5 (1) -> 0.0 (0) |
+| bodice outside the skirt below its top | - | every frame, 420 vertices mean, up to 7.7 mm -> 2 of 34 frames, 0.2 vertices mean |
+
+* Inner elbow: the sleeve goal is the linear-blend-skinned sleeve, which collapses into the crease of a bent elbow, and the 0.35 / 0.5 pins
+  pulled the cloth into it. `elbow_flex()` finds the side each elbow folds to (forearm at the most bent sampled frame, carried into the
+  upper arm's rest frame); there, within 9 cm of the elbow, the goal fades to 0.04 (`s_elbow_band`, `s_elbow_goal`).
+* Post-pass: the deepest sleeve vertices sat 1-3 cm from the elbow joint, crushed into the crease where the nearest-face sign is ambiguous
+  (two skin surfaces overlap). `bl_cloth_fix.py` now pushes vertices out of a core capsule around the upper arm and forearm near the elbow
+  (0.8 x the rest skin radius, about 2.8 cm), repeats the skin push 3x, spreads the push over 3 neighbour rings, pushes 5 cm deep (6 cm
+  for skirts / bodice; armpit vertices of a lowered bow arm were 3.3-3.7 cm deep in the raw sims) and gives every vertex back the better of
+  the simulated and the pushed position (it never ends deeper than the sim had it).
+* Skirt (dress): the skirt now collides with the bodice (`c_jacket`); its waistband sits outside the bodice (band ease = bodice waist ease +
+  `d_band_gap` 6 mm; with 8 mm under a 10 mm bodice the bodice showed through the top 3 cm of the skirt in every frame); the waistband ring
+  is pinned 1 cm deeper and the pin fades to the hip value over `d_band_fade` 8 cm instead of in one row.
