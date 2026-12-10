@@ -24,7 +24,12 @@
     "Close":   { "pos": [1.92, 1.12, -0.38], "look": [1.42, 1.08, 0.72], "focal": 50.0, "fstop": 2.0, "focus": [1.45, 1.12, 0.63],
                  "note": "cellist close-up against the window, violinist behind her out of focus" },
     "Window":  { "pos": [5.0, 1.4, -1.8], "look": [1.0, 1.0, 0.9], "focal": 28.0, "fstop": 4.0, "focus": [1.37, 1.05, 0.63],
-                 "note": "from outside the aisle-side wall, through a window, looking back along the coach at the quartet (user reference view, 2026-12-10)" }
+                 "hide_near_glass": true,
+                 "note": "from outside the aisle-side wall, through a window, looking back along the coach at the quartet (user reference view, 2026-12-10); hide_near_glass: the pane in front of the lens (glass_25, ~60 cm) is hidden in the Window sequences only, it mirrored the bright exterior" },
+    "HandsL":  { "pos": [1.005, 1.148, 0.149], "look": [0.785, 1.088, 0.409], "focal": 50.0, "fstop": 5.6, "focus": [0.785, 1.088, 0.409],
+                 "note": "hands close-up: the viola player's left hand on the neck (frame 200; hand_graft.py review)" },
+    "HandsR":  { "pos": [0.966, 1.147, 0.48], "look": [0.666, 1.047, 0.68], "focal": 50.0, "fstop": 5.6, "focus": [0.666, 1.047, 0.68],
+                 "note": "hands close-up: the viola player's bow hand (frame 200; hand_graft.py review)" }
   },
   "still_frame": 200,
   "clip_range": [150, 300]

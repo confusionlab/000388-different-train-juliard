@@ -29,7 +29,7 @@ report = {}
 
 for person in PEOPLE:
     a = ASSETS[person]
-    src, dst = a.get('character_src', a['character']), a['character']
+    src, dst = a.get('character_src', a['character']), a.get('character_arms', a['character'])
     if os.path.abspath(src) == os.path.abspath(dst): raise SystemExit(f'{person}: character_src and character must differ')
     fr = a.get('arms', {})
     f_up, f_fore = fr.get('upper', 0.186), fr.get('fore', 0.146)

@@ -464,16 +464,18 @@ def player_instances(parents):
                 tx = {k: tp(os.path.splitext(v[0])[0]) for k, v in m["textures"].items()}
                 name = f"MI_{m['slot_name']}"
                 if part == "body" and tx:
+                    # the grafted hands (tools/train3d/hand_graft.py): own slot '<person>_hands', own UV space and masks
+                    hands = m["name"].split(".")[0].endswith("_hands")
                     t = dict(Albedo=tx["albedo"], Normal=tx["normal"], ORM=tx["orm"])
-                    if exists(f"{ROOT}/Tex/Players/fix_{p}_body_albedo"):      # prep_textures.py: dark skin patches inpainted
+                    if not hands and exists(f"{ROOT}/Tex/Players/fix_{p}_body_albedo"):      # prep_textures.py: dark skin patches inpainted
                         t["Albedo"] = T(f"{ROOT}/Tex/Players/fix_{p}_body_albedo")
                     for i in (1, 2):
-                        mp = f"{ROOT}/Tex/Players/mask_{p}_m{i}"
+                        mp = f"{ROOT}/Tex/Players/mask_{p}{'_hands' if hands else ''}_m{i}"
                         if exists(mp):
                             t[f"Mask{i}"] = T(mp)
                         else:
                             log("no look-dev mask", mp, "- whole body treated as cloth")
-                    mi = instance(name, parents["body"], textures=t, folder=f"{ROOT}/Players/{p}")
+                    mi = instance(name, parents["body"], dict(SkinDetailTile=11.0, Subsurface=0.3) if hands else None, textures=t, folder=f"{ROOT}/Players/{p}")
                 elif part == "eyes":
                     mi = instance(name, parents["cornea"], folder=f"{ROOT}/Players/{p}")
                 elif tx:

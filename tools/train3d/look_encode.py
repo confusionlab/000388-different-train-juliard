@@ -7,7 +7,8 @@
 #       divided by the mean of B(n) at the baked normals. At run time the light on a texel is V(uv) * B(current normal):
 #       shadows, occlusion, bounce colour and the place in the coach come from the path tracer, the response to motion
 #       from the normal. RGB = sRGB(V / vmax), A = ambient occlusion (for the specular);
-#   * masks: m1 (R skin, G hair, B eye opening, A thinness), m2 (R lips, G sheer, B gloss, A brows);
+#   * masks: m1 (R skin, G hair, B eye opening, A thinness), m2 (R lips, G sheer, B gloss, A brows); the grafted hands
+#     (hand_graft.py) have their own: <person>_hands_m1 / _m2 and a transfer map <person>_hands_lm (part 'hands');
 #   * <person>_hi.ktx2: the 4K base colour of face, hands and hair as packed tiles (see hi_tiles);
 #   * the players' shadow on the coach: ratio of the coach lightmap with and without the players (near seats, near shell);
 #   * look.json: SH, vmax, eyes, files.
@@ -26,7 +27,7 @@ PANO = BAKE if os.path.exists(f'{BAKE}/pano_cellist.exr') else f'{WORK}/bake'   
 PNG = f'{WORK}/png'
 os.makedirs(OUT, exist_ok=True); os.makedirs(PNG, exist_ok=True)
 PEOPLE = ['cellist', 'violin_left', 'viola_right', 'violin_right']
-PARTS = ['body', 'instrument', 'bow']
+PARTS = ['body', 'instrument', 'bow', 'hands']          # hands: the grafted hands' own slot (hand_graft.py), own UV space
 VMAX = 3.0
 M1_SIZE = int(arg('--m1', '1024'))
 # --preset warm|noir : which lighting the --bake-dir was baked under (look_bake.py --light); look.json collects them
@@ -178,6 +179,21 @@ for person in PEOPLE:
         stats.append(V[valid].mean(-1))
         V = push_pull(np.minimum(V, VMAX * 1.5), valid)
         ao = push_pull(ao, valid)
+        if part == 'hands':
+            # the bake poses are the captured clip's; procedural fingers move differently, so the hands keep only the broad
+            # baked light (which side of the coach, shade of the seat and the body): per hand a heavy blur with a little of
+            # the detail, darkness and occlusion floored
+            h_ = V.shape[1] // 2 if V.shape[1] == 2 * V.shape[0] else V.shape[1]
+            sig = V.shape[0] / 40.0
+            for a_, b_ in ((0, h_), (h_, V.shape[1])):
+                vb = cv2.GaussianBlur(V[:, a_:b_], (0, 0), sig); ab = cv2.GaussianBlur(ao[:, a_:b_], (0, 0), sig)
+                vh = 0.3 * V[:, a_:b_] + 0.7 * vb
+                V[:, a_:b_] = np.maximum(vh, 0.55 * vb + 0.1 * np.median(vb[valid[:, a_:b_]]))
+                ao[:, a_:b_] = np.maximum(0.3 * ao[:, a_:b_] + 0.7 * ab, 0.6)
+            if V.shape[0] > 512:                                         # (smooth now: half the size is plenty)
+                V = cv2.resize(V, (V.shape[1] // 2, V.shape[0] // 2), interpolation=cv2.INTER_AREA)
+                ao = cv2.resize(ao, (ao.shape[1] // 2, ao.shape[0] // 2), interpolation=cv2.INTER_AREA)
+                valid = cv2.resize(valid.astype(np.uint8), (valid.shape[1] // 2, valid.shape[0] // 2), interpolation=cv2.INTER_NEAREST) > 0
         rgba = np.concatenate([srgb(V[..., ::-1] / VMAX), np.clip(ao, 0, 1)[..., None]], -1)
         png = f'{PNG}/{SUB}{person}_{part}_lm.png'
         cv2.imwrite(png, (rgba * 255 + 0.5).astype(np.uint8))
@@ -207,6 +223,25 @@ for person in PEOPLE:
         meta['players'][person] = dict(m1=f'{person}_m1.ktx2', m2=f'{person}_m2.ktx2', eyes=ej['eyes'], lid_colour=ej.get('lid_colour'))
         hi = hi_tiles(person)
         if hi: meta['players'][person]['hi'] = hi
+        # the grafted hands (hand_graft.py): their own side-car masks in their own UV space (m1: skin, A = thinness from the
+        # bake; m2: B = nail gloss)
+        hm1 = cv2.imread(f'{TEX}/{person}_hands_m1.png', cv2.IMREAD_UNCHANGED)
+        if hm1 is not None:
+            tf = sorted(glob.glob(f'{WORK}/bake/{person}_hands_thick_*.npy'))
+            if tf and os.path.exists(tf[0].replace('thick', 'nrm')):
+                t = np.load(tf[0]).astype(np.float32).mean(-1)
+                nv = np.abs(np.load(tf[0].replace('thick', 'nrm')).astype(np.float32)).sum(-1) > 0.5
+                if t.shape[1] == 2 * t.shape[0]:                         # (one half per hand, look_bake.py: average them)
+                    h_ = t.shape[1] // 2; w_ = nv.astype(np.float32)
+                    t = (t[:, :h_] * w_[:, :h_] + t[:, h_:] * w_[:, h_:]) / np.maximum(w_[:, :h_] + w_[:, h_:], 1e-6)
+                    nv = nv[:, :h_] | nv[:, h_:]
+                thin = cv2.GaussianBlur(push_pull(np.clip(1 - t, 0, 1), nv), (0, 0), 1.2)
+                hm1[..., 3] = (np.clip(cv2.resize(thin, (hm1.shape[1], hm1.shape[0]), interpolation=cv2.INTER_LINEAR), 0, 1) * 255).astype(np.uint8)
+            cv2.imwrite(f'{PNG}/{person}_hands_m1.png', hm1)
+            cv2.imwrite(f'{PNG}/{person}_hands_m2.png', cv2.imread(f'{TEX}/{person}_hands_m2.png', cv2.IMREAD_UNCHANGED))
+            if '--no-masks' not in sys.argv:
+                jobs += [(f'{PNG}/{person}_hands_m1.png', f'{OUT}/{person}_hands_m1.ktx2', False, True), (f'{PNG}/{person}_hands_m2.png', f'{OUT}/{person}_hands_m2.ktx2', False, True)]
+            meta['players'][person]['hands'] = dict(m1=f'{person}_hands_m1.ktx2', m2=f'{person}_hands_m2.ktx2')
 allv = np.concatenate(stats)
 print('V over everything: mean %.3f p99.9 %.3f (vmax %.1f)' % (allv.mean(), np.percentile(allv, 99.9), VMAX), flush=True)
 
@@ -299,7 +334,8 @@ def detail_texture(n=256):
 
 detail_texture()
 json.dump(meta, open(f'{OUT}/look.json', 'w'), indent=1)
-if '--masks-only' in sys.argv: jobs = [j for j in jobs if j[1].endswith(('_m1.ktx2', '_m2.ktx2', '_hi.ktx2'))]      # (look.json is still rewritten in full)
+if '--masks-only' in sys.argv: jobs = [j for j in jobs if j[1].endswith(('_m1.ktx2', '_m2.ktx2', '_hi.ktx2'))]
+if '--only-hands' in sys.argv: jobs = [j for j in jobs if '_hands_' in os.path.basename(j[1])]      # (look.json is still rewritten in full)      # (look.json is still rewritten in full)
 if '--no-ktx' not in sys.argv:
     # (coach_ktx2.cjs: --clamp is a global switch, so tiling textures go in their own run)
     r = None

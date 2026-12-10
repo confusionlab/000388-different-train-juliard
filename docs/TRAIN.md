@@ -951,6 +951,33 @@ order, materials and UVs unchanged). Fingers are now 81-101 mm (index-middle). G
 arm step's chain (`perf_run.py ... --stages dump,solve,verify,build,pack --force --frames 1700`, mocap-out
 `perf_long/gemx_tmp/out_000`); backup of the previous state `perf_long/backup_r4_before_hands`. The small-hand workarounds of round
 1 (hand pivoting to each finger, unreachable kept fingers lifting) are gone.
+*New hand meshes* (`tools/train3d/hand_graft.py`, after arm_lengthen.py, before the rig dump). The Meshy hands themselves were
+coarse (fused "mitten" fingers, 1.3-2.6k triangles a hand, 2-3 % of the 4K atlas, smeared paint), so each is replaced by Blender
+Studio's CC0 "Hand - Realistic" (Human Base Meshes bundle v1.4.1, author Dan Ulrich, public download from download.blender.org; its
+face sets separate every phalanx and the nails). `kit` (once): multires applied, landmarks from the face sets (PIP / DIP = phalanx
+boundaries, MCP / CMC back from them with the rig's own ratios, wrist by the rig's hand-length rule), UVs re-packed, and the skin
+detail authored as a height field in UV space (dorsal joint wrinkles, palmar flexion creases, palm and wrist lines, nail plates with
+cuticles, knuckle pads, tendons and veins, fingerprint ridges, cross-hatching) -> a 2048 tangent-space normal map. `graft` (per
+player): the kit hand (mirrored for the left) is bent joint by joint into the rig's curled rest pose, then fitted to the joints
+arm_lengthen.py placed (palm: affine fit to wrist and knuckles; each phalanx onto its bone, lengths exact; each phalanx's palmar
+depth = procplay.js's `padR`, so the skin lies where the pad contacts assume it); the old hand is cut on a plane fitted to the cuff
+edge (per 15 deg sector the last cloth texel of the look's skin mask, the plane just beyond it; on a bare forearm 3.5 cm above the
+wrist), the new hand on a parallel plane 3 mm further, the stub matched to the old section and zipped to it (closed surface, no
+see-through cuff); skin weights from the labels (joint blends +-3.5 mm, MCP 6 mm, thenar to Thumb1, wrist -20 / +10 mm, the old
+skin's weights at the seam). The hands get their own material `<person>_hands` (second slot of the body mesh): albedo per player
+from the old hand's own skin tones (back, palm, the wrist at the cut) with nail bed / lunula / free edge, knuckle and fingertip
+redness, creases, veins and mottling; roughness with glossy nails; the kit's normal map (2048 in the source GLBs and Unreal; the
+web pack takes 1024 / 512). Look side-cars of the slot: `<person>_hands_m1/_m2` (skin, thinness from the bake; nail gloss) and a
+transfer map from part `hands` of look_bake.py. Bone names, finger chains and joint positions are unchanged.
+Both hands share one UV layout, so the bake writes each hand into its own half of a 2:1 transfer map (side by the rest pose's x
+sign, `LOOK_HANDS` UVs in look_bake.py) and the shader picks the half the same way; the bake poses are the captured clip's, so
+for the hands look_encode.py keeps only the broad light (heavy blur, floored darkness and AO; procedural fingers move differently).
+Budget: +6.0-7.6k triangles per player (66.1-68.7k), web GLBs +0.56-0.63 MB (47.6 -> 49.9 MB), look +1.7 MB (warm) / +1.35 MB
+(noir). Hand metrics (`hands_metrics.mjs`) are unchanged (the engine works from the joints, which did not move); procplay.json
+identical after re-running the events. Limits: on a bare forearm (viola) a slight tone step at the seam 3.5 cm above the wrist in
+Warm; seam colour is one value per side (back / palm), not per angle; the skin detail is authored procedurally (the asset's
+multires has one level), not scanned. Rebuild: `bash T:/dt-work/quartet3d/hands_quality/regen.sh` (graft + dump, solve, verify,
+build, pack) then `look_chain.sh` (look bakes, hands only).
 
 *Per frame* the left hand's frame sits on the neck at the hand position over the (smoothed) sounding string; the hand opens
 around a stretch (low 1, extended 4: the frame moves half the stretch for that note). The fingers that are down (above all the
@@ -1210,6 +1237,8 @@ UV0 and rest positions, never on vertex order, so a re-export with new animation
   alpha-to-coverage strands (8 on ultra, 4 on high, none on quest).
 * Cloth: sheen at grazing angles, weave normal, little specular; sheer sleeves thicken at grazing angles.
 * Instruments: a clear coat over the wood that reads only the coarse mips of the probe (soft sheen, no hard shapes).
+* The grafted hands (hand_graft.py) are their own material with their own transfer map and masks (`<person>_hands_lm`,
+  `_hands_m1`, `_hands_m2`); no 4K tiles (their own map is sharp), pores at the same world size.
 * 4K base colour of faces, hands and hair as packed tiles (`<person>_hi.ktx2`, ultra and high), used where the 2K map
   of the GLB is being magnified.
 * Air and lens: dust motes (ultra, high); on the desktop's ultra tier a depth pre-pass gives the film pass depth of
@@ -1280,7 +1309,8 @@ python tools/train3d/perf_verify.py overlay|timing|checks [--sub solve_raw]
 blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- prep --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf
 blender --background --factory-startup --python tools/train3d/quartet3d_build.py -- export --work T:/dt-work/quartet3d/perf --mocap T:/dt-work/mocap/out_perf [--loop 20]
 python tools/train3d/quartet3d_pack.py --work T:/dt-work/quartet3d/perf --audio T:/dt-work/quartet3d/perf/seg/perf_1080.mp4 --segment-start 94.0
-blender --background --factory-startup --python tools/train3d/arm_lengthen.py                  (anthropometric arms: character_src -> character, quartet3d_assets.json; ~1 min)
+blender --background --factory-startup --python tools/train3d/arm_lengthen.py                  (anthropometric arms: character_src -> character_arms, quartet3d_assets.json; ~1 min)
+blender --background --factory-startup --python tools/train3d/hand_graft.py -- all              (new hands: character_arms -> character; kit once ~20 s, graft ~10 s a player)
 python tools/train3d/perf_run.py --work <work> --mocap-out <work>/gemx_tmp/out_000 --start 94.0 --end 160.0 --frames 1700 --stages dump,solve,verify,build,pack --force
                                                                                                    (after a character change: rig dump, solve, checks, GLBs + *_anim.blend, pack; ~12 min)
 python tools/train3d/perf_strokes.py [--calib .work/corr/capdump.json]                            (bow-stroke events -> public/train/quartet3d/strokes.json; seconds)

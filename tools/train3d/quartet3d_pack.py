@@ -49,13 +49,15 @@ def pack(person):
                 role[js['textures'][t['index']]['source']] = r
         tex(pbr.get('baseColorTexture'), 'srgb'); tex(pbr.get('metallicRoughnessTexture'), 'mr')
         tex(m.get('normalTexture'), 'normal'); tex(m.get('occlusionTexture'), 'mr'); tex(m.get('emissiveTexture'), 'srgb')
-    # texture budget by what the image is on: the character 2048 (metal-rough 1024), the instrument 1024 (512), the bow 512 (256)
+    # texture budget by what the image is on: the character 2048 (metal-rough 1024), its hands (hand_graft.py: own material,
+    # one hand's texture shared by both) 1024 (512), the instrument 1024 (512), the bow 512 (256)
     budget = {}
     for node in js['nodes']:
         if 'mesh' not in node: continue
-        full, small = (2048, 1024) if 'skin' in node else (512, 256) if node.get('name', '').endswith('_bow') else (1024, 512)
+        full0, small0 = (2048, 1024) if 'skin' in node else (512, 256) if node.get('name', '').endswith('_bow') else (1024, 512)
         for prim in js['meshes'][node['mesh']]['primitives']:
             m = js['materials'][prim['material']]
+            full, small = (1024, 512) if m.get('name', '').endswith('_hands') else (full0, small0)
             pbr = m.get('pbrMetallicRoughness', {})
             for t, sz in ((pbr.get('baseColorTexture'), full), (m.get('normalTexture'), full), (pbr.get('metallicRoughnessTexture'), small),
                           (m.get('occlusionTexture'), small), (m.get('emissiveTexture'), small)):

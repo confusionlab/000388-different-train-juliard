@@ -10,6 +10,8 @@
 //   <person>_m1.ktx2           R skin, G hair, B eye region, A thinness (ears, fingers)
 //   <person>_m2.ktx2           R lips, G sheer sleeve, B gloss (shoes, pearls), A brows
 //   <person>_hi.ktx2           ultra / high: the 4K base colour of face, hands and hair as packed tiles (look.json lists them)
+//   <person>_hands_{lm,m1,m2}  the grafted hands (tools/train3d/hand_graft.py: own material '<person>_hands', own UV space): their
+//                              transfer map and masks (m1 R skin, A thin; m2 B nail gloss); no 4K tiles (their own map is sharp)
 //   detail.ktx2                RG weave normal, BA pore normal (tiling)
 //   coach_shadow_<g>.ktx2      lightmap ratio with / without the players (the coach's second UV set)
 //
@@ -121,13 +123,13 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
   `;
 
   // ---------------------------------------------------------------- body material
-  function bodyMaterial(m, P) {
+  function bodyMaterial(m, P, hands = false) {
     m.envMapIntensity = 0;
     m.metalness = 0;
     m.metalnessMap = null;                 // Meshy's metal channel is noise on a person
     const u = P.uniforms;
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, shared, gradeUniforms, u.body);
+      Object.assign(shader.uniforms, shared, gradeUniforms, hands ? u.hands : u.body);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${VERT_PARS}\n uniform vec3 uEyeC[2]; varying vec3 vLookEyeN;`)
         .replace('#include <defaultnormal_vertex>', /* glsl */ `#include <defaultnormal_vertex>
@@ -149,16 +151,20 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
         uniform vec3 uEyeC[2], uEyeG[2], uEyeUp[2], uEyeLo[2], uEyeCol[2]; uniform vec4 uEyeOpen[2]; uniform float uBlink; uniform vec3 uLidCol;
         varying vec3 vLookRest; varying vec3 vLookEyeN;
         vec4 lookM1 = vec4(0.0), lookM2 = vec4(0.0), lookLmS = vec4(0.0);
+        vec2 lookLmUv = vec2(0.0);
         float lookEye = 0.0, lookCloth = 0.0, lookAlbL = 0.0;
         float lookHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       `);
       // classes, and the eyes drawn on the eyeball in the rest pose
       f = f.replace('#include <map_fragment>', /* glsl */ `#include <map_fragment>
         {
+          // the grafted hands share one UV layout (mirrored); their transfer map has a half per hand (look_bake.py), picked by the
+          // rest pose's side
+          lookLmUv = ${hands ? 'vec2(vMapUv.x * 0.5 + (vLookRest.x > 0.0 ? 0.5 : 0.0), vMapUv.y)' : 'vMapUv'};
           lookM1 = texture2D(uLookM1, vMapUv);
           ${T.detail || T.eyes ? 'lookM2 = texture2D(uLookM2, vMapUv);' : ''}
-          lookLmS = texture2D(uLookLm, vMapUv);
-          ${P.hi ? /* glsl */ `
+          lookLmS = texture2D(uLookLm, lookLmUv);
+          ${P.hi && !hands ? /* glsl */ `
           {
             // 4K base colour where the 2K map is being magnified (a close look at a face or a hand)
             float fw = max(length(dFdx(vMapUv)), length(dFdy(vMapUv))) * ${(P.hi.h.grid * P.hi.h.tile).toFixed(1)};
@@ -208,7 +214,7 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
           {
             // weave on cloth, pores on skin: fades out with distance through the mip chain
             vec4 dt = texture2D(uLookDetail, vMapUv * 620.0);
-            vec4 dp = texture2D(uLookDetail, vMapUv * 300.0);
+            vec4 dp = texture2D(uLookDetail, vMapUv * ${hands ? '70.0' : '300.0'});              // (pores at the same size on the hands' own UVs)
             vec2 dn = (dt.rg * 2.0 - 1.0) * 0.55 * lookCloth * (1.0 - lookM2.g) + (dp.ba * 2.0 - 1.0) * 0.30 * lookM1.r * (1.0 - lookEye);
             normal = normalize(normal + tbn[0] * dn.x + tbn[1] * dn.y);
           }
@@ -233,10 +239,10 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
           // smooth normal, green a little of both; where the baked light is dark next to light (terminators,
           // contact shadows) the difference shows as the red bleed of real skin
           ${T.sss >= 2 ? /* glsl */ `
-          vec3 Vb = texture2D(uLookLm, vMapUv, 2.5).rgb * uLookVmax;
-          vec3 Vw = texture2D(uLookLm, vMapUv, 4.0).rgb * uLookVmax;
+          vec3 Vb = texture2D(uLookLm, lookLmUv, 2.5).rgb * uLookVmax;
+          vec3 Vw = texture2D(uLookLm, lookLmUv, 4.0).rgb * uLookVmax;
           vec3 Vs = vec3(mix(Vb.r, Vw.r, 0.5), mix(V.g, Vb.g, 0.6), mix(V.b, Vb.b, 0.2));` : /* glsl */ `
-          vec3 Vb = texture2D(uLookLm, vMapUv, 3.0).rgb * uLookVmax;
+          vec3 Vb = texture2D(uLookLm, lookLmUv, 3.0).rgb * uLookVmax;
           vec3 Vs = vec3(Vb.r, mix(V.g, Vb.g, 0.5), V.b);`}
           vec3 Bg = lookB(nG);
           vec3 Es = Vs * vec3(Bg.r, mix(B.g, Bg.g, 0.5), B.b);
@@ -306,7 +312,7 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
       shader.fragmentShader = GRADE_GLSL + f.replace('#include <colorspace_fragment>',
         '#include <colorspace_fragment>\n gl_FragColor.rgb = filmGrade(gl_FragColor.rgb);');
     };
-    m.customProgramCacheKey = () => `look:body:${tierName}:${P.hi ? 1 : 0}`;
+    m.customProgramCacheKey = () => `look:body:${tierName}:${P.hi && !hands ? 1 : 0}:${hands ? 'h' : 'b'}`;
     m.needsUpdate = true;
     return m;
   }
@@ -510,9 +516,10 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
       for (const [name, info] of Object.entries(meta.players)) {
         const P = players[name] = { name, info, m1: null, m2: null, blink: { next: 1 + Math.random() * 4, t: -1 } };
         // what a preset swaps: the transfer maps of the three parts and the light field
-        P.lmU = { body: { value: tex.white }, instrument: { value: tex.white }, bow: { value: tex.white } };
+        P.lmU = { body: { value: tex.white }, instrument: { value: tex.white }, bow: { value: tex.white }, hands: { value: tex.white } };
         P.shU = { value: Array.from({ length: 9 }, (_, i) => new THREE.Vector3(i ? 0 : 0.1, i ? 0 : 0.1, i ? 0 : 0.1)) };
         jobs.push(getTex(info.m1).then((t) => { P.m1 = t; }), getTex(T.detail || T.eyes ? info.m2 : null).then((t) => { P.m2 = t; }));
+        if (info.hands) jobs.push(getTex(info.hands.m1).then((t) => { P.hm1 = t; }), getTex(info.hands.m2).then((t) => { P.hm2 = t; }));
         if (T.hi && info.hi) {
           // the 4K base colour of face, hands and hair: packed tiles, found through an indirection texture
           const h = info.hi, ind = new Uint8Array(h.grid * h.grid * 4);
@@ -538,6 +545,9 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
             uLookHi: { value: P.hi?.tex || tex.black }, uLookHiInd: { value: P.hi?.ind || tex.black },
           },
         };
+        // the grafted hands: the body's uniforms with their own transfer map and masks
+        P.uniforms.hands = { ...P.uniforms.body, uLookLm: P.lmU.hands, uLookM1: { value: P.hm1 || tex.black }, uLookM2: { value: P.hm2 || tex.black },
+          uLookHi: { value: tex.black }, uLookHiInd: { value: tex.black } };
       }
       await setPreset(presetName);
     })();
@@ -558,8 +568,9 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
       for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = Math.min(T.aniso, renderer.capabilities.getMaxAnisotropy());
       if (!done.has(m)) {
         const main = part === 'body' && o.isSkinnedMesh && !!m.map;
-        done.set(m, main ? bodyMaterial(m, P) : propMaterial(m, P, part));
-        if (main) bodies.push(o);
+        const hands = main && /_hands(\.\d+)?$/.test(m.name || '');
+        done.set(m, main ? bodyMaterial(m, P, hands) : propMaterial(m, P, part));
+        if (main && !hands) bodies.push(o);
       }
     });
     for (const b of bodies) hairShells(b, P);
@@ -681,7 +692,7 @@ export function createQuartetLook({ renderer, base = '/train', gradeUniforms, GR
       const pa = A.players[pn];
       if (!pa) continue;
       pa.sh.forEach((c, i) => P.shU.value[i].set(c[0], c[1], c[2]));
-      for (const part of ['body', 'instrument', 'bow']) P.lmU[part].value = pa.lm[part] || tex.white;
+      for (const part of ['body', 'instrument', 'bow', 'hands']) P.lmU[part].value = pa.lm[part] || tex.white;
     }
     shared.uLookTrim.value.set(trim.level * p.players, trim.spec * p.spec, trim.sss, trim.thin);
     shared.uLookTrim2.value.set(trim.sheen, trim.hairSpec, trim.varnish * p.varnish, trim.eyeGlint);

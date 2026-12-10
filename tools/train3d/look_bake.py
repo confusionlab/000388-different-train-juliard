@@ -7,7 +7,7 @@
 #   preview  path-traced still(s) from the viewer: --frames 200 [--cam x,y,z --look x,y,z --lens mm] [--name n]
 #            (the reference picture for the real-time look)                                    -> <work>/bake/preview_*.png
 #   probes   an equirect HDR panorama at each player's chest, players hidden (light field for the SH)  -> <work>/bake/pano_<person>.exr
-#   bake     per player and part (body, instrument, bow), per frame of --frames, in UV0 space:
+#   bake     per player and part (body, instrument, bow, hands = the grafted hands' slot of the body, hand_graft.py), per frame of --frames, in UV0 space:
 #            irr = diffuse irradiance / pi (direct + indirect, all players present), nrm = coach-space shading normal,
 #            ao = ambient occlusion, thick (body, one frame) = thinness for back-lit ears and fingers
 #                                                                                 -> <work>/bake/<person>_<part>_<kind>_<frame>.npy
@@ -34,12 +34,12 @@ os.makedirs(OUTD, exist_ok=True)
 os.makedirs(BAKE, exist_ok=True)
 META = json.load(open(os.path.join(ROOT, 'public', 'train', 'quartet3d', 'quartet.json')))
 PEOPLE = [arg('--person')] if arg('--person') else ['cellist', 'violin_left', 'viola_right', 'violin_right']
-PARTS = arg('--parts', 'body,instrument,bow').split(',')
+PARTS = arg('--parts', 'body,instrument,bow,hands').split(',')
 KINDS = arg('--kinds', 'irr,nrm,ao,thick').split(',')
 FRAMES = [int(x) for x in arg('--frames', '40,130,220,310,400').split(',')]
 SIZE = int(arg('--size', '1024'))
 SAMPLES = int(arg('--samples', '192'))
-PART_SIZE = {'body': SIZE, 'instrument': SIZE // 2, 'bow': SIZE // 4}
+PART_SIZE = {'body': SIZE, 'instrument': SIZE // 2, 'bow': SIZE // 4, 'hands': SIZE // 2}
 T0 = time.time()
 def log(*a):
     print(f'[{time.time() - T0:7.1f}s]', *a, flush=True)
@@ -201,13 +201,40 @@ def read_image(img):
     return px.reshape(h, w, 4)[::-1, :, :3]          # rows top first
 
 
-def set_targets(o, img, dummy):
-    """The body's own material bakes into img; other slots (the modelled glasses) into a throw-away image."""
+def hands_slots(o):
+    """Material slots of the grafted hands (hand_graft.py: '<person>_hands'; their own UV space and side-cars)."""
+    return {i for i, s_ in enumerate(o.material_slots) if s_.material and s_.material.name.split('.')[0].endswith('_hands')}
+
+
+def hands_uv(o, hands):
+    """The grafted hands share one UV layout (mirrored); for the bake each hand gets its own half of a 2:1 image: a UV map
+    'LOOK_HANDS' = UVMap with u * 0.5 (+ 0.5 for the hand on the rest pose's +x side). quartet3d_look.js reads it the same way."""
+    me = o.data
+    if 'LOOK_HANDS' not in me.uv_layers:
+        src = me.uv_layers[0]; lay = me.uv_layers.new(name='LOOK_HANDS')
+        uv = np.empty(len(me.loops) * 2, np.float32); src.data.foreach_get('uv', uv); uv = uv.reshape(-1, 2)
+        for p_ in me.polygons:
+            if p_.material_index not in hands: continue
+            for li in p_.loop_indices:
+                x = me.vertices[me.loops[li].vertex_index].co.x
+                uv[li, 0] = uv[li, 0] * 0.5 + (0.5 if x > 0 else 0.0)
+        lay.data.foreach_set('uv', uv.ravel())
+        me.uv_layers.active = me.uv_layers[0]
+    return 'LOOK_HANDS'
+
+
+def set_targets(o, img, dummy, part='body', hands=None):
+    """The body's own material bakes into img; other slots (the modelled glasses) into a throw-away image. Part 'hands' (the
+    body object's hands slot) bakes into its own image, and the body bake leaves the hands slot out."""
+    hands = hands_slots(o) if hands is None else hands
     for i, slot in enumerate(o.material_slots):
         nt = slot.material.node_tree
         n = nt.nodes.get('BAKE_TARGET') or nt.nodes.new('ShaderNodeTexImage')
         n.name = 'BAKE_TARGET'
-        n.image = dummy if slot.material.name.split('.')[0] in ('glasses_frame', 'cello_endpin', 'LOOK_THICK') and i > 0 else img
+        if part == 'hands':
+            n.image = img if i in hands else dummy
+        else:
+            n.image = dummy if (slot.material.name.split('.')[0] in ('glasses_frame', 'cello_endpin', 'LOOK_THICK') and i > 0) or i in hands else img
         for other in nt.nodes: other.select = False
         n.select = True; nt.nodes.active = n
 
@@ -240,32 +267,35 @@ def bake():
         bpy.context.view_layer.update()
         for person in PEOPLE:
             for part in PARTS:
-                o = bpy.data.objects[f'{person}_{part}']
+                o = bpy.data.objects[f'{person}_body' if part == 'hands' else f'{person}_{part}']
+                hs = hands_slots(o)
+                if part == 'hands' and not hs: continue
                 size = PART_SIZE[part]
+                uvl = hands_uv(o, hs) if part == 'hands' else None
                 for kind in KINDS:
-                    if kind == 'thick' and (part != 'body' or f != FRAMES[len(FRAMES) // 2]): continue
+                    if kind == 'thick' and (part not in ('body', 'hands') or f != FRAMES[len(FRAMES) // 2]): continue
                     out = f'{OUTD}/{person}_{part}_{kind}_{f:03d}.npy'
                     if os.path.exists(out) and '--force' not in argv: continue
-                    img = float_image('LOOK_BAKE', size)
-                    set_targets(o, img, dummy)
+                    img = float_image('LOOK_BAKE', size * 2, size) if part == 'hands' else float_image('LOOK_BAKE', size)
+                    set_targets(o, img, dummy, part, hs)
                     margin = max(2, size // 128)
                     if kind == 'irr':
                         cycles(SAMPLES)
-                        run_on(o, lambda: bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=margin))
+                        run_on(o, lambda: bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, margin=margin, **({'uv_layer': uvl} if uvl else {})))
                     elif kind == 'ao':
                         cycles(max(64, SAMPLES // 2))
                         sc.world.light_settings.distance = 0.30
-                        run_on(o, lambda: bpy.ops.object.bake(type='AO', margin=margin))
+                        run_on(o, lambda: bpy.ops.object.bake(type='AO', margin=margin, **({'uv_layer': uvl} if uvl else {})))
                     elif kind == 'nrm':
                         cycles(1)
                         sc.render.bake.normal_space = 'OBJECT'
-                        run_on(o, lambda: bpy.ops.object.bake(type='NORMAL', margin=margin))
+                        run_on(o, lambda: bpy.ops.object.bake(type='NORMAL', margin=margin, **({'uv_layer': uvl} if uvl else {})))
                     elif kind == 'thick':
                         cycles(16)
                         orig = [s.material for s in o.material_slots]
                         for s in o.material_slots: s.material = thick
-                        set_targets(o, img, dummy)
-                        run_on(o, lambda: bpy.ops.object.bake(type='EMIT', margin=margin))
+                        set_targets(o, img, dummy, part, hs)
+                        run_on(o, lambda: bpy.ops.object.bake(type='EMIT', margin=margin, **({'uv_layer': uvl} if uvl else {})))
                         for s, m in zip(o.material_slots, orig): s.material = m
                     a = read_image(img)
                     if kind == 'nrm':   # object space -> Blender world -> three.js coach space (x, z, -y)

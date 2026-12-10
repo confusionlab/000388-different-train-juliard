@@ -47,7 +47,10 @@ by file time; `render -Detach` starts the renderer as its own process). A full r
   the train speed (`train_speed_mps` in `dt_config.json`), so they have real motion vectors and motion blur and correct
   parallax between the layers.
 * **Sequences `/Game/DT/Seq/SEQ_<Look>_<Camera>`** (29.97 fps): the four animations (30 fps keys played at 0.999, key k
-  on frame k), the audio, the camera cut, the moving land, the level visibility.
+  on frame k), the audio, the camera cut, the moving land, the level visibility. A camera with `hide_near_glass` in
+  `dt_config.json` (`Cam_Window`, outside the coach) gets a visibility track that hides the window pane nearest to it
+  (`glass_25`, 60 cm from the lens) in its own sequences only: from outside, that pane mirrored the bright exterior and
+  washed the Warm Window shot out (before / after: `T:\unreal\renders\window_pane_fix\`).
 * **Materials** (standard shading models, which the path tracer takes as they are):
   * `M_Coach` / `M_CoachFlat`: the FLUX texture sets (albedo + packed normal / roughness), cavity dirt from the baked
     vertex AO, world-space stains, smudges and scratches in the roughness; metals, rubber. Two-sided so the thin shell
@@ -162,7 +165,9 @@ powershell -File tools/unreal/dt.ps1 build ; dt.ps1 shaders ; dt.ps1 render ...
   * a transform track on `CoachRig` with one key per frame;
   * for a coach-mounted camera, its operator shake (`camShake` 0.3) as relative keys.
 * **Switching off:** delete `T:\unreal\src\trainshake\car_body.json` and run `dt.ps1 build -Stages scene,sequences`.
-  The MetaHuman project builds from its own src copy, which has no bake, so it is not affected.
+  The MetaHuman project builds from its own src copy (`T:\unreal\metahuman\src`); since 10 Dec (round 4) that copy has
+  the same `trainshake\car_body.json` and the same player exports, so it rides the same car body (see "MetaHuman digital
+  double"); delete its copy to switch it off there.
 * **Parity with the web:** `.work/trainshake/parity.mjs` compares the web model's car body with the keys read back
   from the Unreal sequence, and one player bone with the response layer.
 
@@ -209,6 +214,18 @@ Expected cost from the measured Lumen times: ten 2600-px faces are about 33 mega
 frame, so about 4 s a frame at `final` quality (the 66 s clip, 1978 frames: about 2.2 hours). Path traced it will be
 minutes per frame; measure with one frame before committing.
 
+## Grafted hands (tools/train3d/hand_graft.py)
+
+The players' hands are CC0 hand meshes grafted at the wrist (docs/TRAIN.md, "New hand meshes"). In Unreal they are a second
+material slot of each body (`<person>_body_1`, viola `_body_2`): the body master `M_Body` with the hands' own Albedo / Normal / ORM
+(2048 / 2048 / 1024, exported by blender_export_players.py as `<person>_body<i>_*`), their own masks `mask_<person>_hands_m1/_m2`
+(prep_textures.py: run `dt.ps1 export -Only textures` after look_masks / hand_graft), no inpainted-albedo override,
+`SkinDetailTile` 11 (pores at the body's world size on the hands' own UVs) and `Subsurface` 0.3 (at 1.0 the path tracer shone
+through the thin fingers: pale, waxy hands). Cameras `HandsL` / `HandsR` in dt_config.json frame the viola player's left hand and
+bow hand at frame 200 (review stills: `dt.ps1 render -Jobs "Warm:HandsL:still" -Quality final|pathtraced`).
+Chain (bake with the train motion, keys, export, textures, build with the MetaHuman step, renders):
+`bash T:/dt-work/quartet3d/hands_quality/chain_hq.sh` (claim the slot in procplay/PROGRESS.md first).
+
 ## Known limits
 
 * Faces have no rig (no blinking, eye lines or lip movement), hair is part of the body mesh (no strands), skirts and
@@ -249,4 +266,36 @@ powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/mh_render.ps1 [-
 | body correctives | `mh.ps1 ue_body_pp.py -Cmd -Set "MH_BODY_PP=1"`, `bl_corrective_skin.py`, `bl_corrective_bake.py` | The body post-process ABP (RigLogic correctives) stays ON at render time; its per-frame corrective joint motion is measured in the real render (runtime probe) and baked into the cloth-sim rig (`garments_corr.blend`), so the garments are simulated against the body exactly as Unreal renders it. |
 | runtime probe | `$env:MH_RT="probe[,mask]"`, `$env:MH_RT_OUT=...`, `$env:MH_RT_HOOK=<repo>/tools/unreal/metahuman/ue_rt_hook.py`, then `mh_render.ps1` | Python hook inside the `-game` Movie Render Queue process (loaded by the project's `Content/Python/init_unreal.py`, copy in `tools/unreal/metahuman/project/`, only when `MH_RT` is set): every bone / cache time of the frames being rendered (`rt_read.py`); `mask` swaps to unlit masks for the skin-visibility metric (`bl_cover_mask.py`, `ue_mask_mats.py`, `rt_mask.py`). |
 | watchdog | `ue_watch.py` (used by `mh.ps1` / `mh_render.ps1`: `-Timeout`, `-MaxLogMB`) | Kills the Unreal process tree on a timeout or a log above ~200 MB. |
-| hand close-ups | `mh.ps1 ue_hands_cam.py` | `Cam_HandBow` / `Cam_HandNeck` and `SEQ_<Look>_Hand*` (copies of the Close sequences), keyed per frame on the hand positions from a probe. |
+| hand close-ups | `python hands_targets.py <probe>/rt r4/hands_targets.json`, `mh.ps1 ue_hands_cam.py` | `Cam_HandBow` / `Cam_HandNeck` and `SEQ_<Look>_Hand*` (copies of the Close sequences), keyed per frame on the hand positions from a probe (taken in the coach's rest frame; the cameras ride `CoachRig`). |
+| hand contact | `blender -b anim/cellist_retarget.blend -P bl_hand_contact.py -- --json <out>` | Left-hand skin vertices inside the cello mesh (> 2 mm), MetaHuman and source avatar. |
+| parity | `mh.ps1 ue_parity.py -Cmd -Set "DT_SRC=T:/unreal/metahuman/src;MH_PARITY_OUT=..."` (also read-only in the main project), `python parity_cmp.py <mh> <main>` | CoachRig keys, the cellist player's bones and the MetaHuman's AnimSequence, compared across the two projects and with the bake files. |
+
+**Round 4 (10 Dec): the procedural animation and the train motion.** Her body animation is the procedural bake with the
+train-motion passenger layer (`procplay_bake.mjs --post tools/train3d/trainshake_bake_adapter.js`, the same keyed blend the main
+project's players were exported from), retargeted (`--action cellist_procplay --tag procplay`) and deployed as
+`anim/cellist_body_anim.json` / `anim/cellist_retarget.blend` (the captured versions kept as `*_capture.*`). The MH src copy gets all
+four player exports and `trainshake/car_body.json` from `T:\unreal\src`, then a full `ue_build.py` (import, materials, scene,
+sequences: the scene stage spawns `CoachRig`), then `ue_mh_scene.py`, `ue_cloth.py` (scene), `ue_window_cam.py -Set MH_HIDE_PANE=1`,
+`ue_hands_cam.py` (chain: `T:\unreal\metahuman\tmp\chain_r4a.sh`). The MetaHuman actor, her garment caches, shoes, hat and the hand
+cameras are attached to `CoachRig` (`mh_common.ride_coach`; the hat also follows her head through its attach track); `Cam_Window` stays in
+the world. Garments: rebuilt from the procplay retarget (`cloth_sim_all.ps1 -BuildOnly -Retarget ...`), correctives re-probed in the real
+render and baked, all four garments re-simulated (`cloth_sim_all.ps1 -Blend garments_corr.blend -GarmentArgs ...`); chains
+`tmp/chain_r4b.sh` (probes), `chain_r4c.sh` (bake + sims), `chain_r4d.sh` (post-pass, Alembic, import, metric, renders). Results:
+`T:\unreal\metahuman\PROGRESS.md`, sheet `T:\unreal\metahuman\compare\round4_sheet.jpg`. Checks: `rt_follow.py <probe>` (in the real
+render: body vs CoachRig <= 0.016 mm, garment caches on the body's transform, cache sync 0.0017 frames, feet fixed in the body frame, so the
+static shoes on the rig follow them); `ue_editor_preview.py` (the same in the editor's Sequencer: open any `SEQ_<Look>_<Camera>` and scrub or
+play; the garment caches follow to 0.001 frames. Opening `SEQ_MH_cellist` on its own animates her and the garments but not the coach).
+
+**Into the main project** (`DifferentTrains`; replaces the old cellist, who keeps only cello and bow). Close the main project's editor first.
+```
+mh.ps1 ue_port_deps.py -Cmd                         # in the MH project: dependency closure of her assets -> T:\unreal\metahuman\port\port_packages.json
+python tools/unreal/metahuman/port_main.py          # backup (T:\unreal\backup_main_pre_metahuman: Content/DT, .uproject, DefaultEngine.ini), copy the
+                                                    # packages under the same /Game/MH paths (346 packages, 3.0 GB; /Game/DT never copied), merge the
+                                                    # MetaHuman plugins into DifferentTrains.uproject, geometry-cache streaming ini, Content/Python/init_unreal.py
+powershell -File tools/unreal/dt.ps1 build -Stages scene,sequences     # + the MetaHuman step (below)
+```
+`dt.ps1 build` runs `ue_mh_scene.py` and `ue_cloth.py` (scene) in the main project (`mh.ps1 -Project main`) after every build whose stages
+include scene or sequences (or `-Stages metahuman` alone), when the project has `Content/MH/built`; `-NoMetaHuman` skips it. She, her garments,
+shoes and hat ride `CoachRig`; `SEQ_MH_cellist` is a subsequence of every `SEQ_<Look>_<Camera>` (Window and `_PT` included). Renders and the
+skin metric there: `mh.ps1 ue_mh_queue.py -Cmd -Project main ...` + `mh_render.ps1 -Project main ...`. Whole chain with verification:
+`T:\unreal\metahuman\tmp\chain_main_mh.sh` (refuses to start while the main project is open in an editor; claims the build slot).
