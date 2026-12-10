@@ -148,7 +148,7 @@ export class Performer {
         const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis });
         const fH = this._fwd, left = v3.cross([0, 0, 1], fH);
         const frog = v3.add(v3.lerp(p0.p.get('thigh_r'), p0.p.get('calf_r'), 0.72), [0, 0, 0.09]);
-        const xb = v3.norm(v3.add(v3.add(v3.scale(fH, 0.45), [0, 0, 0.85]), v3.scale(left, 0.12)));
+        const xb = v3.norm(v3.add(v3.add(v3.scale(fH, 0.80), [0, 0, 0.45]), v3.scale(left, -0.40)));     // tip forward, up and out to the right (away from the face)
         const zb = v3.norm(v3.perp(v3.scale(left, -1), xb));
         this._bowRest = { R: m3.frameXZ(xb, zb), p: frog };
       }
