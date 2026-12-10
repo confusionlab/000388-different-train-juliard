@@ -2,6 +2,7 @@
 // finger vs the instrument spec, skin penetration into strings and board (real skinned hand vertices), wrist angles, reach
 // shortfall, finger angular velocity per frame and jerk, bow contact (gap / penetration, sounding point, skew, slip).
 import { v3, m3, DEG } from './math.js';
+import { handInstrument, fingerOverlap, bodyInstrument, bowBody } from './contacts.js';
 
 const stats = (a) => {
   if (!a.length) return { n: 0 };
@@ -14,7 +15,7 @@ export class Metrics {
   constructor(rig, specs, performer) {
     this.rig = rig; this.specs = specs; this.P = performer;
     this.d = { stopSounding: [], stopPressing: [], alongSounding: [], penString: [], penBoard: [], wristFlex: [], wristDev: [], wristTwist: [], shortL: [], shortR: [],
-      fingerVel: [], fingerJerk: [], thumbErr: [], bowGap: [], bowSP: [], bowSkew: [], bowSlip: [], bowTilt: [], wristFlexR: [], wristDevR: [], gripErr: [] };
+      fingerVel: [], fingerJerk: [], fingerOverlap: [], liftClear: [], armLInst: [], armRInst: [], legsInst: [], torsoInst: [], bowBody: [], penStringFinger: [[], [], [], [], []], thumbErr: [], bowGap: [], bowSP: [], bowSkew: [], bowSlip: [], bowTilt: [], wristFlexR: [], wristDevR: [], gripErr: [] };
     this.prev = [];
     this.worst = [];
     this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
@@ -79,13 +80,30 @@ export class Metrics {
     this.prevDown = S.left ? S.left.fingers.map((f) => f.down) : null;
     this.prev.push(cur);
     if (this.prev.length > 2) this.prev.shift();
-    if (fr.report.pen) { this.d.penString.push(fr.report.pen.string_mm); this.d.penBoard.push(fr.report.pen.board_mm); }
+    // skin collisions of the left hand (real skinned MetaHuman hand vertices) with the strings / board, between fingers, and the
+    // clearance of lifted fingers above the strings
+    if (S.left && fr.pose && fr.props?.instrument && this.specs.instrument.fb) {
+      const c = handInstrument(this.rig, fr.pose, 'l', fr.props.instrument, this.specs.instrument, S.left);
+      this.d.penString.push(c.string * 1000); this.d.penBoard.push(c.board * 1000);
+      c.stringByFinger.forEach((v, f) => this.d.penStringFinger[f].push(v * 1000));
+      if (isFinite(c.liftClear)) this.d.liftClear.push(c.liftClear * 1000);
+      const o = fingerOverlap(this.rig, fr.pose, 'l');
+      this.d.fingerOverlap.push(o.depth * 1000);
+      if (this.P.skin && this.P.cloud && i % 3 === 0) {
+        const bi = bodyInstrument(this.P.skin, fr.pose, fr.props.instrument, this.P.cloud, { armL: ['upperarm_l', 'lowerarm_l'], armR: ['upperarm_r', 'lowerarm_r'], legs: ['thigh_l', 'calf_l', 'thigh_r', 'calf_r'], torso: ['spine_03', 'spine_04', 'spine_05', 'clavicle_l', 'clavicle_r', 'head', 'neck_01', 'neck_02'] });
+        this.d.armLInst.push(bi.armL * 1000); this.d.armRInst.push(bi.armR * 1000); this.d.legsInst.push(bi.legs * 1000); this.d.torsoInst.push(bi.torso * 1000);
+        if (fr.props.bow) { const bb = bowBody(this.specs.bowGeo, fr.props.bow, this.P.skin, fr.pose, ['thigh_l', 'calf_l', 'thigh_r', 'calf_r', 'spine_03', 'spine_04', 'spine_05', 'upperarm_l', 'lowerarm_l']); this.d.bowBody.push(bb.min * 1000); if (bb.min < 0.008) this.worst.push({ frame: i, t: +t.toFixed(3), bow_body_mm: +(bb.min * 1000).toFixed(1), bone: bb.bone }); }
+      }
+      if (c.string > 0.0015 || c.board > 0.0015) this.worst.push({ frame: i, t: +t.toFixed(3), skin_string_mm: +(c.string * 1000).toFixed(2), skin_board_mm: +(c.board * 1000).toFixed(2), byFinger: c.stringByFinger.map((v) => +(v * 1000).toFixed(1)) });
+    }
   }
   summary() {
-    const s = Object.fromEntries(Object.entries(this.d).map(([k, v]) => [k, stats(v)]));
+    const s = Object.fromEntries(Object.entries(this.d).map(([k, v]) => [k, Array.isArray(v[0]) ? v : stats(v)]));
     const headline = {
       stop_err_sounding_mm: s.stopSounding, stop_err_all_pressing_mm: s.stopPressing, thumb_contact_err_mm: s.thumbErr,
-      skin_into_strings_mm: s.penString, skin_into_board_mm: s.penBoard,
+      skin_into_strings_mm: s.penString, skin_into_board_mm: s.penBoard, skin_into_strings_by_finger_mm: s.penStringFinger.map((a) => stats(a)),
+      finger_overlap_mm: s.fingerOverlap, lifted_finger_string_clearance_mm: s.liftClear,
+      clearance_to_instrument_mm: { arm_left: s.armLInst, arm_right: s.armRInst, legs: s.legsInst, torso_head: s.torsoInst }, bow_to_body_mm: s.bowBody,
       wrist_left_deg: { flex: s.wristFlex, dev: s.wristDev, twist: s.wristTwist }, reach_short_left_mm: s.shortL,
       finger_deg_per_frame: s.fingerVel, finger_jerk: s.fingerJerk, frames_with_finger_pops: this.worst.filter((w) => w.finger_pop_deg).length,
       pops: { left: this.pops.left, right: this.pops.right, left_musical_drops: this.pops.leftMusical, by_bone: Object.fromEntries(Object.entries(this.pops.bones).sort((a, b) => b[1] - a[1]).slice(0, 12)) },

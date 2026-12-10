@@ -29,6 +29,33 @@ export class Chain {
     // limits in parameter space (relative to rest)
     if (this.thumb) this.lim = [[L.cmcFlex[0] * DEG, L.cmcFlex[1] * DEG], [L.cmcAbd[0] * DEG, L.cmcAbd[1] * DEG], [L.mcpFlex[0] * DEG - rf[1], L.mcpFlex[1] * DEG - rf[1]], [L.ipFlex[0] * DEG - rf[2], L.ipFlex[1] * DEG - rf[2]], [L.cmcRoll[0] * DEG, L.cmcRoll[1] * DEG]];
     else this.lim = [[L.mcpFlex[0] * DEG - rf[0], L.mcpFlex[1] * DEG - rf[0]], [LIMITS.abd[f][0] * DEG, LIMITS.abd[f][1] * DEG], [L.pipFlex[0] * DEG - rf[1], L.pipFlex[1] * DEG - rf[1]], [L.dipFlex[0] * DEG - rf[2], L.dipFlex[1] * DEG - rf[2]]];
+    // collision proxies from the real skin: per phalanx a subsample of its skin points (bone rest frame) and a capsule radius
+    // (median distance of its skin from the joint-to-joint axis)
+    this.samples = [1, 2, 3].map((k) => { const pts = rig.segmentLoose(sd, f, k, 0.5).pts; const step = Math.max(1, Math.floor(pts.length / 14)); return pts.filter((_, i) => i % step === 0); });
+    this.radius = [1, 2, 3].map((k, j) => {
+      const pts = rig.segmentLoose(sd, f, k, 0.5).pts, len = this.c.lengths[j];
+      const ax = m3.tmulv(this.bones[j].R, this.c.joints[j].dirW);
+      const d = pts.map((q) => { const t = clamp(v3.dot(q, ax), 0, len); return v3.len(v3.sub(q, v3.scale(ax, t))); }).sort((a, b) => a - b);
+      return d.length ? d[Math.floor(d.length / 2)] : 0.007;
+    });
+    this.axisL = [0, 1, 2].map((j) => m3.tmulv(this.bones[j].R, this.c.joints[j].dirW));
+  }
+  // world skin sample points of all three phalanges for an FK result
+  skinPoints(fk) { const out = []; for (let j = 0; j < 3; j++) for (const q of this.samples[j]) out.push(v3.add(fk[j].p, m3.mulv(fk[j].R, q))); return out; }
+  // capsules (joint -> next joint / tip, radius) for an FK result
+  capsules(fk) { return [0, 1, 2].map((j) => ({ a: fk[j].p, b: v3.add(fk[j].p, v3.scale(m3.mulv(fk[j].R, this.axisL[j]), this.c.lengths[j])), r: this.radius[j] })); }
+  // deepest penetration (m, >= 0) of this chain's middle / end phalanx skin into a set of capsules
+  overlap(fk, caps, shrink = 0.0008) {
+    let worst = 0;
+    for (let j = 1; j < 3; j++) for (const q of this.samples[j]) {
+      const p = v3.add(fk[j].p, m3.mulv(fk[j].R, q));
+      for (const c of caps) {
+        const ab = v3.sub(c.b, c.a), t = clamp(v3.dot(v3.sub(p, c.a), ab) / v3.dot(ab, ab), 0, 1);
+        const d = v3.dist(p, v3.madd(c.a, ab, t)) - (c.r - shrink);
+        if (-d > worst) worst = -d;
+      }
+    }
+    return worst;
   }
 
   // anatomical angles (deg) of a parameter vector, for reports

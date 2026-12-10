@@ -165,6 +165,7 @@ export class BowHand {
   // fingers on the grip from a hand transform; Tb = BF -> world (identity for the reference solve)
   solveFingers(Tb, handW, iters, commit, flex = 0) {
     const out = { locals: {}, report: [] };
+    let capsPrev = null;
     for (const name of NAMES) {
       const ch = this.chains[name], g = this.grip[name];
       const gt = this.gripTarget(name);
@@ -197,6 +198,7 @@ export class BowHand {
         }
         for (let j = 0; j < ch.nP; j++) r.push((th[j] - pref[j]) * 0.35);
         if (this.prev?.[name]) for (let j = 0; j < ch.nP; j++) r.push((th[j] - this.prev[name][j]) / (3 * DEG) * (this.proxW ?? 0.05));
+        if (capsPrev && name !== 'thumb' && name !== 'index') r.push(ch.overlap(fk, capsPrev) / 0.003);     // not into the neighbour
         return r;
       };
       const th0 = this.prev?.[name] || pref;
@@ -213,6 +215,7 @@ export class BowHand {
         sol.th = coherentStep(ch, parent, sol.th, this.prev[name], resid, true, 10 * DEG, iters, err);
       }
       const fk = ch.fk(parent, sol.th);
+      if (name !== 'thumb') capsPrev = ch.capsules(fk);
       ch.locals(sol.th).forEach((lr, j) => { out.locals[ch.c.names[j]] = lr; });
       let sp = ch.support(fk[k], seg, v3.neg(nw)), err = v3.dist(sp, tgt) * 1000;
       if (drape) {
@@ -333,11 +336,12 @@ export class BowHand {
   }
   // grip flexibility over the stroke: at the frog the fingers flex, the knuckles rise and the hand turns towards the frog
   // (supination); towards the tip the fingers extend and the hand pronates onto the index. Returns {R, K} in BF.
-  adapt(u, extra = [0, 0, 0, 0, 0, 0]) {
+  // force: contact force (N): the hand pronates onto the index to put weight into the string (cello 2.5, violin 3.5 deg / N)
+  adapt(u, extra = [0, 0, 0, 0, 0, 0], force = 0) {
     const ref = this.reference();
     const f = clamp((0.5 - u) * 2, -1, 1);                  // +1 frog, -1 tip
     const cello = this.kind === 'cello';
-    const pron = (cello ? 7 : 10) * DEG * -f;               // about the stick axis (+x)
+    const pron = (cello ? 7 : 10) * DEG * -f + (cello ? 2.5 : 3.5) * DEG * clamp(force, 0, 4);   // about the stick axis (+x)
     const R = m3.mul(rotv(v3.add([pron, 0, 0], extra.slice(3, 6))), ref.R);
     const up = cello ? [0, 1, 0] : [0, 0, 1];
     const K = v3.add(v3.add(ref.K, v3.scale(up, 0.004 * f)), extra.slice(0, 3));
@@ -383,12 +387,23 @@ export class BowHand {
   // per frame from the table: hand in BF and finger postures interpolated (smooth in u and level), the arm by IK, the fingers
   // refined a few iterations towards the stick with a strong pull to the table's posture (keeps them on one branch).
   // mod: { flex (extra finger flex share), dx: [6] extra hand-in-BF offset } for the bow-change give etc.
+  // mod.TbHand / mod.TbWrist: the bow's transform a little ahead in time (measured leads): the knuckles are placed where the
+  // bow will be, the arm's wrist further ahead, and the fingers on the actual stick absorb the difference (finger and wrist give
+  // at bow changes). mod.force: contact force (pronation).
   solveTable(Tb, u, level, ctx, mod = {}) {
     const { x: x0, th } = this.lookup(u, level);
     const x = mod.dx ? x0.map((v, i) => v + mod.dx[i]) : x0;
-    const a = this.adapt(u, x);
+    const a = this.adapt(u, x, mod.force || 0);
     const hb = this._handBF(a.R, a.K);
-    const Rh = m3.mul(Tb.R, hb.R), W = v3.add(m3.mulv(Tb.R, hb.p), Tb.p);
+    const Th = mod.TbHand || Tb;
+    let Rh = m3.mul(Th.R, hb.R), W = v3.add(m3.mulv(Th.R, hb.p), Th.p);
+    if (mod.TbWrist) {
+      // the wrist leads the knuckles: the forearm end is where the bow's frog will be a little later; the hand turns about the
+      // wrist so the knuckles stay at their own (less advanced) place
+      const Kh = v3.add(m3.mulv(Th.R, a.K), Th.p);
+      const W2 = v3.add(m3.mulv(mod.TbWrist.R, hb.p), mod.TbWrist.p);
+      Rh = m3.mul(m3.between(v3.sub(Kh, W), v3.sub(Kh, W2)), Rh); W = W2;
+    }
     const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, range: 80 * DEG });
     const handW = { R: Rh, p: sol.W };
     // where the arm falls short the fingers keep the table's grip shape (continuously: the pull to it grows with the shortfall)

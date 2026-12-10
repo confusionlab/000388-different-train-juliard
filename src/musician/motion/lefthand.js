@@ -140,7 +140,10 @@ export class LeftHand {
     const freeTop = v3.madd(st.free, st.n, st.radius);
     const hFree = v3.dot(v3.sub(freeTop, st.top), st.n);
     const d = clamp(fs.down, 0, 1);
-    const h = d >= 0.5 ? hFree * (1 - (d - 0.5) * 2) : hFree + (fs.hover ?? 0.01) * smooth(1 - d * 2);
+    // harmonics (touch -> 1): the pad only touches the free string's surface instead of pressing it to the board
+    const touch = clamp(fs.touch ?? 0, 0, 1);
+    const hDown = hFree * (1 - (d - 0.5) * 2);
+    const h = d >= 0.5 ? hDown + (hFree - hDown) * touch : hFree + (fs.hover ?? 0.01) * smooth(1 - d * 2);
     const target = v3.madd(st.top, st.n, h);
     return { target: v3.add(m3.mulv(T.R, target), T.p), n: m3.mulv(T.R, st.n), es: m3.mulv(T.R, st.dir), down: d, stop: st };
   }
@@ -192,6 +195,7 @@ export class LeftHand {
       const fin = this.solveFingers(L, T, handW, this.metaFrom(handW), targets, thumbT, iters, commit);
       const r = [];
       for (const f of fin.report) {
+        r.push((f.pen_mm || 0) / 2, (f.ovl_mm || 0) / 2);     // the hand rises / turns so no phalanx goes into the board or a neighbour
         if (f.finger === 0) { r.push(f.err_mm / (thumbT.w > 0.5 ? 0.5 : 3)); continue; }
         const w = f.down > 0.45 ? 1 / 0.3 : 1 / 4;                  // mm scale: pressing pads 0.3 mm, hovering 4 mm
         r.push(f.err_mm * w);
@@ -266,6 +270,20 @@ export class LeftHand {
     const st = this.style;
     const out = { locals: {}, report: [] };
     const prevF = this.prev?.f;
+    const inst = this.inst;
+    // skin into the fingerboard (IF), soft: the deepest sample point of any phalanx below the board's surface within its width
+    const boardPen = (pts, tol = 0) => {
+      let worst = 0;
+      for (const w of pts) {
+        const q = m3.tmulv(T.R, v3.sub(w, T.p));
+        if (q[1] < inst.fb.end_y || q[1] > inst.fb.nut_y || Math.abs(q[0]) > inst.boardHalfWidth(q[1]) - 0.0005) continue;
+        const pen = inst.boardZ(q[0], q[1]) - q[2] - tol;
+        if (pen > 0.007) continue;                               // deeper than the board: the neck under it (the thumb's place)
+        if (pen > worst) worst = pen;
+      }
+      return worst;
+    };
+    let capsPrev = null;
     this.fingers.forEach((ch, k) => {
       const fs = L.fingers[k];
       const tg = targets[k];
@@ -275,6 +293,7 @@ export class LeftHand {
       const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
       const cosA = Math.cos((90 - st.approach) * DEG);
+      const padTol = tg.down > 0.45 ? 0.0012 : 0;        // a pressing pad's skin is compressed on the board beside the string
       const resid = (fk, th) => {
         const T3 = fk[2];
         const sp = ch.support(T3, ch.seg3, v3.neg(tg.n));
@@ -288,6 +307,9 @@ export class LeftHand {
         r.push(th[1] * 0.4);
         for (const j of [0, 2, 3]) r.push((th[j] - hov[j]) * 0.25 * (1 - tg.down) + (th[j] - hov[j]) * 0.03);
         if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
+        // collisions on the real skin: no phalanx into the board, not into the previous finger
+        r.push(boardPen(ch.skinPoints(fk), padTol) / 0.0015);
+        if (capsPrev) r.push(ch.overlap(fk, capsPrev) / 0.0015);
         return r;
       };
       const th0 = prevF?.[k] || hov;
@@ -301,10 +323,12 @@ export class LeftHand {
           (fk2) => v3.dist(ch.support(fk2[2], ch.seg3, v3.neg(tg.n)), tg.target));
       }
       const fk = ch.fk(parent, sol.th);
+      const ovl = capsPrev ? ch.overlap(fk, capsPrev) : 0;
+      capsPrev = ch.capsules(fk);
       const lr = ch.locals(sol.th);
       ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
       const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
-      out.report.push({ finger: k + 1, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
+      out.report.push({ finger: k + 1, ovl_mm: ovl * 1000, pen_mm: boardPen(ch.skinPoints(fk), padTol) * 1000, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
     });
     // thumb: pad lightly on the neck
     const ch = this.thumb;
@@ -317,6 +341,7 @@ export class LeftHand {
       if (tw > 0 && thumbT.es) r.push(v3.dot(ch.axis3(fk[2]), thumbT.es) * 3 * tw);
       for (let j = 0; j < 5; j++) r.push((th[j] - pref[j]) * 0.08);
       if (this.prev?.t) for (let j = 0; j < 5; j++) r.push((th[j] - this.prev.t[j]) / (3 * DEG) * 0.05);
+      r.push(boardPen(ch.skinPoints(fk)) / 0.0015);
       return r;
     };
     const prevT = this.prev?.t;
@@ -327,7 +352,7 @@ export class LeftHand {
     ch.c.names.forEach((nm, j) => { out.locals[nm] = lr[j]; });
     const fk = ch.fk(handW, sol.th);
     const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
-    out.report.push({ finger: 0, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
+    out.report.push({ finger: 0, pen_mm: boardPen(ch.skinPoints(fk)) * 1000, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
     if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = L.fingers.map((f) => f.down); this._trial = null; }
     else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
     return out;

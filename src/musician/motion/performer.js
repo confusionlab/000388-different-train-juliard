@@ -80,7 +80,8 @@ export class Performer {
     return out;
   }
 
-  frame(S, t) {
+  // stateAt (optional): the state function, for the measured motion leads of the bow arm (bow changes, crossings)
+  frame(S, t, stateAt = null) {
     const rig = this.rig;
     const b = this.base.at(t);
     const locals = { ...b.R };
@@ -223,7 +224,26 @@ export class Performer {
       if (rc.deg > 0) { locals.clavicle_r = rc.lR; pose = rig.fk(locals, localP); shR = pose.p.get('upperarm_r'); }
       report.clavR_deg = rc.deg;
     }
-    const rr = this.bowHand.solveTable(Tb, B.u, B.level, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleR, poleWeight: 0.6 });
+    // measured leads (src/train/procplay_rigs.js PP_KINDS lead, mocap): knuckles before the frog, wrist joint before them, the
+    // elbow's height before a string crossing. The hand / wrist offsets are capped (finger and wrist give is a few millimetres).
+    const LEAD = this.kind === 'cello' ? { hand: 0.025, wrist: 0.055, cross: 0.071 } : { hand: 0.006, wrist: 0.014, cross: 0.017 };
+    const mod = { force: B.force || 0 };
+    let poleUse = poleR;
+    if (stateAt && B.contact > 0 && !process.env.MOTION_NOLEAD) {
+      const ahead = (dt, cap) => {
+        const Bx = stateAt(t + dt).bow;
+        const b2 = this.placer.place({ ...Bx, skew: (Bx.skew || 0) + (report.reachSkew || 0) * DEG }, tipSign);
+        const p2 = v3.add(m3.mulv(T.R, b2.p), T.p), ax = m3.mulv(Tb.R, [1, 0, 0]);
+        const d = v3.scale(ax, v3.dot(v3.sub(p2, Tb.p), ax)), L = v3.len(d);          // along the stick only (fingers roll on it)
+        const k = L > 1e-9 ? cap * Math.tanh(L / cap) / L : 0;
+        return { R: Tb.R, p: v3.madd(Tb.p, d, k), lvl: Bx.level / (this.inst.n - 1) };
+      };
+      const H = ahead(LEAD.hand, 0.005), Wl = ahead(LEAD.wrist, 0.010);
+      mod.TbHand = H; mod.TbWrist = Wl;
+      poleUse = poleFor(stateAt(t + LEAD.cross).bow.level / (this.inst.n - 1));
+      report.lead_mm = { hand: +(v3.dist(H.p, Tb.p) * 1000).toFixed(1), wrist: +(v3.dist(Wl.p, Tb.p) * 1000).toFixed(1) };
+    }
+    const rr = this.bowHand.solveTable(Tb, B.u, B.level, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleUse, poleWeight: 0.6 }, mod);
     Object.assign(locals, rr.locals);
     const solR = rr.sol;
     report.right = { short_mm: solR.short * 1000, wrist_deg: { flex: solR.wrist.flex / DEG, dev: solR.wrist.dev / DEG, twist: solR.wrist.twist / DEG },

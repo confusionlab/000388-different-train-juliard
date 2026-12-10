@@ -78,7 +78,7 @@ let prevQ = {};
 for (let i = 0; i < nF; i++) {
   const t = t0 + i / fps;
   const S = stateFn(t);
-  const fr = P.frame(S, t);
+  const fr = P.frame(S, t, stateFn);
   metrics.add(i, t, S, fr);
   // Unreal locals
   const pose = fr.pose;
