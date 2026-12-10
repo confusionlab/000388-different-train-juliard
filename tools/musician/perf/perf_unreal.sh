@@ -10,6 +10,8 @@
 #           of every SEQ_<Look>_<Camera>) + ue_cloth.py scene (garment caches: CLOTH_TAG set -> the variant cloth/motion/<p>_<bake>
 #           imported by the 'cloth' stage, else the deployed caches)
 #   cloth   ue_cloth.py import,materials of the re-simulated garments (cloth_sim_all.ps1 -Bake <bake> output) into /Game/MH/<p>/cloth_<bake>/
+#   seats   (PLACEMENT=<placement.json>, round 2) ue_perf_seats.py: chair mesh import, players moved to the placement's seats (old actor,
+#           MetaHuman, garments, hat, accessories), chairs for "chair": true, coach cameras + their SEQ keys moved with the players
 #   props   ue_perf_scene.py: instrument / bow (/ endpin) actors keyed from the bake, old players hidden
 #   hands   ue_hands_cam.py with targets from the bake (hand_targets.mjs, the cellist, frames HAND_FRAMES)
 #   check   ue_perf_scene.py MH_PERF_STEP=check (bones vs bake, prop keys vs bake) -> <bake>/ue_scene_check.json
@@ -49,6 +51,11 @@ if has cloth; then
     mh ue_cloth.py -NoLock -Timeout 1800 -Set "MH_PLAYER=$p;MH_CLOTH_DIR=$CLOTH_ROOT/${p}_$NAME;MH_CLOTH_DST=_$NAME;MH_CLOTH_STEPS=import,materials"; st "CLOTH (OK|FAILED)"
   done
 fi
+if has seats; then
+  [ -n "$PLACEMENT" ] || { echo "seats: PLACEMENT not set"; exit 1; }
+  mh ../../musician/perf/ue_perf_seats.py -Cmd -Timeout 900 -Set "MH_SEATS_STEP=chair;MH_SEATS_TO=$PLACEMENT"; st "PERF SEATS (OK|FAILED)"
+  mh ../../musician/perf/ue_perf_seats.py -NoGpu -Timeout 900 -Set "MH_SEATS_STEP=apply;MH_SEATS_TO=$PLACEMENT"; st "PERF SEATS (OK|FAILED)"
+fi
 if has scene; then
   for p in $PLAYERS; do
     mh ue_mh_scene.py -NoLock -Timeout 900 -Set "MH_PLAYER=$p;$(flags $p);DT_SRC=$W/src"; st "SCENE (OK|FAILED)"
@@ -63,7 +70,7 @@ if has props; then
   mh ../../musician/perf/ue_perf_scene.py -NoGpu -Timeout 1800 -Set "MH_PERF_BAKE=$BAKE;MH_PERF_STEP=props;MH_PERF_PLAYERS=${PLAYERS// /,}"; st "PERF SCENE (OK|FAILED)"
 fi
 if has hands; then
-  node "$REPO_W/tools/musician/perf/hand_targets.mjs" $BAKE $BAKE/hands_targets.json --label cello --frames $HAND_FRAMES
+  node "$REPO_W/tools/musician/perf/hand_targets.mjs" $BAKE $BAKE/hands_targets.json --label cello --frames $HAND_FRAMES ${PLACEMENT:+--placement $PLACEMENT}
   mh ue_hands_cam.py -NoLock -Timeout 900 -Set "MH_HANDS=$BAKE/hands_targets.json;MH_HAND_LOOKS=Warm,Noir"; st "HAND|OK|FAILED"
 fi
 if has check; then

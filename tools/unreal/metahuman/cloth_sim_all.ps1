@@ -24,7 +24,7 @@
 # Run it detached for the long chain: Start-Process powershell -ArgumentList "-ExecutionPolicy Bypass -File ... -Bake latest" -WindowStyle Hidden
 param([string]$Player = "cellist", [string]$Builder = "", [string]$Tag = "", [int]$End = -1, [switch]$NoBuild, [switch]$BuildOnly, [string]$Garments = "",
       [string]$Retarget = "", [string]$Blend = "", [string]$GarmentArgs = "",
-      [string]$Bake = "", [string]$Body = "", [int]$Frames = 0, [switch]$Post, [switch]$Import, [string]$QaFrames = "", [string]$Out = "", [switch]$ImportOnly, [switch]$PostOnly)
+      [string]$Bake = "", [string]$Body = "", [int]$Frames = 0, [switch]$Post, [switch]$Import, [string]$QaFrames = "", [string]$Out = "", [switch]$ImportOnly, [switch]$PostOnly, [string]$SkinnedFix = "")
 $here = (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $bl = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe"
 $env:MH_PLAYER = $Player
@@ -128,12 +128,19 @@ foreach ($g in $Garments.Split(",")) {
   $d = if ($g -match "skirt|bodice") { " --depth 0.06" } else { " --depth 0.05" }
   $procs += Start-Process -FilePath $bl -ArgumentList "-b `"$Blend`" -P `"$here/bl_cloth_fix.py`" -- $g --in `"$Tag`" --out `"$fixed`"$d" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logs/fix_$g$fixed.log" -RedirectStandardError "$logs/fix_$g${fixed}_err.log"
 }
+# -SkinnedFix "g_scollar,g_lapels": the skinned pieces out of the instrument / skin as caches (bl_skinned_fix.py, [integration] round 2), in
+# parallel with the garment fixes; the export then plays them (--skinned-cache)
+$skc = ""
+if ($SkinnedFix) {
+  $procs += Start-Process -FilePath $bl -ArgumentList "-b `"$Blend`" -P `"$here/bl_skinned_fix.py`" -- --tag `"$fixed`" --end $End --objects $SkinnedFix" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logs/skfix$fixed.log" -RedirectStandardError "$logs/skfix${fixed}_err.log"
+  $skc = " --skinned-cache $SkinnedFix"
+}
 foreach ($p in $procs) { $p.WaitForExit() }
 Say "fix done -> tag $fixed"
 $n = (Get-Content "$cdir/work/take.json" -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json).n_anim
 if (-not $n) { $n = 1700 }
 if (-not $QaFrames) { $QaFrames = "{0},{1},{2}" -f (60 + [int]($n * 0.15)), (60 + [int]($n * 0.48)), (60 + [int]($n * 0.8)) }
-$x = RunBl "-b `"$Blend`" -P `"$here/bl_cloth_export.py`" -- --tag `"$fixed`" --check 50 --qa `"$($fixed.TrimStart('_'))`" $QaFrames --abc" "export$fixed"
+$x = RunBl "-b `"$Blend`" -P `"$here/bl_cloth_export.py`" -- --tag `"$fixed`" --check 50 --qa `"$($fixed.TrimStart('_'))`" $QaFrames --abc$skc" "export$fixed"
 Say "export exit ${x}: check $cdir/work/check$fixed.json, QA $cdir/qa/$($fixed.TrimStart('_'))_*, Alembic $cdir/abc/"
 if ($Import) { DoImport }
 Say ("CHAIN DONE ({0:N1} min)" -f ((Get-Date) - $t00).TotalMinutes)

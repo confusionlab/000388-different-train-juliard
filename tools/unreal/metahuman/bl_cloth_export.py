@@ -29,9 +29,34 @@ if _ex:                                   # builders other than the cellist's wr
     SOLID_APPLY = _ex.get("solid_apply", []); CHECK = _ex.get("check", SIM)
 sc = bpy.context.scene
 nframes = {}
+# --skinned-cache g_scollar,g_lapels: skinned pieces with a push-out cache from bl_skinned_fix.py (<cache>/<obj><tag>.pc2, written on the
+# piece WITH its export thickness applied): the thickness goes into the base mesh here (same Solidify settings), the Armature is dropped and
+# the cache plays like a simulated garment's ([integration] round 2: collar / lapels out of the violin and the raised shoulder)
+SKINNED_CACHE = [n for n in (A[A.index("--skinned-cache") + 1].split(",") if "--skinned-cache" in A else []) if n]
+
+
+def prep_skinned_cache():
+    global SIM
+    for nm in SKINNED_CACHE:
+        ob = bpy.data.objects.get(nm)
+        if ob is None or not os.path.exists(os.path.join(CACHE, nm + TAG + ".pc2")):
+            log("skinned cache: none for", nm); continue
+        for m in list(ob.modifiers):
+            if m.type == "SOLIDIFY": ob.modifiers.remove(m)
+        if nm in SOLID_APPLY and nm in SOLID:
+            s = ob.modifiers.new("Solidify", "SOLIDIFY"); s.thickness = SOLID[nm]; s.offset = -1.0; s.use_even_offset = False
+            s.use_quality_normals = True; s.thickness_clamp = 1.0
+            with bpy.context.temp_override(object=ob, active_object=ob):
+                bpy.ops.object.modifier_move_to_index(modifier=s.name, index=0)
+                bpy.ops.object.modifier_apply(modifier=s.name)
+        SOLID.pop(nm, None)
+        if nm in SOLID_APPLY: SOLID_APPLY.remove(nm)
+        if nm not in SIM: SIM = SIM + [nm]
+        log("skinned cache:", nm, len(ob.data.vertices), "verts")
 
 
 def assemble():
+    prep_skinned_cache()
     for nm in SIM:
         ob = bpy.data.objects[nm]
         p = os.path.join(CACHE, nm + TAG + ".pc2")
