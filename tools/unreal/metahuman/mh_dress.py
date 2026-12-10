@@ -10,8 +10,11 @@ import unreal
 from mh_common import ROOT, PV, WORK, log
 
 EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-DRESS = json.load(open(f"{WORK}/dress.json")) if os.path.exists(f"{WORK}/dress.json") else {}
-ATTACH = f"{WORK}/hair/hat_attach.json"
+# the cellist: dress.json / hair/hat_attach.json (ue_dress.py); the other players: dress_<p>.json / hair/<p>_hat_attach.json, where the
+# "hat" is any head accessory attached to the face's 'head' socket (viola_right's glasses: bl_glasses.py + ue_accessory.py)
+_DF = f"{WORK}/dress.json" if PV == "cellist" else f"{WORK}/dress_{PV}.json"
+DRESS = json.load(open(_DF)) if os.path.exists(_DF) else {}
+ATTACH = f"{WORK}/hair/hat_attach.json" if PV == "cellist" else f"{WORK}/hair/{PV}_hat_attach.json"
 # head joint of the final head in the reference pose (Blender (x, y, z) m of body/cellist_mh_head.fbx -> Unreal (x, -y, z) cm)
 HEAD_REF_CM = (0.868, 9.985, 132.602)
 
@@ -35,7 +38,7 @@ def _rel_from_ref(face):
     loc = st.translation
     err = ((loc.x - HEAD_REF_CM[0]) ** 2 + (loc.y - HEAD_REF_CM[1]) ** 2 + (loc.z - HEAD_REF_CM[2]) ** 2) ** 0.5
     log("head socket (component space)", loc, "reference head joint", HEAD_REF_CM, "distance cm", round(err, 3))
-    if err > 0.5:
+    if err > 0.5 and PV == "cellist":
         raise RuntimeError("the face is not in its reference pose; cannot measure the hat attachment")
     rel = st.inverse()                         # hat mesh space == component space at the reference pose
     r = rel.rotation.rotator()
@@ -55,7 +58,7 @@ def bp_path(skin="mh", hat=False):
         return f"{ROOT}/built/MHC_{PV}/{skin[3:]}"
     if skin == "clothed":                      # the other players: the carriage variant with the clothed body (ue_dress_stock.py MH_CLOTHED_COPY)
         return f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}_Clothed"
-    return f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}" + ("_Photo" if skin == "photo" else "") + ("_Hat" if hat else "")
+    return f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}" + ("_Photo" if skin == "photo" else "") + ("_Hat" if hat and PV == "cellist" else "")
 
 
 def spawn(skin="mh", loc=unreal.Vector(0, 0, 0), rot=unreal.Rotator(0, 0, 0), hat=False, label=None, static_hat=True):
