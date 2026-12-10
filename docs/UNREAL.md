@@ -544,11 +544,27 @@ keep a backup `MHC_<p>_preDNA`.
 - v24 looked right in Blender, but in Unreal it read as dagger-shaped locks with bare, shaved-looking temples.
 - v30 has broad locks with soft rounded ends and a narrow V at the centre-left part. The temples are covered, the sideburn reaches mid-ear,
   the sides are fuller, and the hair touches the upper ear rim.
-- Its look values (melanin 0.70, redness 0.05) render auburn under path tracing. Next: redness 0.02, Desat 0.25, melanin 0.74.
+- Its look values (melanin 0.70, redness 0.05) rendered auburn under path tracing, and 0.74 / 0.02 / Desat 0.25 was still red. 0.76 / 0
+  / Desat 0.5 gives a neutral dark brown like the source's.
 
 **Results** (SFace of path-traced studio portraits vs the source, y 0/30/60/90, threshold 0.363), round 4 -> round 5:
 violin_right 0.327/0.446/0.382/0.481 -> 0.353/0.449/0.467/0.508; viola_right 0.422/0.466/0.418/0.614 -> 0.415/0.496/0.425/0.633;
 violin_left 0.394/0.388/0.355/0.419 -> 0.355/0.385/0.373/0.414.
+Two of the three (violin_right and viola_right) gained at most angles; violin_left's front fell slightly, as his face still reads wider and
+shorter and his brows heavier than the source's.
+
+**Milestone.** Carriage stills (Warm Default / Aisle / Close at frame 200, path traced) are in `renders5_all` (`compare\carriage_r5_all.jpg`).
+Frame 660 and the Lumen windows 170-230 and 600-690 crash in `GeometryCache.dll` (an index assert from the garment caches); 1300-1360 renders.
+The main project was re-ported (`port_main.py --exclude` anim, `_T`, `_D` and `*preDNA*`; 8/8 scene and garment steps OK). violin_left's final
+hair colour came after the port and reaches the main project with the next port.
+
+**Open**:
+- violin_left: face still wider and shorter than the source; the brows are arched and heavy; no stubble.
+- violin_right: front 0.353, just under the threshold; a pale band under the hairline in his skin map (already there in round 4).
+- Face expressions on the edited faces are not checked on a camera that frames the violins (the Close camera is focused on the cellist).
+- The GeometryCache crash.
+- viola_right's simulated hair smears in the main project's still.
+- Further DNA edits are cheap: re-export, `dna_face_edit.py edit` (incremental on the current DNA), import, assemble.
 
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
