@@ -38,6 +38,7 @@ def log(*a):
 def character(name):
     """BP + body mesh of one of the four characters (handslab.json "characters", else the MetaHuman build layout /Game/MH/built/MHC_<name>)."""
     c = dict(CFG["characters"].get(name, {}))
+    c["name"] = name
     c.setdefault("bp", f"/Game/MH/built/MHC_{name}/BP_MHC_{name}")
     c.setdefault("body_mesh", f"/Game/MH/built/MHC_{name}/Body/SKM_MHC_{name}_BodyMesh")
     return c

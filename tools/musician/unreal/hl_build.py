@@ -16,14 +16,15 @@ import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unreal
 from hl_common import *
+import hl_cams
 
 MAP = CFG["map"]
 ADIR, SDIR, MDIR, MATDIR = "/Game/Musician/Anim", "/Game/Musician/Seq", "/Game/Musician/Instruments/Interim", "/Game/Musician/Materials"
 FPS = unreal.FrameRate(30, 1)
 LIN = unreal.MovieSceneKeyInterpolation.LINEAR
 DISP = unreal.MovieSceneTimeUnit.DISPLAY_RATE
-BONES = ["pelvis", "head", "spine_05", "clavicle_l", "clavicle_r", "hand_l", "hand_r", "index_03_l", "middle_03_l", "ring_03_l",
-         "thumb_03_l", "middle_01_l", "index_02_r", "middle_02_r", "thumb_03_r", "index_03_r", "middle_03_r", "thumb_03_r"]
+BONES = hl_cams.BONES
+CLOSEUPS = ("LeftHand", "LeftHandThumb", "Fingerboard", "BowContact", "BowHand")
 
 
 def material(name, rgb, rough):
@@ -116,9 +117,20 @@ def prop_rot(q):
     return (r.roll, r.pitch, r.yaw)
 
 
-def build_placement(pl, spec, out_dir, report):
-    pc = CFG["placements"][pl]
-    chname = spec.get("character", pc["character"])
+def placement_cfg(pl, spec, index):
+    """handslab.json "placements" entry, else defaults: character = the anim JSON's "player", sets 20 m apart, cameras by instrument"""
+    pc = dict(CFG["placements"].get(pl, {}))
+    pc.setdefault("offset", [6000.0 + 2000.0 * index, 0, 0])
+    if "cams" not in pc:
+        k = spec.get("kind") or pl.split("_")[0]
+        pc["cams"] = "cello" if k == "cello" else "violin"
+    return pc
+
+
+def build_placement(pl, spec, out_dir, report, index=0):
+    pc = placement_cfg(pl, spec, index)
+    adata = json.load(open(spec["anim"]))
+    chname = spec.get("character") or (adata.get("player") if spec.get("character_from_anim") else None) or pc.get("character") or adata.get("player")
     ch = character(chname)
     off = tuple(float(v) for v in pc.get("offset", [0, 0, 0]))
     rep = report[pl] = {"character": chname, "bp": ch["bp"], "anim_json": spec["anim"], "props_json": spec["props"], "offset": off}
@@ -173,54 +185,31 @@ def build_placement(pl, spec, out_dir, report):
     # ---- per-frame data for cameras and the stage
     rng = JOB.get("frames") or [0, n - 1]
     a, b = max(0, int(rng[0])), min(n - 1, int(rng[1]))
-    pad = 20
+    if a > b:
+        log(pl, f"WARNING frames {rng} outside the bake's 0-{n - 1}: rendering all of it")
+        a, b = 0, n - 1
+    pad = 30
     fr = list(range(max(0, a - pad), min(n - 1, b + pad) + 1))
+    if JOB.get("stills"):
+        fr = list(range(max(0, min(JOB["stills"]) - 60), min(n - 1, max(JOB["stills"]) + 60) + 1))
     bones = {f: poser.bones(f, BONES) for f in fr}
     tr = props["props"]
-    mk = props.get("markers", {})
+    bake = hl_cams.Bake(spec["props"], REPO, props=props)
+    rig = hl_cams.CamRig(bake, bones, fr)
+    if bake.motion and bake.spec:
+        bw = bake.bow_track()
+        st_ = bake.stop_track()
+        on = [bw["on"][f] > 0.5 for f in fr]
+        rep["bow_on_string_share"] = round(sum(on) / len(on), 3)
+        rep["bow_on_off_changes"] = sum(1 for x, y in zip(on, on[1:]) if x != y)
+        rep["stop_frames_share"] = round(sum(1 for f in fr if st_["stops"][f]) / len(fr), 3)
+        rep["qa_json"] = bool(bake.qa)
 
     def W(v):
         return add(add(v, off), fix)
 
-    def target(kind, f):
-        B = bones[f]
-        if kind == "fingers_l":
-            return mul(add(add(B["index_03_l"], B["middle_03_l"]), B["ring_03_l"]), 1 / 3)
-        if kind == "thumb_l":
-            return add(mul(B["thumb_03_l"], 0.6), mul(B["middle_01_l"], 0.4))
-        if kind == "frog":
-            return mul(add(add(B["index_02_r"], B["middle_02_r"]), B["thumb_03_r"]), 1 / 3)
-        if kind == "hand_r":
-            return B["hand_r"]
-        if kind == "contact" and "if_to_component" in tr["instrument"] and "bf_to_component" in tr["bow"]:
-            # motion bakes: IF / BF metres -> component cm per frame; string centre line = IF y axis from the bridge (origin) towards
-            # the nut, hair = BF x axis from the hair start over the hair length (markers.bow.hair_end_bf)
-            Mi, Mb = tr["instrument"]["if_to_component"][f], tr["bow"]["bf_to_component"][f]
-            hl = (mk.get("bow", {}).get("hair_end_bf") or [0.62, 0, 0])
-            s0, s1 = mat_pt(Mi, (0, 0, 0)), mat_pt(Mi, (0, 0.6, 0))
-            h0, h1 = mat_pt(Mb, (0, 0, 0)), mat_pt(Mb, hl)
-            pa, pb = closest_between_segments(s0, s1, h0, h1)
-            return mul(add(pa, pb), 0.5)
-        if kind == "contact" and "bridge_top" in mk.get("instrument", {}) and "hair_frog" in mk.get("bow", {}):
-            ip, iq = tr["instrument"]["p"][f], tr["instrument"]["q"][f]
-            bp, bq = tr["bow"]["p"][f], tr["bow"]["q"][f]
-            s0, s1 = xform(ip, iq, mk["instrument"]["bridge_top"]), xform(ip, iq, mk["instrument"]["nut"])
-            h0, h1 = xform(bp, bq, mk["bow"]["hair_frog"]), xform(bp, bq, mk["bow"]["hair_tip"])
-            pa, pb = closest_between_segments(s0, s1, h0, h1)
-            return mul(add(pa, pb), 0.5)
-        if kind == "contact":
-            return target("frog", f)
-        if kind == "chest":
-            return B["spine_05"]
-        return mul(add(B["pelvis"], B["head"]), 0.5)            # body
-
+    Fax, Lax, Uax = rig.F, rig.L, rig.U
     B0 = bones[fr[0]]
-    Lax = unit((B0["clavicle_l"][0] - B0["clavicle_r"][0], B0["clavicle_l"][1] - B0["clavicle_r"][1], 0.0))
-    Fax = unit(cross((0.0, 0.0, 1.0), Lax))
-    hands = mul(add(B0["hand_l"], B0["hand_r"]), 0.5)
-    if dot(Fax, sub(hands, B0["pelvis"])) < 0:
-        Fax = mul(Fax, -1.0)
-    Uax = (0.0, 0.0, 1.0)
     rep["player_frame"] = {"forward": Fax, "left": Lax}
     log(pl, "player frame forward", [round(v, 3) for v in Fax], "left", [round(v, 3) for v in Lax])
 
@@ -248,14 +237,37 @@ def build_placement(pl, spec, out_dir, report):
     mh.set_actor_label(f"{pl}_MH")
     for c in mh.get_components_by_class(unreal.SkeletalMeshComponent):
         c.set_editor_property("bounds_scale", 3.0)
+    extra = []
+    if JOB.get("clothes", True):
+        try:
+            extra += clothes(pl, mh, ch, adata, rep)
+        except Exception:
+            log(pl, "clothes FAILED (render goes on without):\n" + traceback.format_exc())
+            rep["clothes"] = {"error": traceback.format_exc()[-400:]}
     pa = {}
     for p, sm in pmesh.items():
         act = EAS.spawn_actor_from_object(sm, V(*W(tr[p]["p"][0])), unreal.Quat(*tr[p]["q"][0]).rotator())
         act.set_actor_label(f"{pl}_{p}")
         act.static_mesh_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
         pa[p] = act
-    cams = JOB.get("cams") or list(CFG["cameras"][pc["cams"]])
+    if "instrument" in pa and bake.spec and JOB.get("endpin", True):
+        try:
+            extra += endpin(pl, pa["instrument"], bake, props, fr, W, rep)
+        except Exception:
+            log(pl, "endpin FAILED:\n" + traceback.format_exc())
+            rep["endpin"] = {"error": traceback.format_exc()[-400:]}
     cspec = CFG["cameras"][pc["cams"]]
+    cams = [c for c in (JOB.get("cams") or list(cspec)) if c in cspec]
+    if not (bake.motion and bake.spec):          # interim bakes: no IF / BF matrices, no instrument-fixed cameras
+        cams = [c for c in cams if not cspec[c].get("anchor_if") and cspec[c]["target"] != "board_stops"]
+    if JOB.get("stills"):
+        cams = [c for c in cams if c in CLOSEUPS] or [c for c in CLOSEUPS if c in cspec]
+    paths = {}
+    for cn in cams:
+        pos, look = rig.camera(cn, cspec[cn])
+        paths[cn] = ([W(v) for v in pos], [W(v) for v in look])
+        log(pl, "camera", cn, json.dumps(rig.report[cn]))
+    rep["camera_rig"] = rig.report
     for cn in cams:
         cam = EAS.spawn_actor_from_class(unreal.CineCameraActor, V(*C), R(0, 0, 0))
         cam.set_actor_label(f"{pl}_Cam_{cn}")
@@ -270,10 +282,173 @@ def build_placement(pl, spec, out_dir, report):
         fs = cc.get_editor_property("focus_settings")
         fs.set_editor_property("focus_method", unreal.CameraFocusMethod.MANUAL)
         cc.set_editor_property("focus_settings", fs)
-    for a_ in [cyc, seat, mh, *pa.values()]:
+    for a_ in [cyc, seat, mh, *pa.values(), *extra]:
         a_.set_folder_path(f"HandsLab/{pl}")
-    return {"n": n, "anim": anim, "fr": fr, "range": (a, b), "cams": cams, "cspec": cspec, "target": target, "W": W,
-            "frame_off": frame_off, "tr": tr}
+    return {"n": n, "anim": anim, "fr": fr, "range": (a, b), "cams": cams, "cspec": cspec, "paths": paths, "W": W,
+            "frame_off": frame_off, "tr": tr, "anim_actors": [x for x in extra if isinstance(x, unreal.SkeletalMeshActor)]}
+
+
+# ------------------------------------------------------------------------------------------------ interim clothes (-Clothes on)
+GARMENT_HLSL = """
+float3 q = P;
+float4 col = float4(Top, 1);
+if (q.z < Cut.z) col = float4(Bottom, 1);
+if (q.z < Cut.y) col = float4(Shoe, 1);
+if (q.z > Cut.x) col.a = 0;
+// sleeves end at SleeveT of the shoulder -> elbow joint line; forearm and hand stay bare (the wrist is never covered)
+float3 e = EL - SL; float t = dot(q - SL, e) / dot(e, e);
+if (t > SleeveT && t <= 1.0 && length(q - (SL + e * t)) < 11.0) col.a = 0;
+float3 h = WL + (WL - EL) * 0.9; float3 g = h - EL; float u = saturate(dot(q - EL, g) / dot(g, g));
+if (length(q - (EL + g * u)) < 12.0 && dot(q - SL, e) > 0) col.a = 0;
+e = ER - SR; t = dot(q - SR, e) / dot(e, e);
+if (t > SleeveT && t <= 1.0 && length(q - (SR + e * t)) < 11.0) col.a = 0;
+h = WR + (WR - ER) * 0.9; g = h - ER; u = saturate(dot(q - ER, g) / dot(g, g));
+if (length(q - (ER + g * u)) < 12.0 && dot(q - SR, e) > 0) col.a = 0;
+return col;
+"""
+
+
+def garment_material():
+    """M_HL_Garment: masked, worn over the body as a second copy of the body mesh pushed out along the normal (Inflate cm); the
+    regions come from the PRE-SKINNED (bind pose) position, so the hems follow the skeleton exactly: top above the waist with sleeves
+    ending at SleeveT of the upper arm, trousers below, dark shoes below the ankle, nothing above the neckline or on forearms / hands."""
+    p = f"{MATDIR}/M_HL_Garment"
+    if EAL.does_asset_exist(p) and not JOB.get("rebuild_garment_material"):
+        return unreal.load_asset(p)
+    delete(p)
+    m = TOOLS.create_asset("M_HL_Garment", MATDIR, unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED)
+    m.set_editor_property("used_with_skeletal_mesh", True)
+    pre = MEL.create_material_expression(m, unreal.MaterialExpressionPreSkinnedPosition, -1400, 0)
+    vi = MEL.create_material_expression(m, unreal.MaterialExpressionVertexInterpolator, -1200, 0)
+    MEL.connect_material_expressions(pre, "", vi, "VS")
+    cu = MEL.create_material_expression(m, unreal.MaterialExpressionCustom, -700, 0)
+    cu.set_editor_property("code", GARMENT_HLSL)
+    cu.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT4)
+    names = ["P", "SL", "EL", "WL", "SR", "ER", "WR", "Cut", "SleeveT", "Top", "Bottom", "Shoe"]
+    ins = []
+    for nm in names:
+        ci = unreal.CustomInput()
+        ci.set_editor_property("input_name", nm)
+        ins.append(ci)
+    cu.set_editor_property("inputs", ins)
+    MEL.connect_material_expressions(vi, "", cu, "P")
+    y = 200
+    defaults = {"SL": (20, 0, 140), "EL": (40, 0, 115), "WL": (55, 0, 95), "SR": (-20, 0, 140), "ER": (-40, 0, 115), "WR": (-55, 0, 95),
+                "Cut": (140, 8, 100), "Top": (0.085, 0.09, 0.105), "Bottom": (0.03, 0.03, 0.035), "Shoe": (0.012, 0.012, 0.012)}
+    for nm, v in defaults.items():
+        e = MEL.create_material_expression(m, unreal.MaterialExpressionVectorParameter, -1100, y)
+        e.set_editor_property("parameter_name", nm)
+        e.set_editor_property("default_value", unreal.LinearColor(v[0], v[1], v[2], 1))
+        MEL.connect_material_expressions(e, "", cu, nm)
+        y += 120
+    st = MEL.create_material_expression(m, unreal.MaterialExpressionScalarParameter, -1100, y)
+    st.set_editor_property("parameter_name", "SleeveT")
+    st.set_editor_property("default_value", 0.62)
+    MEL.connect_material_expressions(st, "", cu, "SleeveT")
+    rgb = MEL.create_material_expression(m, unreal.MaterialExpressionComponentMask, -300, 0)
+    for k, v in (("r", True), ("g", True), ("b", True), ("a", False)):
+        rgb.set_editor_property(k, v)
+    MEL.connect_material_expressions(cu, "", rgb, "")
+    MEL.connect_material_property(rgb, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    al = MEL.create_material_expression(m, unreal.MaterialExpressionComponentMask, -300, 200)
+    for k, v in (("r", False), ("g", False), ("b", False), ("a", True)):
+        al.set_editor_property(k, v)
+    MEL.connect_material_expressions(cu, "", al, "")
+    MEL.connect_material_property(al, "", unreal.MaterialProperty.MP_OPACITY_MASK)
+    ro = MEL.create_material_expression(m, unreal.MaterialExpressionConstant, -300, 400)
+    ro.set_editor_property("r", 0.82)
+    MEL.connect_material_property(ro, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    nw = MEL.create_material_expression(m, unreal.MaterialExpressionVertexNormalWS, -600, 600)
+    inf = MEL.create_material_expression(m, unreal.MaterialExpressionScalarParameter, -600, 750)
+    inf.set_editor_property("parameter_name", "Inflate")
+    inf.set_editor_property("default_value", 0.6)
+    mu = MEL.create_material_expression(m, unreal.MaterialExpressionMultiply, -300, 650)
+    MEL.connect_material_expressions(nw, "", mu, "A")
+    MEL.connect_material_expressions(inf, "", mu, "B")
+    MEL.connect_material_property(mu, "", unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    MEL.recompile_material(m)
+    EAL.save_asset(p)
+    return m
+
+
+def clothes(pl, mh, ch, adata, rep):
+    """a second copy of the character's body mesh on its own SkeletalMeshActor, playing the same AnimSequence (keyed in the sequence),
+    wearing M_HL_Garment with the hem positions taken from the anim JSON's "rest" (component-space bind pose of that body)"""
+    rest = adata.get("rest")
+    if not rest:
+        rep["clothes"] = {"skipped": "anim JSON has no rest block"}
+        return []
+    mesh = unreal.load_asset(ch["body_mesh"])
+    base = garment_material()
+    mi_path = f"{MATDIR}/MI_HL_Garment_{ch['name'] if 'name' in ch else pl}"
+    delete(mi_path)
+    mi = TOOLS.create_asset(mi_path.rsplit("/", 1)[1], MATDIR, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    MEL.set_material_instance_parent(mi, base)
+    P = {k: tuple(v["p"]) for k, v in rest.items()}
+    vec = {"SL": P["upperarm_l"], "EL": P["lowerarm_l"], "WL": P["hand_l"], "SR": P["upperarm_r"], "ER": P["lowerarm_r"], "WR": P["hand_r"],
+           "Cut": (P["neck_01"][2] - 2.0, P["foot_l"][2] + 1.5, P["pelvis"][2] + 7.0)}
+    for k, v in vec.items():
+        MEL.set_material_instance_vector_parameter_value(mi, k, unreal.LinearColor(v[0], v[1], v[2], 1))
+    MEL.set_material_instance_scalar_parameter_value(mi, "SleeveT", float(JOB.get("sleeve", 0.62)))
+    MEL.set_material_instance_scalar_parameter_value(mi, "Inflate", float(JOB.get("garment_inflate", 0.6)))
+    EAL.save_asset(mi_path)
+    body = next(c for c in mh.get_components_by_class(unreal.SkeletalMeshComponent) if c.get_name() == "Body")
+    t = body.get_world_transform()
+    act = EAS.spawn_actor_from_class(unreal.SkeletalMeshActor, t.translation, t.rotation.rotator())
+    act.set_actor_label(f"{pl}_Garment")
+    sk = act.skeletal_mesh_component
+    try:
+        sk.set_skeletal_mesh_asset(mesh)
+    except Exception:
+        sk.set_skeletal_mesh(mesh)
+    for i in range(len(mesh.materials)):
+        sk.set_material(i, mi)
+    sk.set_editor_property("bounds_scale", 3.0)
+    try:
+        sk.set_forced_lod(1)
+    except Exception:
+        pass
+    sk.set_editor_property("cast_shadow", True)
+    rep["clothes"] = {"actor": act.get_actor_label(), "mesh": ch["body_mesh"], "mi": mi_path, "slots": len(mesh.materials),
+                      "hems_cm": {k: [round(x, 2) for x in v] for k, v in vec.items()}, "sleeve_t": float(JOB.get("sleeve", 0.62))}
+    log(pl, "clothes", rep["clothes"])
+    return [act]
+
+
+# ------------------------------------------------------------------------------------------------ cello endpin part
+def endpin(pl, inst_actor, bake, props, fr, W, rep):
+    """[instrument]'s separate SM_CelloEndpin (spec body.endpin_part), attached to the cello actor at props.hold.endpin_length_m"""
+    ep = bake.spec.get("body", {}).get("endpin_part")
+    L = (props.get("hold") or {}).get("endpin_length_m")
+    if not ep or L is None:
+        rep["endpin"] = {"skipped": "no endpin_part in the spec" if not ep else "no props.hold.endpin_length_m"}
+        return []
+    sm = unreal.load_asset(ep["static_mesh"]) if EAL.does_asset_exist(ep["static_mesh"]) else None
+    cello = inst_actor.static_mesh_component.static_mesh
+    bmax_y = mesh_bounds(cello)[1][1]
+    u = ep["unreal"]
+    rel = add(tuple(u["u_button"]), mul(tuple(u["u_axis"]), float(L) * 100.0))
+    # the floor check: endpin tip in component space per frame (IF tip = button + axis * L)
+    tip_if = add(tuple(ep["button"]), mul(tuple(ep["axis"]), float(L)))
+    zs = [W(mat_pt(bake.Mi[f], tip_if))[2] for f in fr] if bake.Mi else []
+    info = {"asset": ep["static_mesh"], "length_m": L, "relative_cm": [round(v, 3) for v in rel],
+            "tip_z_cm": [round(min(zs), 2), round(max(zs), 2)] if zs else None, "sm_cello_bounds_max_y": round(bmax_y, 2)}
+    if bmax_y > float(u["u_button"][1]) + 5.0:
+        info["warning"] = "SM_Cello still carries its own endpin (bounds reach past the end button): not re-imported by [instrument] yet"
+    if sm is None:
+        info["skipped"] = "asset missing"
+        rep["endpin"] = info
+        log(pl, "endpin", info)
+        return []
+    a = EAS.spawn_actor_from_object(sm, inst_actor.get_actor_location(), inst_actor.get_actor_rotation())
+    a.set_actor_label(f"{pl}_endpin")
+    a.static_mesh_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+    a.attach_to_actor(inst_actor, "", unreal.AttachmentRule.KEEP_WORLD, unreal.AttachmentRule.KEEP_WORLD, unreal.AttachmentRule.KEEP_WORLD, False)
+    a.root_component.set_relative_location_and_rotation(V(*rel), R(0, 0, 0), False, False)
+    rep["endpin"] = info
+    log(pl, "endpin", info)
+    return [a]
 
 
 def build_sequences(pl, st, score, report):
@@ -311,23 +486,26 @@ def build_sequences(pl, st, score, report):
             vals.append((f, st["W"](d["p"][f]), r))
         key_transform(b, n, vals)
     log(pl, "props keyed", list(st["tr"]), n, "frames")
-    # cameras: smoothed targets over the camera range, one key per frame
+    # garment copy of the body: the same AnimSequence on its own track
+    for ga in st.get("anim_actors", []):
+        gb = seq.add_possessable(ga)
+        gt = gb.add_track(unreal.MovieSceneSkeletalAnimationTrack)
+        gs = gt.add_section()
+        gs.set_range(0, n)
+        gp = gs.get_editor_property("params")
+        gp.set_editor_property("animation", st["anim"])
+        gs.set_editor_property("params", gp)
+    # cameras: paths from hl_cams (critically damped, zero lag), one key per frame
     fr = st["fr"]
     cam_b = {}
     for cn in st["cams"]:
         cs = st["cspec"][cn]
-        raw = [st["W"](st["target"](cs["target"], f)) for f in fr]
-        if int(cs.get("smooth", 0)) == 0:
-            m = tuple(sum(v[i] for v in raw) / len(raw) for i in range(3))
-            tg = [m] * len(raw)
-        else:
-            tg = smooth(raw, int(cs["smooth"]))
+        pos_l, look_l = st["paths"][cn]
         cam = lab[f"{pl}_Cam_{cn}"]
         b = seq.add_possessable(cam)
         cam_b[cn] = b
         prev, vals, foc = None, [], []
-        for f, t_ in zip(fr, tg):
-            pos = add(t_, st["frame_off"](cs["offset"]))
+        for f, pos, t_ in zip(fr, pos_l, look_l):
             rot = unreal.MathLibrary.find_look_at_rotation(V(*pos), V(*t_))
             r = unwind(prev, (rot.roll, rot.pitch, rot.yaw))
             prev = r
@@ -378,21 +556,28 @@ try:
     clear_level()
     globals_()
     states = {}
-    for pl, spec in JOB["placements"].items():
-        states[pl] = build_placement(pl, spec, out, report)
+    for i, (pl, spec) in enumerate(JOB["placements"].items()):
+        states[pl] = build_placement(pl, spec, out, report, i)
     LES.save_current_level()
     jobs = []
     for pl, st in states.items():
         seqs = build_sequences(pl, st, score, report)
         a, b = st["range"]
         for cn, s in seqs.items():
-            jobs.append({"name": f"{pl}_{cn}", "sequence": s, "map": MAP, "out": f"{out}/png/{pl}_{cn}", "frames": (a, b + 1)})
+            if JOB.get("stills"):
+                for f in JOB["stills"]:
+                    if 0 <= f < st["n"]:
+                        jobs.append({"name": f"{pl}_{cn}_f{f}", "sequence": s, "map": MAP, "out": f"{out}/stills/{pl}_{cn}", "frames": (f, f + 1),
+                                     "spatial": int(JOB.get("spp", 256)), "file": "{sequence_name}.{frame_number}"})
+            else:
+                jobs.append({"name": f"{pl}_{cn}", "sequence": s, "map": MAP, "out": f"{out}/png/{pl}_{cn}", "frames": (a, b + 1)})
     LES.save_current_level()
     res = [int(v) for v in JOB.get("res", "1280x720").split("x")]
-    q = write_queue(jobs, JOB.get("quality", "final"), res, temporal=JOB.get("temporal"), warmup=int(JOB.get("warmup", 32)))
+    q = write_queue(jobs, JOB.get("quality", "final"), res, temporal=JOB.get("temporal"), warmup=int(JOB.get("warmup", 8 if JOB.get("stills") else 32)))
     report["queue"] = q
     report["render_jobs"] = jobs
-    json.dump(report, open(f"{out}/build.json", "w"), indent=1, default=str)
+    # stills runs keep the clip build's report (build.json) and write their own
+    json.dump(report, open(f"{out}/{'build_stills.json' if JOB.get('stills') else 'build.json'}", "w"), indent=1, default=str)
     log("HL BUILD OK", q, len(jobs), "jobs")
 except Exception:
     log("HL BUILD FAILED\n" + traceback.format_exc())
