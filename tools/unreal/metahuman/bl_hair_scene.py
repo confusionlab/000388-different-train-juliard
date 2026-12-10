@@ -31,6 +31,10 @@ def load_head(albedo=True):
             col = np.load(f"{TMP}/head_col.npy")
         else:      # source colours on the head; the haired scalp toned down (undercoat via 'cover' = hair mask)
             gz = np.load(f"{TMP}/geo.npz"); col = np.concatenate([gz["head_col"], np.zeros((len(gz["head_col"]), 1), np.float32)], 1)
+            if os.environ.get("HAIR_QA_PLAINSKIN"):    # QA: the source's painted hair would hide bare scalp; use one skin tone (median of the face)
+                hc = gz["head_col"]; hv_ = gz["head_v"]; e_ = (gz["j_leye"] + gz["j_reye"]) / 2
+                face = (hv_[:, 1] < e_[1] + 0.02) & (hv_[:, 2] < e_[2] - 0.01) & (hv_[:, 2] > e_[2] - 0.08)
+                col[:, :3] = np.median(hc[face], 0)
             if os.path.exists(f"{TMP}/cover.npy"):
                 col[:, 3] = np.load(f"{TMP}/cover.npy")
         if len(col) != len(head.data.vertices):

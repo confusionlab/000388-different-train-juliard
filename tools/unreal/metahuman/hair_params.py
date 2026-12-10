@@ -106,26 +106,27 @@ STYLES = {
                 "full back to the nape with soft tapered ends, soft volume on top",
         "MASK_LUM": 0.42, "MASK_SMOOTH": 6, "HAIRLINE": (0.30, 0.62), "AZ_CENTRE_Y": 0.09,
         # roots: scalp above this line (and dark in the source's nearest colour, holes filled ROOT_FILL above the line)
-        "ROOT_Z": [(0, 0.080), (20, 0.076), (32, 0.066), (42, 0.050), (48, 0.030), (52, -0.005), (58, -0.020), (61.5, 0.035),
+        "ROOT_Z": [(0, 0.080), (20, 0.076), (32, 0.066), (40, 0.052), (44, 0.025), (48, -0.008), (52, -0.020), (62, -0.022), (65, 0.032),
                    (120, 0.035), (128, -0.020), (145, -0.072), (165, -0.088), (180, -0.092)],
-        "ROOT_FILL": 0.012,
+        "ROOT_FILL": 0.004,
         # strand ends: a strand stops when it drops below this line (fringe tips, over the ears, nape); END_TAPER = per-guide jitter (m)
-        "END_Z": [(0, 0.062), (8, 0.058), (16, 0.046), (26, 0.033), (36, 0.026), (44, 0.020), (49, 0.010), (53, -0.024), (59, -0.026),
-                  (63, 0.000), (100, 0.004), (112, 0.012), (120, 0.002), (130, -0.025), (142, -0.065), (155, -0.090), (168, -0.102), (180, -0.106)],
+        "END_Z": [(0, 0.044), (8, 0.039), (14, 0.025), (20, 0.016), (27, 0.012), (34, 0.010), (40, 0.008), (46, 0.004), (51, -0.018), (60, -0.022),
+                  (64, -0.006), (70, 0.000), (100, 0.004), (112, 0.012), (120, 0.002), (130, -0.025), (142, -0.068), (152, -0.094),
+                  (165, -0.110), (180, -0.116)],
         "TUCK": (0.35, 0.045, 135),   # envelope factor at the cut line, rising to 1 over this height above it, only where |azimuth| < this
         "END_ASYM": 0.0,          # + lowers the fringe on the sweep side (his right, -X) by this at the front, fading to 0 at 90 deg
-        "END_TAPER": (-0.010, 0.008), "MIN_LEN": 0.012, "MAX_LEN": 0.26, "STEP": 0.003,
+        "END_TAPER": (-0.016, 0.010), "MIN_LEN": 0.012, "MAX_LEN": 0.26, "STEP": 0.003,
         # combing: away from the whorl (crown) horizontally, split at the part (his left of the mid plane), swept to his right in front
-        "WHORL": (0.012, 0.135), "PART_X": 0.010, "PART_PUSH": 0.45, "PART_FALLOFF": 0.015, "SWEEP": 0.25, "FWD": 0.8, "PART_FRONT": 0.15, "PART_Y": (0.03, 0.08),
+        "WHORL": (0.012, 0.135), "PART_X": 0.010, "PART_PUSH": 0.45, "PART_FALLOFF": 0.015, "SWEEP": 0.25, "FWD": 0.8, "TEMPLE_X": (0.056, 0.072), "TEMPLE_ZTOP": 0.065, "TEMPLE_BACK": 2.0, "TEMPLE_DOWN": 0.4, "PART_FRONT": 0.15, "PART_Y": (0.03, 0.08),
         "K_FLOW": 0.20, "G_BASE": 0.02, "G_LEN": 1.6, "LIFT_DEG": (55, 72),   # lift from the normal at the root: top / sides+back
         # envelope: strands stay below shell * ENV_SCALE + ENV_PAD (the source's outer surface), layer per guide
-        "ENV_SCALE": 1.05, "ENV_FRONT": 1.40, "FRONT_ZONE": (0.02, 0.07), "LIFT_FRONT_DEG": 35, "FLOOR": (0.25, 0.55), "ENV_PAD": 0.006, "LAYER": (0.45, 1.0), "CLEAR": 0.0008,
+        "ENV_SCALE": 1.05, "ENV_FRONT": 1.40, "FRONT_ZONE": (0.02, 0.07), "LIFT_FRONT_DEG": 22, "FLOOR": (0.25, 0.55), "FLOOR_TOP": 0.55, "TOP_ADD": 0.007, "TEMPLE_ENV": 0.5, "TOP_Z": (0.07, 0.13), "ENV_PAD": 0.006, "LAYER": (0.45, 1.0), "CLEAR": 0.0008,
         "N_GUIDES": 5000, "N_HAIR": 100000, "N_STRAY": 1500, "CV": 18,
-        "CLUMP_TIP": (0.35, 0.65), "CLUMP_FRONT": 0.9, "CLUMP_EXP_FRONT": 2.2, "CLUMP_KEEP_FRONT": 0.12, "N_LOCKS": 90, "LOCK_STRENGTH": (0.55, 0.95), "LOCK_EXP": 2.0, "LOCK_TRIM": (0.80, 1.0), "N_CLUMPS": 900, "TRIM": (0.80, 1.0),
+        "CLUMP_TIP": (0.35, 0.65), "CLUMP_FRONT": 0.5, "CLUMP_EXP_FRONT": 1.6, "CLUMP_KEEP_FRONT": 0.3, "N_LOCKS": 60, "LOCK_STRENGTH": (0.1, 0.4), "LOCK_EXP": 1.5, "LOCK_TRIM": (0.9, 1.0), "CURL_OUT": 0.008, "LOCK_KEEP": 0.35, "N_CLUMPS": 900, "TRIM": (0.88, 1.0), "FRINGE_TRIM": (0.80, 1.0),
         "WAVE_A": (0.0008, 0.0022), "WAVE_LAMBDA": (0.05, 0.09), "FRIZZ": 0.00025,
         "W_ROOT": 0.0070, "W_TIP": 0.0025,
-        "QA_MELANIN": 0.80, "QA_REDNESS": 0.10,
-        "UE_HAIR": {"hairMelanin": 0.80, "hairRedness": 0.05, "HairRoughness": 0.36, "RoughnessOverall": 0.5,
-                    "MelaninVariationFine": 0.35, "MelaninVariationRough": 0.25, "Desat": 0.15},
+        "QA_MELANIN": 0.72, "QA_REDNESS": 0.05,
+        "UE_HAIR": {"hairMelanin": 0.70, "hairRedness": 0.0, "HairRoughness": 0.36, "RoughnessOverall": 0.5,
+                    "MelaninVariationFine": 0.35, "MelaninVariationRough": 0.25, "Desat": 0.25},
     },
 }

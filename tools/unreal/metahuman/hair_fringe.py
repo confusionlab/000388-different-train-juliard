@@ -126,7 +126,11 @@ def flow(P, nrm):
     q = np.zeros_like(P); q[:, 0] = P[:, 0] - WH[0]; q[:, 1] = P[:, 1] - WH[1]
     r = np.linalg.norm(q[:, :2], axis=1, keepdims=True)
     f = q / np.maximum(r, 0.02)                                 # away from the whorl, fading near it
-    front = sstep(-(P[:, 1] - WH[1]), 0.0, 0.05)               # in front of the whorl
+    front0 = sstep(-(P[:, 1] - WH[1]), 0.0, 0.05)              # in front of the whorl
+    lat = sstep(np.abs(P[:, 0] - EYE[0]), *ST["TEMPLE_X"]) * sstep(EYE[2] + ST["TEMPLE_ZTOP"] - P[:, 2], -0.01, 0.01)
+    front = front0 * (1 - lat)                                  # temples / sideburns: not the fringe's forward combing
+    f[:, 1] += front0 * lat * ST["TEMPLE_BACK"]                 # temples: back and down (over the ear top)
+    f[:, 2] -= front0 * lat * ST["TEMPLE_DOWN"]
     dx = P[:, 0] - XP
     f[:, 0] += front * np.sign(dx) * ST["PART_PUSH"] * np.exp(-np.abs(dx) / ST["PART_FALLOFF"])         * (ST["PART_FRONT"] + (1 - ST["PART_FRONT"]) * sstep(P[:, 1] - EYE[1], ST["PART_Y"][0], ST["PART_Y"][1]))   # weaker at the hairline
     f[:, 1] -= front * ST["FWD"] * sstep(-(P[:, 1] - (EYE[1] + 0.07)), -0.03, 0.02)    # front: combed forward over the forehead
@@ -154,16 +158,18 @@ def grow(P0, n0, layer, taper):
         pa = p[a] + d[a] * ST["STEP"]
         c, t, sd, nn = SKIN.closest(pa)
         frs = sstep(-(c[:, 1] - EYE[1]), -ST["FRONT_ZONE"][1], -ST["FRONT_ZONE"][0])
-        H = SKIN.interp(sh, c, t) * (ST["ENV_SCALE"] + (ST["ENV_FRONT"] - ST["ENV_SCALE"]) * frs) + ST["ENV_PAD"]
+        topz = sstep(c[:, 2] - EYE[2], ST["TOP_Z"][0], ST["TOP_Z"][1])
+        H = SKIN.interp(sh, c, t) * (ST["ENV_SCALE"] + (ST["ENV_FRONT"] - ST["ENV_SCALE"]) * frs) + ST["ENV_PAD"] + ST["TOP_ADD"] * topz
         ez = end_z(pa)
         tuck = 1 - (1 - ST["TUCK"][0]) * (1 - sstep(pa[:, 2] - ez, 0.0, ST["TUCK"][1])) * (np.abs(az(pa)) < ST["TUCK"][2])
-        env = np.maximum(H * layer[a] * tuck, ST["CLEAR"] * 3)                # ends tuck in towards the skin above the cut line
+        latp = sstep(np.abs(pa[:, 0] - EYE[0]), *ST["TEMPLE_X"]) * sstep(EYE[2] + ST["TEMPLE_ZTOP"] - pa[:, 2], -0.01, 0.01) * (pa[:, 1] < EYE[1] + 0.07)
+        env = np.maximum(H * layer[a] * tuck * (1 - (1 - ST.get("TEMPLE_ENV", 1.0)) * latp), ST["CLEAR"] * 3)   # temples / sideburns lie flatter                # ends tuck in towards the skin above the cut line
         over = sd > env
         fl = flow(c, nn)
         kg = ST["G_BASE"] + ST["G_LEN"] * s
         dn = d[a] + ST["K_FLOW"] * fl + kg * down
         dn[over] -= 0.6 * nn[over]
-        floor = env * (ST["FLOOR"][0] + (ST["FLOOR"][1] - ST["FLOOR"][0]) * frs)      # keep some volume: not below this height
+        floor = env * np.maximum(ST["FLOOR"][0] + (ST["FLOOR"][1] - ST["FLOOR"][0]) * frs, ST["FLOOR_TOP"] * topz)      # keep some volume: not below this height
         low = (sd < ST["CLEAR"] * 2.5) | (sd < floor)
         dn[low] += 0.6 * nn[low]
         under = sd < floor
@@ -260,6 +266,8 @@ if __name__ == "__main__":
     C = C * (1 - cl) + (Cc + (C[:, :1] - Cc[:, :1]) * np.where(cfront, ST["CLUMP_KEEP_FRONT"], 0.35)[:, None, None]) * cl
     C[:, 0] = CP
     trim = rng.uniform(*ST["TRIM"], n)
+    if "FRINGE_TRIM" in ST:                                                  # wispy, uneven fringe tips
+        trim[cfront] = rng.uniform(*ST["FRINGE_TRIM"], int(cfront.sum()))
     # fringe locks: fringe children gather by TIP position onto a few fringe guides near the tip (pointed locks with gaps between them)
     fi = np.where(cfront)[0]; gF = np.where(gfr)[0]
     if len(fi) and len(gF) > ST["N_LOCKS"]:
@@ -267,7 +275,7 @@ if __name__ == "__main__":
         _, ol = cKDTree(G[lk, -1]).query(C[fi, -1])
         Lk = G[lk][ol]
         st_ = rng.uniform(*ST["LOCK_STRENGTH"], len(fi))[:, None, None] * u ** ST["LOCK_EXP"]
-        C[fi] = C[fi] * (1 - st_) + (Lk + (C[fi, :1] - Lk[:, :1]) * 0.08) * st_
+        C[fi] = C[fi] * (1 - st_) + (Lk + (C[fi, :1] - Lk[:, :1]) * ST.get("LOCK_KEEP", 0.08)) * st_
         C[fi, 0] = CP[fi]
         trim[fi] *= rng.uniform(*ST["LOCK_TRIM"], ST["N_LOCKS"])[ol]                  # jagged lock lengths
     C = resample(C, KC, trim)
@@ -277,6 +285,11 @@ if __name__ == "__main__":
     amp = rng.uniform(*ST["WAVE_A"], nc)[own]; lam = rng.uniform(*ST["WAVE_LAMBDA"], nc)[own]; ph = rng.uniform(0, 6.3, nc)[own] + rng.normal(0, 0.3, n)
     C = C + (amp[:, None] * sstep(s, 0.01, 0.05))[..., None] * np.sin(2 * np.pi * s / lam[:, None] + ph[:, None])[..., None] * N1
     C += rng.normal(0, ST["FRIZZ"], C.shape) * u
+    if ST.get("CURL_OUT"):                                                   # fringe tips turn outward (curtain), more towards the temples
+        dxc = C[:, -1, 0] - XP
+        wo = cfront * sstep(np.abs(dxc), 0.01, 0.05) * rng.uniform(0.4, 1.2, n)
+        diro = unit(np.stack([np.sign(dxc), -0.35 * np.ones(n), 0.25 * np.ones(n)], 1))
+        C += (ST["CURL_OUT"] * wo)[:, None, None] * sstep(u, 0.55, 1.0) ** 1.5 * diro[:, None, :]
     C = push_out(C, ST["CLEAR"] * 0.75)
     C[:, 0] = CP
     log("children", n)

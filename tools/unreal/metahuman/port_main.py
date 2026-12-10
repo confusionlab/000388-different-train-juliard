@@ -1,6 +1,7 @@
 """Task 6 (port the MetaHuman cellist into the MAIN project), step 2 - plain Python, no Unreal running on either project.
     python port_main.py [--deps T:/unreal/metahuman/port/port_packages.json] [--backup T:/unreal/backup_main_pre_metahuman] [--dry]
 * backs up the main project's Content/DT, the .uproject and Config/DefaultEngine.ini (once; an existing backup is kept);
+* --exclude <pattern>: packages left out (kept as they are in the main project);
 * copies every package of the dependency closure (ue_port_deps.py, run in the MetaHuman project) from DifferentTrains_MH/Content to
   DifferentTrains/Content under the SAME /Game path (/Game/MH/...), i.e. what the editor's Migrate does, keeping references intact;
   packages under /Game/DT are never copied (the main project has its own build of them);
@@ -9,7 +10,7 @@
 * adds [GeometryCacheStreamerSettings] (garment caches streamed ahead) to the main DefaultEngine.ini if missing;
 * installs Content/Python/init_unreal.py (the runtime-probe loader; inert unless MH_RT + MH_RT_HOOK are set in a -game run).
 Writes <work>/port/port_main.json (files, bytes)."""
-import argparse, json, os, shutil, sys
+import argparse, fnmatch, json, os, shutil, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MHC = json.load(open(os.path.join(HERE, "mh_config.json")))
@@ -18,6 +19,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--deps", default=MHC["work"] + "/port/port_packages.json")
 ap.add_argument("--backup", default="T:/unreal/backup_main_pre_metahuman")
 ap.add_argument("--dry", action="store_true")
+ap.add_argument("--exclude", action="append", default=[], help="fnmatch pattern of /Game packages NOT to copy, e.g. '/Game/MH/*/anim/*' "
+                "(round 4: the MH project's A_<p>_body are the musician-engine carriage bake; the main project keeps its procplay ones)")
 a = ap.parse_args()
 src_proj, dst_proj = MHC["project"], DTC["project"]
 SRC, DST = os.path.join(os.path.dirname(src_proj), "Content"), os.path.join(os.path.dirname(dst_proj), "Content")
@@ -34,7 +37,7 @@ if not a.dry and not os.path.exists(a.backup):
 deps = json.load(open(a.deps))
 files, nbytes, missing, skipped = [], 0, [], []
 for pkg in deps["packages"]:
-    if pkg.startswith("/Game/DT/"):
+    if pkg.startswith("/Game/DT/") or any(fnmatch.fnmatch(pkg, x) for x in a.exclude):
         skipped.append(pkg); continue
     rel = pkg[len("/Game/"):].replace("/", os.sep)
     found = False

@@ -54,6 +54,58 @@ def groom_setup(g):
     return len(out)
 
 
+def hair_sim(g, c, prm):
+    """round 4 (viola_right's long hair resting on the shoulders when seated): Niagara strand simulation on the groups in prm["groups"]
+    (others stay rigid, e.g. the bangs), generated guides, gravity preloading (keeps the groomed shape at rest), collisions with the
+    Body's physics asset (set on the groom component). look/<p>_look.json "hair_sim": {groups, guide_density, preload, bend, damping,
+    drag, radius, friction, substeps, iterations}."""
+    phys = list(g.get_editor_property("hair_groups_physics"))
+    interp = list(g.get_editor_property("hair_groups_interpolation"))
+    groups = prm.get("groups", list(range(len(phys))))
+    for i, p in enumerate(phys):
+        ss = p.get_editor_property("solver_settings")
+        on = i in groups
+        ss.set_editor_property("enable_simulation", on)
+        if on:
+            ss.set_editor_property("gravity_preloading", float(prm.get("preload", 0.8)))
+            ss.set_editor_property("sub_steps", int(prm.get("substeps", 5))); ss.set_editor_property("iteration_count", int(prm.get("iterations", 5)))
+            ef = p.get_editor_property("external_forces"); ef.set_editor_property("air_drag", float(prm.get("drag", 0.1))); p.set_editor_property("external_forces", ef)
+            mc = p.get_editor_property("material_constraints")
+            bc = mc.get_editor_property("bend_constraint")
+            bc.set_editor_property("bend_stiffness", float(prm.get("bend", 0.01))); bc.set_editor_property("bend_damping", float(prm.get("damping", 0.005)))
+            mc.set_editor_property("bend_constraint", bc)
+            cc = mc.get_editor_property("collision_constraint")
+            cc.set_editor_property("collision_radius", float(prm.get("radius", 0.1)))
+            cc.set_editor_property("static_friction", float(prm.get("friction", 0.1))); cc.set_editor_property("kinetic_friction", float(prm.get("friction", 0.1)))
+            mc.set_editor_property("collision_constraint", cc)
+            p.set_editor_property("material_constraints", mc)
+        p.set_editor_property("solver_settings", ss)
+    g.set_editor_property("hair_groups_physics", phys)
+    if prm.get("guide_density") is not None:
+        for i, it in enumerate(interp):
+            if i in groups:
+                st = it.get_editor_property("interpolation_settings")
+                st.set_editor_property("guide_type", unreal.GroomGuideType.GENERATED)
+                st.set_editor_property("hair_to_guide_density", float(prm["guide_density"]))
+                it.set_editor_property("interpolation_settings", st)
+        g.set_editor_property("hair_groups_interpolation", interp)
+    EAL.save_asset(g.get_path_name(), only_if_is_dirty=False)
+    pa = None
+    try:
+        body = unreal.load_asset(f"{BASE}/Body/SKM_MHC_{PV}_BodyMesh") or None
+        pa = body.get_editor_property("physics_asset") if body else None
+    except Exception as e:
+        log("hair sim: body physics asset:", str(e)[:200])
+    for k, v in (("physics_asset", pa), ("simulation_enabled", True), ("enable_simulation", True)):
+        if v is None:
+            continue
+        try:
+            c.set_editor_property(k, v)
+        except Exception as e:
+            log("hair sim: component", k, str(e)[:160])
+    log("hair sim on", g.get_name(), "groups", groups, "physics asset", pa.get_path_name() if pa else None)
+
+
 def child_mi(src, name, params):
     path = f"{DST}/{name}"
     mi = unreal.load_asset(path) if EAL.does_asset_exist(path) else TOOLS.create_asset(name, DST, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
@@ -166,6 +218,11 @@ try:
                     EAL.save_asset(bnd.get_path_name(), only_if_is_dirty=False)
                 c.set_editor_property("binding_asset", bnd)
                 log(bpn, cname, "binding assigned", bnd.get_path_name())
+            if cname == "Hair" and look.get("hair_sim"):
+                try:
+                    hair_sim(g, c, look["hair_sim"])
+                except Exception:
+                    log("hair sim FAILED " + traceback.format_exc()[-1500:])
             ov = []
             rec = {"groom": g.get_path_name(), "binding": (c.get_editor_property("binding_asset").get_path_name() if c.get_editor_property("binding_asset") else None), "slots": []}
             for i, hm in enumerate(g.get_editor_property("hair_groups_materials")):
