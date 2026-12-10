@@ -558,8 +558,8 @@ silk materials live in `/Game/Musician/Instruments/Materials`.
 
 * `stopPoint(spec, i, semis, { hover, pressed: false, pad })`: the string pressed onto the board so that the length from the
   board contact to the bridge notch is `L · 2^(-semis/12)` (exact, by bisection on the board surface; the pressed string's
-  inclined bridge-side segment is accounted for, the place is up to 1 mm towards the bridge from the ideal open-string
-  fraction high on the board); returns `{ p, board, normal, dir, y, fraction, sounding_length, onBoard }`. `hover: h` gives the
+  inclined bridge-side segment is accounted for: the place differs from the ideal open-string fraction 1 - 2^(-n/12) by at
+  most 0.15 mm, two octaves up on the lowest string; the sharpening from the extra tension of pressing is not modelled); returns `{ p, board, normal, dir, y, fraction, sounding_length, onBoard }`. `hover: h` gives the
   point h above the unpressed string at that place; `pad: d` moves the point d towards the nut (a pad's centre when its
   bridge-side edge is the contact).
 * `stringPoint(spec, i, f)` (f 0 = nut .. 1 = bridge), `stringDir`, `fingerboard(spec, x, y)` -> `{ z, normal, onBoard,
