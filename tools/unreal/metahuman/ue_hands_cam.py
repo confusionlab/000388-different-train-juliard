@@ -4,7 +4,8 @@ MH_HANDS: {frame: {"bow": [x,y,z], "neck": [x,y,z]}} world cm (from a runtime-ho
 position (MH_HAND_FROM=Close: the Close camera's position, zoomed in; =offset: a fixed offset from the hand) and looks at it; its transform
 is keyed (constant) at every listed frame, so one sequence serves all frames. MH_HAND_FOCAL (100 mm) / MH_HAND_FSTOP (4), manual focus on the hand
 (distance of the first frame; both frames are within a few cm). Sequences: /Game/DT/Seq/SEQ_<Look>[_PT]_Hand{Bow,Neck} = copies of
-the Close sequences re-bound to the hand camera (same players, garments, MetaHuman subsequence)."""
+the Close sequences re-bound to the hand camera (same players, garments, MetaHuman subsequence). Round 4: with train motion the hand
+cameras ride CoachRig (targets are taken in the coach frame: MH_HANDS from a probe minus the rig motion, see r4 hands_targets)."""
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unreal
@@ -57,7 +58,8 @@ try:
         fs = c.get_editor_property("focus_settings")
         fs.set_editor_property("focus_method", unreal.CameraFocusMethod.MANUAL); fs.set_editor_property("manual_focus_distance", dist)
         c.set_editor_property("focus_settings", fs)
-        log("hand camera", lab, "at", p, "focus %.1f cm" % dist)
+        rig = ride_coach(cam, EAS)                       # round 4: coach-mounted like Cam_Close (train motion)
+        log("hand camera", lab, "at", p, "focus %.1f cm" % dist, "on CoachRig" if rig else "")
     LES.save_current_level()
     made = []
     for key in OFF:
@@ -94,8 +96,13 @@ try:
                 tt = cb.add_track(unreal.MovieScene3DTransformTrack)
                 ts = tt.add_section(); ts.set_range(0, seq.get_playback_end())
                 ch = ts.get_all_channels()
+                par = cam.get_attach_parent_actor()             # attached to CoachRig: keys are relative to the rig's rest transform
+                pt = par.get_actor_transform() if par else None
                 for f in sorted(tg):
                     p, r, _ = pose(tg[f][key], key)
+                    if pt is not None:
+                        rel = unreal.Transform(p, r, V(1, 1, 1)).make_relative(pt)
+                        p, r = rel.translation, rel.rotation.rotator()
                     for i, v in enumerate((p.x, p.y, p.z, r.roll, r.pitch, r.yaw, 1.0, 1.0, 1.0)):
                         ch[i].add_key(unreal.FrameNumber(f - 2 if f > 2 else 0), v, 0.0, unreal.MovieSceneTimeUnit.DISPLAY_RATE, unreal.MovieSceneKeyInterpolation.CONSTANT)
                 EAL.save_asset(dst); made.append(dst.split("/")[-1])

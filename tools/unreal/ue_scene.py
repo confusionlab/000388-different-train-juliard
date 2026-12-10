@@ -363,6 +363,27 @@ def build_scene():
 
 
 # ------------------------------------------------------------------------------------------------------------ sequences
+def near_glass(actors, cam_label):
+    """the coach window pane nearest to a camera (actor label contains 'glass'; distance to its bounds centre)"""
+    pos = actors[cam_label].get_actor_location()
+    best, bd = None, 1e9
+    for label, a in actors.items():
+        if "glass" in label.lower():
+            o, _ = a.get_actor_bounds(False)
+            d = (o - pos).length()
+            if d < bd:
+                best, bd = a, d
+    return best, bd
+
+
+def hide_in_sequence(seq, actor, n):
+    """hidden for the whole sequence only (visibility track; the level keeps it visible for every other sequence)"""
+    b = seq.add_possessable(actor)
+    vs = b.add_track(unreal.MovieSceneVisibilityTrack).add_section()
+    vs.set_range(0, n)
+    vs.get_all_channels()[0].set_default(False)
+
+
 def build_sequences():
     LES.load_level(MAIN)
     actors = {a.get_actor_label(): a for a in EAS.get_all_level_actors()}
@@ -408,6 +429,11 @@ def build_sequences():
             csec.set_range(0, n)
             csec.set_camera_binding_id(seq.get_binding_id(cb))
             ue_trainshake.key_sequence(seq, actors, n, cam, cb)  # the car body's motion (and the camera operator's)
+            if CFG["cameras"][cam].get("hide_near_glass"):       # a camera outside the coach: the pane right in front of the lens mirrors
+                pane, d = near_glass(actors, "Cam_" + cam)       # the bright exterior and washes the frame out -> hidden in its sequences
+                if pane is not None:
+                    hide_in_sequence(seq, pane, n)
+                    log("near pane hidden in", name, pane.get_actor_label(), "%.0f cm from the camera" % d)
             half = travel_m() * 50.0                           # the land outside runs past: +half .. -half (cm), linear
             for label, actor in actors.items():
                 if not (label.startswith("Ext_") and label.endswith("_" + look)):

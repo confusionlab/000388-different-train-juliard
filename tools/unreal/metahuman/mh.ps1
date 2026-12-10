@@ -5,10 +5,13 @@
 # -Cmd: the commandlet (UnrealEditor-Cmd -run=pythonscript -nullrhi), for quick scripts that only touch assets. -NoGpu: editor with -nullrhi.
 # -Set: environment variables for the script. Logs: T:/unreal/metahuman/logs/<script>.log (engine) and mh.log (our own lines).
 # Every run goes through ue_watch.py: -Timeout seconds (default 1800) and a log cap -MaxLogMB (default 200) kill the process tree.
-param([Parameter(Position = 0)][string]$Script, [switch]$Cmd, [switch]$NoGpu, [switch]$Detach, [string]$Set = "", [string]$Extra = "", [int]$Timeout = 1800, [int]$MaxLogMB = 200)
+param([Parameter(Position = 0)][string]$Script, [switch]$Cmd, [switch]$NoGpu, [switch]$Detach, [string]$Set = "", [string]$Extra = "", [string]$Project = "", [int]$Timeout = 1800, [int]$MaxLogMB = 200)
 $ErrorActionPreference = "Stop"
 $here = (Split-Path -Parent $MyInvocation.MyCommand.Path).Replace([char]92, [char]47)
 $cfg = Get-Content "$here/mh_config.json" -Raw | ConvertFrom-Json
+# -Project main = the main project DifferentTrains (../dt_config.json "project"; the ported MetaHuman, round 4 task 6), or a .uproject path
+if ($Project -eq "main") { $Project = (Get-Content "$here/../dt_config.json" -Raw | ConvertFrom-Json).project }
+if ($Project) { $cfg.project = $Project }
 New-Item -ItemType Directory -Force $cfg.logs | Out-Null
 foreach ($kv in $Set.Split(";")) { if ($kv -match "^(\w+)=(.*)$") { Set-Item "env:$($Matches[1])" $Matches[2] } }
 $name = [IO.Path]::GetFileNameWithoutExtension($Script)

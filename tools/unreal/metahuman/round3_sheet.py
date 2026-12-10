@@ -1,4 +1,4 @@
-"""Round-3 sheet: the drift fix (before / after crops), the skin-visibility metric over the whole take, path-traced stills (Warm / Noir x
+"""Round-3 sheet (round 4 reuses it with --title / --pair-title / --labels / --hands-title): the drift fix (before / after crops), the skin-visibility metric over the whole take, path-traced stills (Warm / Noir x
 Close / Default / Aisle / Window) at frames 200 and 660.
     python round3_sheet.py --pt-warm <dir> --pt-noir <dir> --before <review root> --after <review root> --mask-before <root> --mask-after <root>
                            [--metric-final <root>] [--out T:/unreal/metahuman/compare/round3_sheet.jpg] [--note "..."]
@@ -20,6 +20,10 @@ ap.add_argument("--cams", default="Close,Default,Aisle,Window")
 ap.add_argument("--out", default="T:/unreal/metahuman/compare/round3_sheet.jpg")
 ap.add_argument("--note", default="")
 ap.add_argument("--hands", default="", help="label=path;label=path (path-traced hand close-ups, one row)")
+ap.add_argument("--title", default="Round 3: MetaHuman cellist - body / garment drift found and fixed (geometry caches were not running), sleeves re-simulated")
+ap.add_argument("--pair-title", default="Before | after (Lumen review, 960x540): left of each pair = round-2 state, right = round 3")
+ap.add_argument("--labels", default="before fix,cache fix,final: + correctives-aware re-sim", help="metric series labels (mask-before, mask-after, metric-final)")
+ap.add_argument("--hands-title", default="Hands, path-traced (body correctives ON at render time)")
 a = ap.parse_args()
 cams = a.cams.split(",")
 frames = [int(x) for x in a.frames.split(",")]
@@ -66,9 +70,10 @@ pairs = [("Close", 200, (0, 380, 1500, 1080)), ("Close", 660, (500, 300, 1700, 1
 CW, CH = 320, 200
 sec1_h = 30 + CH + 26
 # --- section 2: metric chart
-roots = [("before fix", a.mask_before, (200, 60, 60)), ("cache fix", a.mask_after, (230, 150, 40))]
+LAB = a.labels.split(",")
+roots = [(LAB[0], a.mask_before, (200, 60, 60)), (LAB[1], a.mask_after, (230, 150, 40))]
 if a.metric_final:
-    roots.append(("final: + correctives-aware re-sim", a.metric_final, (40, 140, 60)))
+    roots.append((LAB[2], a.metric_final, (40, 140, 60)))
 CHART_H = 210
 sec2_h = 30 + 2 * CHART_H + 20
 # --- section 3: PT grid
@@ -79,9 +84,9 @@ sec4_h = (30 + HH + 24) if hands else 0
 H = 44 + sec1_h + sec2_h + sec3_h + sec4_h + (20 + 20 * len(a.note.split("|")) if a.note else 10)
 S = Image.new("RGB", (W, H), (245, 245, 245))
 d = ImageDraw.Draw(S)
-d.text((10, 10), "Round 3: MetaHuman cellist - body / garment drift found and fixed (geometry caches were not running), sleeves re-simulated", font=big, fill=(0, 0, 0))
+d.text((10, 10), a.title, font=big, fill=(0, 0, 0))
 y = 44
-d.text((10, y), "Before | after (Lumen review, 960x540): left of each pair = round-2 state, right = round 3", font=mid, fill=(0, 0, 0))
+d.text((10, y), a.pair_title, font=mid, fill=(0, 0, 0))
 y += 30
 x = 10
 for cam, f, box in pairs:
@@ -122,7 +127,7 @@ for f in frames:
             d.text((c * TW + 6, y + TH + 2), f"{look} / {cam}", font=font, fill=(0, 0, 0))
         y += TH + 24
 if hands:
-    d.text((10, y), "Hands, path-traced (body correctives ON at render time)", font=mid, fill=(0, 0, 0))
+    d.text((10, y), a.hands_title, font=mid, fill=(0, 0, 0))
     y += 30
     for i, (lab, p) in enumerate(hands):
         S.paste(tile(p, HW, HH), (i * HW, y)); d.text((i * HW + 6, y + HH + 2), lab, font=font, fill=(0, 0, 0))

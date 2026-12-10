@@ -3,7 +3,7 @@
   mh.ps1 ue_mh_scene.py [-Set "MH_FACE=1;MH_SKIN=mh|photo;MH_HAT=1|0"]
 MH_SKIN picks the skin option (Option 1 MetaHuman skin = BP_MHC_<p>[_Hat], Option 2 photo = BP_MHC_<p>_Photo[_Hat], ue_dress.py);
 MH_HAT=1 (default) adds the pillbox hat, attached to the face's 'head' socket by an attach track in SEQ_MH_<player>.
-* DT_Main: actor MH_<player> (BP_MHC_<player>) at the player's seat, scale 1 (the retarget is already in scene size); the old character
+* DT_Main: actor MH_<player> (BP_MHC_<player>) at the player's seat (attached to CoachRig when the build has train motion), scale 1 (the retarget is already in scene size); the old character
   keeps playing its animation but only its instrument, strings and bow are drawn (body sections get an invisible material).
 * /Game/MH/Seq/SEQ_MH_<player>: body animation (A_<player>_body, 30 fps keys at 0.999 like the others) and the procedural face animation
   (<work>/face/<player>_face_anim.json keyed on the Face_ControlBoard_CtrlRig); it is added to every /Game/DT/Seq/SEQ_* as a subsequence.
@@ -53,6 +53,9 @@ try:
     mh.set_folder_path("Players")
     if hat_actor:
         hat_actor.set_folder_path("Players")
+    rig = ride_coach(mh, EAS)                # round 4: train motion - the MetaHuman rides CoachRig like the other players (the hat follows
+    ride_coach(hat_actor, EAS)               # her head through the sequence's attach track; garments: mh_cloth.spawn_actors)
+    log("train motion:", "riding CoachRig" if rig else "no CoachRig in this level")
     comps = {c.get_name(): c for c in mh.get_components_by_class(unreal.SceneComponent)}
     body, face = comps["Body"], comps["Face"]
     for c in (body, face):

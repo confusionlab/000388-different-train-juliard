@@ -106,3 +106,21 @@ def apply_body(ch, s):
     s.commit_body_state(ch)
     return {str(c.name): {"value": round(c.target_measurement, 2), "min": round(c.min_measurement, 2), "max": round(c.max_measurement, 2), "active": bool(c.is_active)}
             for c in s.get_body_constraints(ch)}
+
+
+def ride_coach(actor, eas=None):
+    """Round 4 (train motion): attach an actor to the coach's moving rig `CoachRig` (tools/unreal/ue_trainshake.py) if the level has one,
+    keeping its world transform; makes its root Movable. Returns the rig or None (no train motion in this build).
+    A level attachment of an ACTOR to the rig persists (the rig is a plain StaticMeshActor); only attachments TO the MetaHuman
+    blueprint's own components are lost on save (they are re-created by its construction script)."""
+    eas = eas or unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    rig = next((a for a in eas.get_all_level_actors() if a.get_actor_label() == "CoachRig"), None)
+    if rig is None or actor is None:
+        return None
+    try:
+        actor.get_editor_property("root_component").set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+    except Exception:
+        pass
+    k = unreal.AttachmentRule.KEEP_WORLD
+    actor.attach_to_actor(rig, "", k, k, k, False)
+    return rig

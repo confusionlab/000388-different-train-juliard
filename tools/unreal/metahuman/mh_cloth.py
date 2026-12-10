@@ -6,7 +6,7 @@ so a GeometryCacheActor with the MetaHuman actor's transform plays in sync with 
 """
 import json, os
 import unreal
-from mh_common import ROOT, PV, WORK, EAL, TOOLS, log
+from mh_common import ROOT, PV, WORK, EAL, TOOLS, log, ride_coach
 
 DST = f"{ROOT}/{PV}/cloth"
 ABC = f"{WORK}/cloth/abc"
@@ -325,7 +325,8 @@ def apply_slot_materials(comp, gc, info):
 
 
 def spawn_actors(mh_actor, info, label_prefix=None):
-    """GeometryCacheActors at the MetaHuman's transform (the character never moves; no attachment, which the MH blueprint would drop)"""
+    """GeometryCacheActors at the MetaHuman's transform (not attached to the MH blueprint, which would drop it); with train motion they are
+    attached to CoachRig like the MetaHuman actor itself, so body and garments ride the coach together"""
     label_prefix = label_prefix or mh_actor.get_actor_label() + "_cloth_"
     out = []
     for a in EAS.get_all_level_actors():
@@ -351,6 +352,7 @@ def spawn_actors(mh_actor, info, label_prefix=None):
             a.set_folder_path(str(mh_actor.get_folder_path()) or "Players")
         except Exception:
             pass
+        ride_coach(a, EAS)                       # round 4: rides the moving coach with the MetaHuman (train motion)
         out.append(a)
     log("cloth actors", [a.get_actor_label() for a in out])
     return out
@@ -411,6 +413,7 @@ def spawn_shoes(mh_actor, info):
     a.static_mesh_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
     try: a.set_folder_path(str(mh_actor.get_folder_path()) or "Players")
     except Exception: pass
+    ride_coach(a, EAS)
     return a
 
 

@@ -12,7 +12,8 @@ coach-mounted cameras). This module only puts it into the level and the sequence
              key 0: seamless loop), and for a coach-mounted camera its operator shake as relative keys on its own binding.
 
 Switch off: delete <src>/trainshake/car_body.json and rebuild (scene, sequences). The MetaHuman project builds from its own
-src copy (DT_SRC), which has no bake, so it is untouched.
+src copy (DT_SRC); since round 4 that copy has the same car_body.json (its MetaHuman, garments and hand cameras ride CoachRig through
+tools/unreal/metahuman/mh_common.ride_coach).
 """
 import json
 import os
