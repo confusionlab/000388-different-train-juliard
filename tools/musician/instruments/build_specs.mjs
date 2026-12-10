@@ -37,14 +37,19 @@ export const DESIGNS = {
     // for a 33 mm board at the nut (39 mm): x scaled by scale_x everywhere and the neck narrowed to the board's width
     scale_x: 0.955,
     bridge: { y: 0.684, spacing: 0.0160, top_thick: 0.0021, feet_thick: 0.0052, top_halfwidth: 0.046, feet_halfspan: 0.0455, foot_width: 0.020 },
-    nut: { spacing: 0.0075, action: [0.0009, 0.0008, 0.0007, 0.0006], thick: 0.009, y_ref: 1.370, z_ref: 0.0530 },
+    nut: { spacing: 0.0075, action: [0.0009, 0.0008, 0.0007, 0.0006], thick: 0.010, y_ref: 1.370, z_ref: 0.0530 },
+    // the Meshy pegbox opens 15 mm behind our nut (its own nut sat 8 mm too far from the bridge: 699 mm strings): the scroll
+    // and pegbox are moved down the neck by dy (dz follows the neck's slope), blended over [from, to]
+    scroll_shift: { dy: -0.0045, dz: 0.00073, from: 1.345, to: 1.368 },
     board: { length: 0.580, w_nut: 0.033, w_end: 0.063, radius: 0.065, relief: 0.0008, projection: 0.082, cut: 0.009, t_end: 0.016 },
     action_end: [0.0068, 0.0062, 0.0055, 0.0048],           // bottom of the string above the board at its end
     neck: { heel_y: 1.090, ramp: 0.015, pegbox_ramp: 0.014, top_end_y: 1.345 },
     tail: { y: 0.567, z: 0.1420, x: [-0.0245, -0.0080, 0.0080, 0.0245], tuners: [true, true, true, true] },
     // peg shaft axes (along x) through (y, z); the strings: lower pegs C (bass) and A (treble), upper pegs G and D
-    pegs: [{ side: -1, y: 1.3903, z: 0.0199 }, { side: -1, y: 1.4481, z: -0.0282 }, { side: 1, y: 1.4683, z: -0.0469 }, { side: 1, y: 1.4134, z: 0.0081 }],
+    // wall: the pegbox's inner half-width at the peg (measured: ray across from the centre to the far cheek)
+    pegs: [{ side: -1, y: 1.3903, z: 0.0199, wall: 0.0210 }, { side: -1, y: 1.4481, z: -0.0282, wall: 0.0161 }, { side: 1, y: 1.4683, z: -0.0469, wall: 0.0146 }, { side: 1, y: 1.4134, z: 0.0081, wall: 0.0187 }],
     peg: { shaft_r: 0.0045, inner_hw: 0.0165, turns: 3.0 },
+    pegbox: { y_end: 1.486, wall: 0.007 },                   // the cavity is rebuilt: floor 7 mm above the back, ends at the scroll
     body: { end_button_y: 0.3266, endpin: [0, 0, 0], chest_y: 1.043 },
   },
 };
@@ -124,13 +129,15 @@ export function buildSpec(kind) {
     const T = [tailX[i], D.tail.y, D.tail.z + r];
     // over the nut: the string follows the nut's top to its back edge, then down to the peg
     const nutBack = [s.N[0], yn + D.nut.thick, s.N[2] - 0.0012];
-    const pg = D.pegs[i];
+    const sh = D.scroll_shift || { dy: 0, dz: 0 };
+    const pg = { ...D.pegs[i], y: D.pegs[i].y + sh.dy, z: D.pegs[i].z + sh.dz };
     const rho = D.peg.shaft_r + r;
     // landing on the shaft: outer strings near their cheek, inner strings nearer the middle; winding towards the peg's head
     const outer = i === 0 || i === n - 1;
     const pitch = 1.08 * D.diameter[i];
     const span = pitch * D.peg.turns;
-    const xEnd = pg.side * (outer ? D.peg.inner_hw - 0.0008 - r : D.peg.inner_hw * 0.62);
+    const wall = pg.wall ?? D.peg.inner_hw;
+    const xEnd = pg.side * (outer ? wall - 0.0010 - r : wall * 0.60);
     const xLand = xEnd - pg.side * span;
     // tangent from the nut's back edge (in the y-z plane) to the shaft circle, on the upper side
     const P = [nutBack[1], nutBack[2]], C = [pg.y, pg.z];
@@ -199,6 +206,19 @@ export function buildSpec(kind) {
     sections.push({ y: r6(yIF), y_mesh: r6(ym), top_z: r6(toIF([0, ym, top])[2]), outline: oIF });
     const maxW = Math.max(...below.map((p) => p[0]), hw);
     back.push([r6(yIF), r6(top - row.back), r6(2 * maxW)]);
+  }
+  // measured on the built mesh (second pass): replaces the estimate from the Meshy half-widths
+  const secF = path.join(HERE, 'measure', `${kind}_sections.json`);
+  if (fs.existsSync(secF)) {
+    sections.length = 0; back.length = 0;
+    for (const sec of JSON.parse(fs.readFileSync(secF, 'utf8')).sections) {
+      const ym = sec.y_mesh, top = fbz(0, ym);
+      const o = sec.outline_mesh;
+      const zmin = Math.min(...o.map((p) => p[1])), xs = o.map((p) => p[0]);
+      const yIF = toIF([0, ym, zmin])[1];
+      sections.push({ y: r6(yIF), y_mesh: r6(ym), top_z: r6(toIF([0, ym, top])[2]), outline: o.map(([x, z]) => { const q = toIF([x, ym, z]); return [r6(q[0]), r6(q[2])]; }) });
+      back.push([r6(yIF), r6(top - zmin), r6(Math.max(...xs) - Math.min(...xs))]);
+    }
   }
   sections.sort((a, b) => a.y - b.y); back.sort((a, b) => a[0] - b[0]);
 
