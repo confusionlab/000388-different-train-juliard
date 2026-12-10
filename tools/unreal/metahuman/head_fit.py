@@ -16,6 +16,7 @@ CFG = json.load(open(os.path.join(HERE, "mh_config.json")))
 ap = argparse.ArgumentParser()
 ap.add_argument("cmd"); ap.add_argument("--player", default=CFG["player"]); ap.add_argument("--mesh"); ap.add_argument("--tag", default="a")
 ap.add_argument("--crop", default="neck"); ap.add_argument("--zmin", default="0.45")
+ap.add_argument("--portrait-eyes", action="store_true", help="centre the portrait camera on the eyes (full-body source meshes, e.g. the players' character.glb)")
 a = ap.parse_args()
 W = CFG["work"]; H = f"{W}/head"
 mesh = a.mesh or f"{H}/meshy_{a.tag}/model.glb"
@@ -95,7 +96,8 @@ if a.cmd == "prep":
     ue_t = T2          # Blender order after the y mirror = Unreal winding (reversing it tears the solve: normals would point inwards)
     # portrait: perspective camera 1 m in front of the eyes
     dist, fov, res = 1.0, 20.0, 2048
-    blender("render", mesh, f"{H}/{a.tag}_portrait.png", f"{H}/{a.tag}_portrait_cam.json", *xf, "--persp", dist, fov, "--res", res, "--zmin", 0.0)
+    ctr = ("--center", ",".join(str(float(c)) for c in eye_mid)) if a.portrait_eyes else ()
+    blender("render", mesh, f"{H}/{a.tag}_portrait.png", f"{H}/{a.tag}_portrait_cam.json", *xf, "--persp", dist, fov, "--res", res, "--zmin", 0.0, *ctr)
     cam = json.load(open(f"{H}/{a.tag}_portrait_cam.json"))
     out = {"vertices": np.round(ue_v, 4).tolist(), "indices": ue_t.ravel().tolist(), "image": f"{H}/{a.tag}_portrait.png", "image_size": [res, res],
            "camera": {"location": [cam["loc"][0] * 100, -cam["loc"][1] * 100, cam["loc"][2] * 100], "rotation": {"pitch": 0.0, "yaw": -90.0, "roll": 0.0}, "fov": fov},

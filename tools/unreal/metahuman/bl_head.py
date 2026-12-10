@@ -1,6 +1,6 @@
 """Blender helper for head meshes (the Meshy head, the exported MetaHuman head): renders with a known camera and lifts 2D landmarks to 3D.
 
-  blender -b --factory-startup -P bl_head.py -- render <mesh.glb|.fbx> <out.png> <cam.json> [--xform m.json] [--persp dist_m fov_deg] [--yaw deg] [--res N] [--clay] [--zmin frac]
+  blender -b --factory-startup -P bl_head.py -- render <mesh.glb|.fbx> <out.png> <cam.json> [--xform m.json] [--persp dist_m fov_deg] [--yaw deg] [--res N] [--clay] [--zmin frac] [--center x,y,z]
   blender -b --factory-startup -P bl_head.py -- lift   <mesh> <cam.json> <landmarks.json> <out.json> [--xform m.json]
   blender -b --factory-startup -P bl_head.py -- dump   <mesh> <out.npz-like json> [--xform m.json]        vertices + triangles (world, metres)
 The camera looks along +Y at the front of a head that faces -Y (Blender front view); --yaw turns the HEAD about Z first (profile views).
@@ -64,6 +64,8 @@ if mode == "render":
     sel = V[V[:, 2] >= zlo]
     lo, hi = sel.min(0), sel.max(0)
     c = (lo + hi) / 2
+    if opt("--center"):                                 # explicit framing centre (e.g. the eyes of a full-body mesh), world metres "x,y,z"
+        c = np.array([float(t) for t in opt("--center").split(",")])
     size = max(hi[0] - lo[0], hi[2] - lo[2]) * 1.08
     sc = bpy.context.scene
     for o in bpy.context.scene.objects:                 # apply xform / yaw to the real objects for the render

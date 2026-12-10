@@ -3,6 +3,8 @@ transferred to the nearest vertices), neutral studio light, the reference set's 
 
   blender -b --factory-startup -P bl_compare_views.py -- <head.fbx> <target.glb> <xform.json> <out_dir> [--yaws 0,30,60,90] [--res 1400]
 Writes <out_dir>/render_y000.png ... (+yaw: head turned to HER left, nose to the image right, as head_y030.png of the references).
+--ref-out <dir>: also render the textured target itself (aligned by the xform, same camera / light) as <dir>/head_y000.png ... - the
+reference set for likeness.py when the source model is the identity target (the other players: no generated reference images).
 """
 import json, math, os, sys
 import bpy
@@ -36,6 +38,8 @@ for tg in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
         for n in m.node_tree.nodes:
             if n.type == "TEX_IMAGE" and n.image and (img is None or "color" in n.image.name.lower() or "base" in n.image.name.lower()):
                 img = n.image
+    if img is None:                                  # untextured part (e.g. a watch / helper mesh of a full-body model): skip
+        print("skip untextured", tg.name); continue
     if img not in images:
         images.append(img)
     for t in me.loop_triangles:
@@ -60,6 +64,9 @@ def eye_mid(f):
     return e
 if "--ref-fbx" in a:                                 # the target was aligned to this head; candidates may sit elsewhere (root offset)
     shift = eye_mid(fbx) - eye_mid(opt("--ref-fbx", ""))
+else:
+    shift = np.zeros(3)
+if True:
     tv = tv + shift
     print("target shifted by", np.round(shift, 4))
 bvh = BVHTree.FromPolygons([Vector(v) for v in tv], [tuple(t) for t in tris])
@@ -94,8 +101,18 @@ for i, p in enumerate(hv):
     col[i, 3] = 1
 ca = head.data.color_attributes.new("albedo", "FLOAT_COLOR", "POINT")
 ca.data.foreach_set("color", col.ravel())
-for o in tgt_objs:
-    bpy.data.objects.remove(o)
+REF_OUT = opt("--ref-out", "")
+if REF_OUT:
+    os.makedirs(REF_OUT, exist_ok=True)
+    XS = X.copy(); XS[:3, 3] += shift
+    for o in tgt_objs:
+        if o.parent is None:
+            o.matrix_world = Matrix(XS.tolist()) @ o.matrix_world
+        o.hide_render = True
+    bpy.context.view_layer.update()
+else:
+    for o in tgt_objs:
+        bpy.data.objects.remove(o)
 # materials: skin + eyes + teeth from the transferred colours, helper shells (slots named M_Hide*) removed
 mat = bpy.data.materials.new("albedo"); mat.use_nodes = True
 nt = mat.node_tree; b = nt.nodes["Principled BSDF"]
@@ -150,3 +167,17 @@ for y in yaws:
     sc.render.filepath = f"{out}/render_y{y:03d}.png" if y >= 0 else f"{out}/render_y{y}.png"
     bpy.ops.render.render(write_still=True)
     print("rendered", sc.render.filepath)
+if REF_OUT:
+    head.hide_render = True
+    for o in tgt_objs:
+        o.hide_render = False
+        if o.type == "MESH":
+            for m in o.data.materials:
+                b_ = m.node_tree.nodes.get("Principled BSDF") if m and m.use_nodes else None
+                if b_:
+                    b_.inputs["Metallic"].default_value = 0.0; b_.inputs["Roughness"].default_value = 0.55
+    for y in yaws:
+        pivot.rotation_euler = (0, 0, math.radians(y))
+        sc.render.filepath = f"{REF_OUT}/head_y{y:03d}.png" if y >= 0 else f"{REF_OUT}/head_y{y}.png"
+        bpy.ops.render.render(write_still=True)
+        print("rendered ref", sc.render.filepath)

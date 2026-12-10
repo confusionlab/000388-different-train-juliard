@@ -147,9 +147,16 @@ try:
         m = unreal.load_asset(a.split(".")[0])
         if not isinstance(m, unreal.LevelSequence):
             continue
+        # remove only THIS player's subsequence (several MetaHumans share the master sequences: one sub track each)
         for t in m.get_tracks():
             if isinstance(t, unreal.MovieSceneSubTrack) and not isinstance(t, unreal.MovieSceneCinematicShotTrack):
-                m.remove_track(t)
+                secs = list(t.get_sections())
+                mine = [x for x in secs if x.get_sequence() is None or x.get_sequence().get_path_name().split(".")[0] == SUB]
+                if mine and len(mine) == len(secs):
+                    m.remove_track(t)
+                else:
+                    for x in mine:
+                        t.remove_section(x)
         st = m.add_track(unreal.MovieSceneSubTrack)
         ss = st.add_section(); ss.set_sequence(seq); ss.set_range(0, n)
         EAL.save_asset(m.get_path_name()); added.append(m.get_name())
