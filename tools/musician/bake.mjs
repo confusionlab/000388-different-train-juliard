@@ -113,7 +113,8 @@ for (let i = 0; i < nF; i++) {
   }
   // props
   const TI = fr.props.instrument;
-  if (!holdInfo && P._hold) holdInfo = { endpin_length_m: +P._hold.endpinLength.toFixed(4), endpin_tip_if: P._hold.endpinTipIF.map((x) => +x.toFixed(5)), endpin_button_if: P._hold.endpinButtonIF, lean_deg: +P._hold.lean.toFixed(2), side_deg: +P._hold.side.toFixed(2), spec_endpin_tip_if: specs.spec.body.endpin };
+  if (!holdInfo && P._vh) holdInfo = { violin: true, shoulder_rest_gap_m: +P._vh.collarGap.toFixed(4), head_turn_deg: +P._vh.head.turn.toFixed(1), head_nod_deg: +P._vh.head.nod.toFixed(1), head_tilt_deg: +P._vh.head.tilt.toFixed(1), scroll_az_deg: +P._vh.az.toFixed(1), scroll_el_deg: +P._vh.el.toFixed(1), roll_deg: +P._vh.roll.toFixed(1), collar_err_mm: P._vh.collar_mm, jaw_err_mm: P._vh.jaw_mm };
+  else if (!holdInfo && P._hold && P.cello) holdInfo = { endpin_length_m: +P._hold.endpinLength.toFixed(4), endpin_tip_if: P._hold.endpinTipIF.map((x) => +x.toFixed(5)), endpin_button_if: P._hold.endpinButtonIF, lean_deg: +P._hold.lean.toFixed(2), side_deg: +P._hold.side.toFixed(2), spec_endpin_tip_if: specs.spec.body.endpin };
   props.instrument.if_to_component.push(toUEMatrix(TI).map((x) => +x.toFixed(5)));
   const ai = actorTf(TI, specs.spec.unreal?.mesh_to_if);
   if (ai) { props.instrument.p.push(ai.p.map((x) => +x.toFixed(4))); props.instrument.q.push(ai.q.map((x) => +x.toFixed(6))); }

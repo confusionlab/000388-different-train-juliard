@@ -38,6 +38,26 @@ export const CELLO_LH = {
   tpFollow: 0.8,                // share of the hand axis taken from the forearm direction in thumb position (straight wrist)
 };
 
+// Violin / viola left hand (Galamian; Flesch; Fischer, Basics): the base of the index lightly at the neck's E side, the thumb
+// opposite fingers 1-2 on the G side (relaxed), wrist straight, fingers falling from the knuckles onto their tips (steeper than
+// on the cello), the knuckles level with the board's E edge; for the lower strings the hand reaches further over and the elbow
+// swings under (performer.js). Same frame construction as the cello's (IF: treble side +x on both).
+export const VIOLIN_LH = {
+  ...CELLO_LH,
+  semis: [0, 2, 3, 5],
+  ka0: 0.016, kaSlope: 0.35,
+  kn0: 0.006, knSlope: 0.35,
+  ks: 0.002,
+  gamma0: 12, gammaSlope: 9,
+  klTwist: 10,
+  approach: 70,
+  hoverCurl: { mcpFlex: 45, pipFlex: 65, dipFlex: 30 },
+  thumbPhi: -50,
+  thumbAtFinger: 1.5,
+  vibHand: 1.0,
+  pad: 0.003,
+};
+
 export class LeftHand {
   constructor(rig, inst, style = CELLO_LH, sd = 'l') {
     this.rig = rig; this.inst = inst; this.style = style; this.sd = sd;
@@ -293,7 +313,7 @@ export class LeftHand {
       const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
       const cosA = Math.cos((90 - st.approach) * DEG);
-      const padTol = tg.down > 0.45 ? 0.0012 : 0;        // a pressing pad's skin is compressed on the board beside the string
+      const padTol = tg.down > 0.45 ? 0.0025 : 0;        // a pressing pad is compressed on the board beside the string (and deeper in extensions)
       const resid = (fk, th) => {
         const T3 = fk[2];
         const sp = ch.support(T3, ch.seg3, v3.neg(tg.n));
@@ -309,7 +329,7 @@ export class LeftHand {
         if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
         // collisions on the real skin: no phalanx into the board, not into the previous finger
         r.push(boardPen(ch.skinPoints(fk), padTol) / 0.0015);
-        if (capsPrev) r.push(ch.overlap(fk, capsPrev) / 0.0015);
+        if (capsPrev && tg.down < 0.45) r.push(ch.overlap(fk, capsPrev) / 0.0015);     // pressing neighbours may squeeze together
         return r;
       };
       const th0 = prevF?.[k] || hov;

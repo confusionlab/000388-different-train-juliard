@@ -1,11 +1,11 @@
 // One musician on the MetaHuman: MusicianState(t) + instrument / bow spec + body base pose -> bone locals and prop transforms
 // for a frame. Order per frame: body base (torso, head, legs) -> instrument hold -> bow placement -> left hand frame -> left
 // arm -> left fingers and thumb -> bow hand grip -> right arm -> right fingers -> legs against the instrument.
-import { v3, m3, DEG, xf } from './math.js';
+import { v3, m3, DEG, xf, smooth, slerpM3 } from './math.js';
 import { BasePose, carry } from './body.js';
-import { celloHold, CELLO_STYLE } from './hold.js';
+import { celloHold, CELLO_STYLE, violinHold, violinRest, blendHold, VIOLIN_STYLE } from './hold.js';
 import { clearance } from './collide.js';
-import { LeftHand, CELLO_LH } from './lefthand.js';
+import { LeftHand, CELLO_LH, VIOLIN_LH } from './lefthand.js';
 import { Arm, reachClavicle } from './arm.js';
 import { FINGERS } from './rig.js';
 import { BowPlacer, BowHand } from './bow.js';
@@ -14,8 +14,10 @@ export class Performer {
   constructor(rig, kind, specs, baseAnim, opts = {}) {
     this.rig = rig; this.kind = kind;
     this.inst = specs.instrument; this.bowGeo = specs.bowGeo; this.specs = specs;
-    this.base = new BasePose(rig, baseAnim, { frame: opts.baseFrame ?? 200, sway: opts.sway ?? 1 });
-    this.lh = new LeftHand(rig, this.inst, CELLO_LH, 'l');
+    this.cello = kind === 'cello';
+    // violin / viola: no forward lean over the instrument; the head starts neutral (the hold turns it onto the chinrest)
+    this.base = new BasePose(rig, baseAnim, { frame: opts.baseFrame ?? 200, sway: opts.sway ?? 1, lean: this.cello ? 7 : 0, neutralHead: !this.cello });
+    this.lh = new LeftHand(rig, this.inst, this.cello ? CELLO_LH : VIOLIN_LH, 'l');
     this.armL = new Arm(rig, 'l'); this.armR = new Arm(rig, 'r');
     this.placer = new BowPlacer(this.inst, this.bowGeo);
     this.bowHand = new BowHand(rig, this.bowGeo, kind, 'r');
@@ -89,12 +91,35 @@ export class Performer {
     // torso pose (arms at their base for now)
     let pose = rig.fk(locals, localP);
     // instrument
-    if (!this._hold || !this.holdStatic) {
-      const p0 = this.holdStatic ? rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }) : pose;
-      this._hold = celloHold(rig, p0, this.inst, CELLO_STYLE, { skin: this.skin, cloud: this.cloud });
+    let T;
+    const blendP = S.posture?.blend ?? 1;
+    if (this.cello) {
+      if (!this._hold || !this.holdStatic) {
+        const p0 = this.holdStatic ? rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }) : pose;
+        this._hold = celloHold(rig, p0, this.inst, CELLO_STYLE, { skin: this.skin, cloud: this.cloud });
+      }
+      T = this._hold.T;
+      if (!this._legs) this._legs = this.legsToCello(T);
+    } else {
+      // violin / viola: the playing hold (collarbone, jaw on the chinrest, head turned onto it) and the rest position on the left
+      // thigh, both from the body at t = 0; between them an arc away from the body. The head comes down onto the chinrest in the
+      // last part of the rise (and leaves it first on the way down).
+      if (!this._vh) {
+        const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis });
+        this._vh = violinHold(rig, p0, this.inst, VIOLIN_STYLE, { skin: this.skin, cloud: this.cloud });
+        this._vrest = violinRest(rig, p0, this.inst);
+        this._fwd = this._vh.head.fH;
+        this._hold = { T: this._vh.T, violin: true, landmarks: null };
+      }
+      const hw = smooth((blendP - 0.55) / 0.45);
+      if (hw > 0) {
+        const nb = rig.bone('neck_01'), pb = pose.R.get(nb.parent);
+        locals.neck_01 = m3.tmul(pb, m3.mul(slerpM3(m3.I(), this._vh.head.R, hw), pose.R.get('neck_01')));
+        pose = rig.fk(locals, localP);
+      }
+      T = blendP >= 0.999 ? this._vh.T : blendHold(this._vrest, this._vh.T, blendP, this._fwd);
+      this._legs = this._legs || {};
     }
-    const T = this._hold.T;
-    if (!this._legs) this._legs = this.legsToCello(T);
     for (const sd of ['l', 'r']) {
       const g = this._legs[sd];
       if (!g) continue;
@@ -109,16 +134,32 @@ export class Performer {
       for (const sd of ['l', 'r']) if (this._legs[sd]) { const fb = rig.bone(`foot_${sd}`); locals[fb.name] = m3.tmul(pose.R.get(fb.parent), before.R.get(fb.name)); }
       pose = rig.fk(locals, localP);
     }
-    const report = { t, hold: { endpin: this._hold.endpinLength, kneeGap: this._hold.kneeGap }, legs: { l: this._legs.l && this._legs.l.ang / DEG, r: this._legs.r && this._legs.r.ang / DEG } };
+    const report = { t, posture: blendP, hold: this.cello ? { endpin: this._hold.endpinLength, kneeGap: this._hold.kneeGap } : { violin: true, az: this._vh.az, el: this._vh.el, roll: this._vh.roll }, legs: { l: this._legs.l && this._legs.l.ang / DEG, r: this._legs.r && this._legs.r.ang / DEG } };
     // ---------------- bow placement (physics; independent of the body)
     const B = S.bow;
     let shR = pose.p.get('upperarm_r');
     const tipSign = -Math.sign(m3.tmulv(T.R, v3.sub(shR, T.p))[0]) || 1;      // the tip points away from the bow arm's side
     let bp = this.placer.place(B, tipSign);
     let Tb = { R: m3.mul(T.R, bp.R), p: v3.add(m3.mulv(T.R, bp.p), T.p) };
+    if (!this.cello && blendP < 0.999) {
+      // the bow in rest position: the frog over the right thigh near the knee, the tip up and forward; between rest and the
+      // string an arc (blendHold) - it follows the posture blend, coming over the string as the instrument arrives
+      if (!this._bowRest) {
+        const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis });
+        const fH = this._fwd, left = v3.cross([0, 0, 1], fH);
+        const frog = v3.add(v3.lerp(p0.p.get('thigh_r'), p0.p.get('calf_r'), 0.72), [0, 0, 0.09]);
+        const xb = v3.norm(v3.add(v3.add(v3.scale(fH, 0.45), [0, 0, 0.85]), v3.scale(left, 0.12)));
+        const zb = v3.norm(v3.perp(v3.scale(left, -1), xb));
+        this._bowRest = { R: m3.frameXZ(xb, zb), p: frog };
+      }
+      Tb = blendHold(this._bowRest, Tb, smooth((blendP - 0.15) / 0.85), this._fwd);
+    }
     const lvl = B.level / (this.inst.n - 1);
     // elbow of the bow arm: out to the right and down; higher towards the strings on the far side (cello: the A string)
-    const poleFor = (l) => v3.norm([-1.0, 0.1, -0.35 + 0.6 * (this.kind === 'cello' ? l : 1 - l)]);
+    // bow-arm elbow: cello out to the right and down, higher towards the A string; violin / viola out to the right about the
+    // hand's height, higher for the lower strings (Galamian: the elbow on the plane of the string)
+    const poleFor = (l) => this.cello ? v3.norm([-1.0, 0.1, -0.35 + 0.6 * l]) : v3.norm([-1.0, 0.25, -0.45 + 0.35 * (1 - l)]);
+    const poleWR = this.cello ? 0.6 : 3.0;
     const poleR = poleFor(lvl);
     if (!this.bowHand.ref) {
       // the reference grip is chosen together with a natural arm at a canonical stroke: mid-bow, between the middle strings
@@ -132,7 +173,7 @@ export class Performer {
       const S0 = pose.p.get('upperarm_r'), Rc0 = pose.R.get('clavicle_r');
       this.bowHand.buildTable((u, level) => {
         const bc = this.placer.place({ u, level, sound_point: 0.1, contact: 1, lift: 0, tilt: 0.1, skew: 0 }, tipSign);
-        return { Tb: { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) }, S: S0, Rclav: Rc0, arm: this.armR, pole: poleFor(level / (this.inst.n - 1)), poleWeight: 0.6 };
+        return { Tb: { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) }, S: S0, Rclav: Rc0, arm: this.armR, pole: poleFor(level / (this.inst.n - 1)), poleWeight: poleWR };
       }, this.inst.n);
       this.tableMs = Date.now() - T0;
     }
@@ -184,7 +225,7 @@ export class Performer {
     // does not move). If the real head skin comes within headClear of the instrument, the neck joints tilt the head away along
     // the surface normal (shared 60 / 40 by neck_01 / neck_02), smooth in the shortfall.
     report.headClear_mm = null;
-    if (this.skin && this._hold.landmarks) {
+    if (this.cello && this.skin && this._hold.landmarks) {
       const up = this._hold.landmarks.upper, need = CELLO_STYLE.headClear;
       for (let it = 0; it < 3; it++) {
         const pts = this.skin.world(pose, ['head']).filter((_, i) => i % 2 === 0);
@@ -209,8 +250,13 @@ export class Performer {
     // elbow: out to the side (player's left), a little forward and down from the shoulder-wrist line
     // in thumb position the elbow lifts so the forearm comes across over the board
     const wtp = this.lh.tpw(L);
-    const pole = v3.norm(v3.lerp([1.0, -0.25, -0.35], this.lh.style.tpPole, wtp));      // thumb position: elbow raised and forward
-    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: 1.2 });
+    let pole = v3.norm(v3.lerp([1.0, -0.25, -0.35], this.lh.style.tpPole, wtp));      // thumb position: elbow raised and forward
+    if (!this.cello) {
+      // violin / viola: the elbow under the instrument, swinging further under (to the player's right) for the lower strings
+      const lo = 1 - Math.min(1, Math.max(0, L.string / (this.inst.n - 1)));
+      pole = v3.norm(v3.lerp([-0.15, -0.15, -1.0], [-0.75, -0.1, -0.65], lo));
+    }
+    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0 });
     Object.assign(locals, res.locals);
     const sol = res.sol;
     report.left = { short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };
@@ -243,7 +289,7 @@ export class Performer {
       poleUse = poleFor(stateAt(t + LEAD.cross).bow.level / (this.inst.n - 1));
       report.lead_mm = { hand: +(v3.dist(H.p, Tb.p) * 1000).toFixed(1), wrist: +(v3.dist(Wl.p, Tb.p) * 1000).toFixed(1) };
     }
-    const rr = this.bowHand.solveTable(Tb, B.u, B.level, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleUse, poleWeight: 0.6 }, mod);
+    const rr = this.bowHand.solveTable(Tb, B.u, B.level, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleUse, poleWeight: poleWR }, mod);
     Object.assign(locals, rr.locals);
     const solR = rr.sol;
     report.right = { short_mm: solR.short * 1000, wrist_deg: { flex: solR.wrist.flex / DEG, dev: solR.wrist.dev / DEG, twist: solR.wrist.twist / DEG },

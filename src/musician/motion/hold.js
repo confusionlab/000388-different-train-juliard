@@ -13,7 +13,8 @@
 // Unknowns: endpin length, floor point (x, y), lean (string line from vertical), side (neck towards the player's left), turn.
 // Residuals: the back's upper rim touching the sternum target (the contact may slide across the rim), head clearance >= 15 mm
 // to the neck / pegbox / pegs / scroll (soft barrier on the real head skin), the C peg's end near the left ear, priors.
-import { v3, m3, DEG, clamp } from './math.js';
+import { v3, m3, DEG, clamp, quat } from './math.js';
+const quatOf = (R) => quat.fromM3(R), quatTo = (q) => quat.toM3(q);
 import { solveLin } from './chain.js';
 import { carry } from './body.js';
 import { clearance } from './collide.js';
@@ -141,3 +142,146 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE, ctx = {}) {
   out.landmarks = lm; out.headPtsBones = headBones;
   return out;
 }
+
+// ------------------------------------------------------------------------------------------------------------ violin / viola
+// Violin and viola (Galamian, Principles of Violin Playing and Teaching, "The holding of the violin"; Flesch, The Art of Violin
+// Playing I; Fischer, Basics): the back near the end button rests on the left collarbone (through the shirt), the jaw (not the
+// chin's point) on the chinrest, the head turned only a little; the scroll points ~40 deg left of straight ahead, about level
+// with the chin or a little higher; the instrument rolled ~30 deg so the top faces up and towards the bow (E side lower). The
+// six contact equations (collarbone, jaw) and these three style priors fix the 6-DOF placement.
+export const VIOLIN_STYLE = {
+  az: 40, azSd: 10,          // deg: the neck's direction left of straight ahead (horizontal plane)
+  el: 5, elSd: 5,            // deg: scroll above the horizontal (about level with the chin; higher lifts the left arm)
+  roll: 30, rollSd: 8,       // deg: the E side lower (top towards the bow arm)
+  collarGap: 0.035, collarGapSd: 0.015,  // m: shirt + shoulder rest between the collarbone and the back (solved per player: longer necks, taller rests)
+  jawGap: 0.003,             // m: skin to the chin cup
+};
+
+// skin landmarks of a posed body for the violin: the left jaw's underside and the top of the left collarbone
+export function violinLandmarks(rig, skin, pose) {
+  const hb = rig.bone('head'), Hp = pose.p.get('head'), HR = pose.R.get('head');
+  // in the head's rest frame relative to the head joint (rest rig axes: +x left, -y forward, +z up)
+  const loc = skin.local('head');
+  let jaw = [];
+  loc.pts.forEach((q, i) => {
+    const r = m3.mulv(hb.R, q);                         // rest offset from the joint, rig axes
+    if (r[0] > 0.03 && r[0] < 0.055 && r[1] > -0.07 && r[1] < -0.03) jaw.push({ r, i });
+  });
+  jaw.sort((a, b) => a.r[2] - b.r[2]);
+  jaw = jaw.slice(0, 4);
+  const jr = jaw.reduce((s, j) => v3.add(s, j.r), [0, 0, 0]).map((v) => v / Math.max(1, jaw.length));
+  const jawW = v3.add(Hp, m3.mulv(HR, m3.tmulv(hb.R, jr)));
+  const jawN = v3.norm(m3.mulv(HR, m3.tmulv(hb.R, [0, 0, -1])));     // the jaw's underside faces down (head frame)
+  // collarbone top: clavicle_l skin, 5-10 cm left of the midline (sternum), the highest point
+  const st = carry(rig, pose, 'spine_05', rig.body.landmarks.sternum);
+  const cl = skin.world(pose, [...skin.of(['clavicle_l', 'spine_05']), 'clavicle_pec_l']);
+  let best = null;
+  const side = v3.norm(m3.mulv(pose.R.get('spine_05'), m3.tmulv(rig.bone('spine_05').R, [1, 0, 0])));
+  const front = v3.norm(m3.mulv(pose.R.get('spine_05'), m3.tmulv(rig.bone('spine_05').R, [0, -1, 0])));
+  const neckBase = pose.p.get('neck_01');
+  for (const q of cl) {
+    const dx = v3.dot(v3.sub(q.p, st), side), df = v3.dot(v3.sub(q.p, neckBase), front);
+    if (dx > 0.03 && dx < 0.07 && df > 0.0 && q.p[2] < neckBase[2] + 0.01 && (!best || q.p[2] > best.p[2])) best = q;
+  }
+  const collar = best ? best.p : carry(rig, pose, 'clavicle_l', rig.body.landmarks.clavicle_top_l);
+  return { jaw: jawW, jawN, collar, collarN: best ? best.n : [0, 0, 1] };
+}
+
+// head on the chinrest: a rotation of the head about the neck base (split over neck_01 / neck_02 / head per frame): turn to
+// the left, nod down, tilt to the left; returned as a world rotation in the body frame
+export function headTurn(fH, left, h) {
+  const up = [0, 0, 1];
+  return m3.mul(m3.axisAngle(up, h[0] * DEG), m3.mul(m3.axisAngle(fH, -h[2] * DEG), m3.axisAngle(left, h[1] * DEG)));
+}
+
+export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
+  const spec = inst.spec;
+  const lm0 = violinLandmarks(rig, ctx.skin, pose);
+  const cc = spec.body.collarbone_contact, ch = spec.body.chinrest;
+  const fwd = v3.norm(m3.mulv(pose.R.get('pelvis'), m3.tmulv(rig.bone('pelvis').R, [0, -1, 0])));
+  const fH = v3.norm([fwd[0], fwd[1], 0]), left = v3.cross([0, 0, 1], fH);
+  const piv = pose.p.get('neck_01');
+  const headPts0 = ctx.skin ? ctx.skin.world(pose, ctx.skin.of(['head', 'neck_02'])).filter((_, i) => i % 3 === 0) : [];
+  const torso = ctx.skin ? ctx.skin.world(pose, [...ctx.skin.of(['spine_05', 'clavicle_l']), 'clavicle_pec_l']).filter((_, i) => i % 2 === 0) : [];
+  const cloud = ctx.cloud;
+  const torsoFree = torso.filter((q) => v3.dist(q.p, lm0.collar) > 0.04);     // around the contact the shoulder rest takes it
+  const rotOf = (x) => m3.mul(m3.axisAngle([1, 0, 0], x[3]), m3.mul(m3.axisAngle([0, 1, 0], x[4]), m3.axisAngle([0, 0, 1], x[5])));
+  const az = style.az * DEG, el = style.el * DEG, rl = style.roll * DEG;
+  const yW = v3.norm(v3.add(v3.add(v3.scale(fH, Math.cos(az) * Math.cos(el)), v3.scale(left, Math.sin(az) * Math.cos(el))), [0, 0, Math.sin(el)]));
+  const xFlat = v3.norm(v3.cross(yW, [0, 0, 1]));
+  const xW = v3.norm(v3.add(v3.scale(xFlat, Math.cos(rl)), [0, 0, -Math.sin(rl)]));
+  const Rinit = m3.frameXZ(xW, v3.cross(xW, yW));
+  // x = [p (3), rotation (3), collarbone gap, head turn, nod, tilt (deg)]
+  const place = (x) => ({ R: m3.mul(rotOf(x), Rinit), p: x.slice(0, 3) });
+  const HP = { turn: 25, turnSd: 15, nod: 15, nodSd: 10, tilt: 8, tiltSd: 8 };
+  const rotHead = (x, p) => v3.add(piv, m3.mulv(headTurn(fH, left, x.slice(7, 10)), v3.sub(p, piv)));
+  const resid = (x, full = true) => {
+    const T = place(x);
+    const Rh = headTurn(fH, left, x.slice(7, 10));
+    const jaw = rotHead(x, lm0.jaw), jawN = m3.mulv(Rh, lm0.jawN);
+    const c = v3.add(m3.mulv(T.R, cc), T.p), j = v3.add(m3.mulv(T.R, ch), T.p);
+    const nBack = m3.mulv(T.R, [0, 0, -1]);
+    const r = [...v3.sub(v3.madd(c, nBack, x[6]), lm0.collar).map((v) => v * 300), ...v3.sub(j, v3.madd(jaw, jawN, style.jawGap)).map((v) => v * 300)];     // contacts stiff (3.3 mm)
+    r.push((x[6] - style.collarGap) / style.collarGapSd, x[6] < 0.004 ? (0.004 - x[6]) / 0.001 : 0);
+    const y = m3.mulv(T.R, [0, 1, 0]), xx = m3.mulv(T.R, [1, 0, 0]);
+    const yaz = Math.atan2(v3.dot(y, left), v3.dot(y, fH)), yel = Math.asin(clamp(y[2], -1, 1)), xrl = Math.asin(clamp(-xx[2], -1, 1));
+    r.push((yaz / DEG - style.az) / style.azSd, (yel / DEG - style.el) / style.elSd, (xrl / DEG - style.roll) / style.rollSd);
+    r.push((x[7] - HP.turn) / HP.turnSd, (x[8] - HP.nod) / HP.nodSd, (x[9] - HP.tilt) / HP.tiltSd);
+    if (full && cloud && !process.env.NOBAR) {
+      // head (except around the jaw's contact) and chest stay clear of the instrument
+      const hp = headPts0.filter((q) => v3.dist(q.p, lm0.jaw) > 0.04).map((q) => ({ p: rotHead(x, q.p) }));
+      const ch1 = clearance(hp, cloud, T, 0.03, 0.002), ch2 = clearance(torsoFree, cloud, T, 0.03, 0.002);
+      r.push(ch1.soft < 0 ? -ch1.soft / 0.002 : 0, ch2.soft < 0 ? -ch2.soft / 0.002 : 0);
+    }
+    return r;
+  };
+  let x = [...v3.sub(lm0.collar, m3.mulv(Rinit, cc)), 0, 0, 0, style.collarGap, HP.turn, HP.nod, HP.tilt];
+  const steps = [1e-4, 1e-4, 1e-4, 1e-3, 1e-3, 1e-3, 1e-4, 0.05, 0.05, 0.05];
+  const n = x.length;
+  let r = resid(x), e = r.reduce((a, b) => a + b * b, 0);
+  for (let it = 0; it < 80; it++) {
+    const J = steps.map((h, k) => { const x2 = x.slice(); x2[k] += h; return resid(x2).map((v, i) => (v - r[i]) / h); });
+    const A = J.map((a) => J.map((b) => a.reduce((s2, v, i) => s2 + v * b[i], 0)));
+    for (let k = 0; k < n; k++) A[k][k] += 1e-6 + A[k][k] * 1e-3;
+    const g = J.map((a) => -a.reduce((s2, v, i) => s2 + v * r[i], 0));
+    const dx = solveLin(A, g);
+    if (!dx) break;
+    let ok = false, step = 1;
+    for (let ls = 0; ls < 8; ls++) { const x2 = x.map((v, i) => v + dx[i] * step); const r2 = resid(x2), e2 = r2.reduce((a, b) => a + b * b, 0); if (e2 < e) { x = x2; r = r2; e = e2; ok = true; break; } step *= 0.5; }
+    if (!ok) break;
+  }
+  const T = place(x);
+  const y = m3.mulv(T.R, [0, 1, 0]), xx = m3.mulv(T.R, [1, 0, 0]);
+  return { T, landmarks: lm0, collarGap: x[6], head: { turn: x[7], nod: x[8], tilt: x[9], R: headTurn(fH, left, x.slice(7, 10)), fH, left }, residual: r.map((v) => +v.toFixed(3)),
+    az: Math.atan2(v3.dot(y, left), v3.dot(y, fH)) / DEG, el: Math.asin(y[2]) / DEG, roll: Math.asin(-xx[2]) / DEG,
+    collar_mm: +(v3.len(r.slice(0, 3)) / 0.3).toFixed(1), jaw_mm: +(v3.len(r.slice(3, 6)) / 0.3).toFixed(1) };
+}
+
+// rest position (violin / viola) on the lap: standing on the left thigh near the knee, scroll up, the top towards the player's
+// right (the left hand holds the neck), tilted back towards the player a little
+export function violinRest(rig, pose, inst) {
+  const H = pose.p.get('thigh_l'), K = pose.p.get('calf_l');
+  const fwd = v3.norm(m3.mulv(pose.R.get('pelvis'), m3.tmulv(rig.bone('pelvis').R, [0, -1, 0])));
+  const fH = v3.norm([fwd[0], fwd[1], 0]), left = v3.cross([0, 0, 1], fH);
+  const seat = v3.add(v3.lerp(H, K, 0.72), [0, 0, 0.075]);          // on top of the thigh (its radius) near the knee
+  const yW = v3.norm(v3.add(v3.add([0, 0, 1], v3.scale(fH, 0.30)), v3.scale(left, 0.15)));   // scroll up, a little forward and out
+  const zW = v3.norm(v3.perp(v3.scale(left, -1), yW));                // top towards the player's right
+  const R = m3.frameYZ(yW, zW);
+  const eb = inst.spec.body.end_button;
+  return { R, p: v3.sub(seat, m3.mulv(R, eb)) };
+}
+
+// rest <-> play: rotation slerp; position along an arc that first lifts away from the body (forward / out), never through it
+export function blendHold(Trest, Tplay, s, fwd) {
+  const k = smoothT(s);
+  const R = slerpRot(Trest.R, Tplay.R, k);
+  const lift = v3.add(v3.scale(fwd, 0.10), [0, 0, 0.06]);
+  const a = Trest.p, d = Tplay.p, b = v3.add(v3.lerp(a, d, 0.33), lift), c = v3.add(v3.lerp(a, d, 0.66), v3.scale(lift, 0.8));
+  const u = k, mu = 1 - u;
+  const p = [0, 1, 2].map((i) => mu * mu * mu * a[i] + 3 * mu * mu * u * b[i] + 3 * mu * u * u * c[i] + u * u * u * d[i]);
+  return { R, p };
+}
+const smoothT = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };
+const slerpRot = (A, B, t) => { const q = quatOf(A), w = quatOf(B); let d = q.reduce((s, v, i) => s + v * w[i], 0); const w2 = d < 0 ? w.map((v) => -v) : w; d = Math.abs(d);
+  if (d > 0.9995) { const r = q.map((v, i) => v + (w2[i] - v) * t); const l = Math.hypot(...r); return quatTo(r.map((v) => v / l)); }
+  const th = Math.acos(d), s = Math.sin(th); return quatTo(q.map((v, i) => (v * Math.sin((1 - t) * th) + w2[i] * Math.sin(t * th)) / s)); };

@@ -19,6 +19,7 @@ export class BasePose {
     this.frame = opts.frame ?? null;
     this.sway = opts.sway ?? 1;
     this.lean = opts.lean ?? 7;          // deg: the trunk inclined forward over the instrument (spine_02..04 share it)
+    this.neutralHead = opts.neutralHead ?? false;   // neck and head at the rig's rest relation (facing forward), not the source's
     this.bones = [...TORSO, ...LEGS, 'clavicle_l', 'clavicle_r'].filter((n) => anim.bones[n]);
   }
   _frameLocals(f) {
@@ -38,6 +39,7 @@ export class BasePose {
   at(t) {
     const f = this.frame !== null ? this.frame : t * this.fps;
     const { R, P } = this._frameLocals(f);
+    if (this.neutralHead) for (const b of ['neck_01', 'neck_02', 'head']) R[b] = this.rig.bone(b).lR;
     if (this.lean) {
       for (const b of ['spine_02', 'spine_03', 'spine_04']) {
         const bb = this.rig.bone(b), pb = this.rig.bone(bb.parent);
