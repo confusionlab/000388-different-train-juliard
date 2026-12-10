@@ -1,0 +1,100 @@
+"""Younger skin maps for a MetaHuman face: attenuate the wrinkle band of Epic's synthesized head normal and base colour.
+
+  python skin_young.py --player violin_right [--k 0.2] [--k-albedo 0.3] [--qa]
+In : <work>/skin/<p>_T_Head_N_VT.png (8K) and _T_Head_BC_VT.png (2K) from ue_export_tex.py (Epic's synthesized maps of the assembled character).
+Out: <work>/skin/<p>_head_normal.png (16-bit RGB tangent normal), <p>_head_albedo.png (sRGB), <p>_young_qa.jpg.
+     ue_skin_apply.py puts them on the built face materials ('Normal Baked VT', 'Basecolor Baked VT').
+
+Why: the conformed head geometry under the source model's own albedo reads as young (bl_compare_views), but the MetaHuman renders read
+20-30 years older. The age is in the synthesized maps: the normal map carries nasolabial folds, forehead / glabella lines, crow's feet,
+under-eye bags and jowl lines; the base colour darkens the same creases. Frequency split per map: low band (> sigma_l: face forms,
+regional tone such as cheek redness) and high band (< sigma_s: pores, fine texture) are kept; the middle band (wrinkles, folds, bags) is
+multiplied by k inside a UV mask of the face and neck. Ears, nostrils, lips and the lash line keep their full detail.
+"""
+import argparse, json, os
+import cv2
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CFG = json.load(open(os.path.join(HERE, "mh_config.json")))
+ap = argparse.ArgumentParser()
+ap.add_argument("--player", required=True)
+ap.add_argument("--k", type=float, default=0.2, help="normal-map wrinkle band gain inside the mask")
+ap.add_argument("--k-albedo", type=float, default=0.5, help="base-colour crease band gain inside the mask")
+ap.add_argument("--sigma-s", type=float, default=3.0, help="pore band edge, px at 8K")
+ap.add_argument("--sigma-l", type=float, default=160.0, help="form band edge, px at 8K")
+ap.add_argument("--sigma-s-albedo", type=float, default=2.5, help="pore / freckle band edge of the base colour, px of its own size (2K)")
+ap.add_argument("--qa", action="store_true")
+a = ap.parse_args()
+S = f"{CFG['work']}/skin/{a.player}"
+
+# keep-zones in UV (u, v from the top-left; MetaHuman head layout): (u0, u1, v0, v1, keep 0..1)
+KEEP = [(0.04, 0.20, 0.30, 0.60, 1.0), (0.80, 0.96, 0.30, 0.60, 1.0),       # ears
+        (0.40, 0.60, 0.535, 0.605, 0.85),                                      # lips
+        (0.42, 0.58, 0.465, 0.52, 0.8),                                        # nostrils / alar groove
+        (0.285, 0.435, 0.355, 0.39, 0.9), (0.565, 0.715, 0.355, 0.39, 0.9)]    # lash line / lid margin
+
+
+def mask(n):
+    """1 = attenuate the middle band, 0 = keep. Face + neck region, keep-zones cut out, feathered."""
+    m = np.zeros((1024, 1024), np.float32)
+    cv2.ellipse(m, (512, 520), (430, 470), 0, 0, 360, 1.0, -1)              # face, forehead, jaw, upper neck
+    cv2.rectangle(m, (60, 640), (964, 1024), 1.0, -1)                        # neck / below the jaw
+    for u0, u1, v0, v1, k in KEEP:
+        x0, x1, y0, y1 = int(u0 * 1024), int(u1 * 1024), int(v0 * 1024), int(v1 * 1024)
+        sub = np.zeros_like(m)
+        cv2.ellipse(sub, ((x0 + x1) // 2, (y0 + y1) // 2), ((x1 - x0) // 2, (y1 - y0) // 2), 0, 0, 360, 1.0, -1)
+        m = m * (1 - sub * k)
+    m = cv2.GaussianBlur(m, (0, 0), 8)
+    return cv2.resize(m, (n, n), interpolation=cv2.INTER_LINEAR)
+
+
+def blur_big(x, sigma):
+    """Large Gaussian via a downsampled pass (8K x sigma 160 directly is slow)."""
+    h = x.shape[0]; f = max(1, int(sigma // 8)); sm = cv2.resize(x, (h // f, h // f), interpolation=cv2.INTER_AREA)
+    sm = cv2.GaussianBlur(sm, (0, 0), sigma / f)
+    return cv2.resize(sm, (h, h), interpolation=cv2.INTER_LINEAR)
+
+
+def split(x, ss, sl):
+    lo = blur_big(x, sl); s = cv2.GaussianBlur(x, (0, 0), ss)
+    return lo, s - lo, x - s
+
+
+rep = {"player": a.player, "args": vars(a)}
+# --- normal map
+n = cv2.imread(f"{S}_T_Head_N_VT.png", cv2.IMREAD_UNCHANGED)
+depth = 65535.0 if n.dtype == np.uint16 else 255.0
+N = n[..., :3][..., ::-1].astype(np.float32) / depth * 2 - 1                 # RGB in -1..1
+H = N.shape[0]; sc = H / 8192.0
+M = mask(H)
+xy = N[..., :2]
+out = np.empty_like(xy)
+for c in range(2):
+    lo, mid, hi = split(np.ascontiguousarray(xy[..., c]), a.sigma_s * sc, a.sigma_l * sc)
+    rep[f"normal_mid_rms_{c}"] = float(np.sqrt(np.mean((mid * M) ** 2)))
+    out[..., c] = lo + mid * (1 - M * (1 - a.k)) + hi
+z = np.sqrt(np.clip(1 - out[..., 0] ** 2 - out[..., 1] ** 2, 0.0, 1.0))
+NO = np.dstack([out, z])
+cv2.imwrite(f"{S}_head_normal.png", np.clip((NO * 0.5 + 0.5) * 65535, 0, 65535).astype(np.uint16)[..., ::-1])
+del N, xy, out, z
+# --- base colour (sRGB 8-bit), log-linear split so creases are multiplicative shading
+b = cv2.imread(f"{S}_T_Head_BC_VT.png", cv2.IMREAD_UNCHANGED)
+B = b[..., :3].astype(np.float32) / 255.0
+lin = np.where(B <= 0.04045, B / 12.92, ((B + 0.055) / 1.055) ** 2.4)
+L = np.log(np.clip(lin, 1e-4, 1)); hb = B.shape[0]; scb = hb / 8192.0; Mb = mask(hb)[..., None]
+lo, mid, hi = split(L, a.sigma_s_albedo, a.sigma_l * scb)
+rep["albedo_mid_rms"] = float(np.sqrt(np.mean((mid * Mb) ** 2)))
+L2 = lo + mid * (1 - Mb * (1 - a.k_albedo)) + hi
+lin2 = np.exp(L2)
+s2 = np.where(lin2 <= 0.0031308, lin2 * 12.92, 1.055 * np.clip(lin2, 0, None) ** (1 / 2.4) - 0.055)
+cv2.imwrite(f"{S}_head_albedo.png", np.clip(s2 * 255 + 0.5, 0, 255).astype(np.uint8))
+if a.qa:
+    v = lambda im: cv2.resize(im, (1024, 1024), interpolation=cv2.INTER_AREA)
+    n8 = lambda im: (np.clip(im * 0.5 + 0.5, 0, 1) * 255).astype(np.uint8)[..., ::-1]
+    N0 = n[..., :3].astype(np.float32) / depth
+    top = np.hstack([v((N0 * 255).astype(np.uint8)), v(n8(NO))])
+    bot = np.hstack([v(b[..., :3]), v(np.clip(s2 * 255, 0, 255).astype(np.uint8))])
+    cv2.imwrite(f"{S}_young_qa.jpg", np.vstack([top, bot]), [cv2.IMWRITE_JPEG_QUALITY, 88])
+json.dump(rep, open(f"{S}_young.json", "w"), indent=1)
+print("YOUNG OK", json.dumps(rep))

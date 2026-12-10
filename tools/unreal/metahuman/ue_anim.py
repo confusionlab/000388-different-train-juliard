@@ -1,11 +1,11 @@
 """Body animation of the MetaHuman from the retarget (bl_retarget.py): <work>/anim/<player>_body_anim.json -> AnimSequence
-/Game/MH/<player>/anim/A_<player>_body on the assembled body skeleton (30 fps keys, one per source frame).   mh.ps1 ue_anim.py -Cmd"""
+/Game/MH/<player>/anim/A_<player>_body on the assembled body skeleton (30 fps keys, one per source frame).   mh.ps1 ue_anim.py -Cmd [-Set MH_ANIM_JSON=<file>]  (MH_ANIM_JSON: another retarget, e.g. anim/cellist_body_anim_procplayE.json)"""
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unreal
 from mh_common import *
 try:
-    d = json.load(open(f"{WORK}/anim/{PLAYER}_body_anim.json"))
+    d = json.load(open(os.environ.get("MH_ANIM_JSON") or f"{WORK}/anim/{PLAYER}_body_anim.json"))
     mesh = unreal.load_asset(f"{ROOT}/built/MHC_{PV}/Body/SKM_MHC_{PV}_BodyMesh")
     skel = mesh.skeleton
     dest, name = f"{ROOT}/{PV}/anim", f"A_{PV}_body"
