@@ -2064,10 +2064,10 @@ Latency (3 s window, 9-12 s, one motion value changed, warm engine, `test/latenc
 
 | player | first frame | draft first frame | window complete | ms / frame |
 |---|---|---|---|---|
-| violin_right | 1.24-1.75 s | 0.43-0.81 s | 3.9-4.6 s (draft 1.8-2.3 s) | 32-36 |
-| cellist | 2.5-3.2 s | - | 7.9-8.9 s | 65-73 |
+| violin_right | 1.2-1.8 s | 0.43-0.81 s | 3.9-4.6 s (draft 1.8-2.7 s) | 32-37 |
+| cellist | 2.4-4.5 s | 1.7-2.5 s | 7.9-14 s | 65-116 |
 
-These were measured while other agents' jobs were running (normal for this machine). Under full load (CPU at 100 %, 115 node
+These were measured over five rounds while other agents' jobs were running (normal for this machine; the cello's spread is that load). The server's startup with a warm cache takes ~1 s per player. Under full load (CPU at 100 %, 115 node
 processes, two Unreal editors) the same violin window took 5.5 s to the first frame and 18 s to finish. The first exact frame waits for
 the 1 s warm-up (30 frames). A brain change adds the re-plan (~1-3 s). A change to a ⏱ value (grip / hold) re-solves the
 once-per-take state the first time: ~15 s (violin) and ~1-3 min (cello) when the machine is idle, cached afterwards.

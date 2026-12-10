@@ -187,7 +187,7 @@ function startRun(body) {
   p.on('exit', (code) => {
     r.status = code === 0 ? 'done' : 'failed'; r.ms = Date.now() - r.started;
     const mp4 = fs.existsSync(out) ? fs.readdirSync(out).filter((f) => f.endsWith('.mp4')) : [];
-    const ue = fs.existsSync(out) ? findFiles(out, /\.mp4$/i) : [];
+    const ue = [out, `T:/unreal/musician/renders/q_${name}`].flatMap((d) => (fs.existsSync(d) ? findFiles(d, /\.mp4$/i) : [])).sort((a, b) => /grid/.test(a) - /grid/.test(b));     // Unreal: handslab writes renders/q_<name>/
     r.videos = [...new Set([...mp4.map((f) => path.join(out, f)), ...ue])].map((f) => f.replace(/\\/g, '/'));
     try { r.tail = fs.readFileSync(r.log, 'utf8').split('\n').slice(-15).join('\n'); } catch {}
     log(`[run] ${name} ${r.status} in ${(r.ms / 1000).toFixed(0)} s`);
