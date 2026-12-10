@@ -89,15 +89,19 @@ E = np.empty(len(me.edges) * 2, np.int32); me.edges.foreach_get("vertices", E)
 TAB, DEG = neighbours(None, nv, edges=E.reshape(-1, 2))
 
 
+def signed(P, tree, maxd=0.05):
+    L, N, Fi, D = nearest(tree, P, maxd)
+    return np.where(Fi >= 0, ((P - L) * N).sum(1), 1.0), L, N
+
+
 def push(P, tree):
-    L, N, Fi, D = nearest(tree, P, DEPTH + CLEAR)
-    sd = np.where(Fi >= 0, ((P - L) * N).sum(1), 1.0)
+    sd, L, N = signed(P, tree, DEPTH + CLEAR)
     m = (sd < CLEAR) & (sd > -DEPTH)
     P[m] += N[m] * (CLEAR - sd[m])[:, None]
     return m
 
 
-moved = []
+moved = []; reverted = []
 t0 = time.time()
 for f in range(nf):
     P = data[f].astype(np.float64).copy()
@@ -114,11 +118,21 @@ for f in range(nf):
             Ds = smooth_field(Dp, TAB, DEG, SPREAD, 0.5)
             P = P0 + np.where(mm[:, None], Dp, np.where((np.linalg.norm(Ds, axis=1) > 1e-5)[:, None], 0.8 * Ds, 0.0))
             mm |= push(P, tree)
+        if mm.any():
+            # never worse than the simulation: where two skin surfaces overlap (elbow crease, armpit of a lowered arm) a push or the
+            # spread can carry a vertex deeper into the other surface (viola_right's bow-arm armpit: 15 -> 35 mm) -> such vertices
+            # get back the better of the raw and the pushed position, judged by the same signed distance as the check
+            idx = np.where(mm)[0]
+            s0, _, _ = signed(P0[idx], tree); s1, _, _ = signed(P[idx], tree)
+            bad = s1 < np.minimum(s0, 0.0) - 1e-4
+            P[idx[bad]] = P0[idx[bad]]
+            reverted.append(int(bad.sum()))
         moved.append(int(mm.sum()))
     W.add(P)
     if f % 100 == 0:
         log(NAME, "frame", f, "/", nf, "moved", moved[-1] if moved else 0, "%.2f s/frame" % ((time.time() - t0) / (f + 1)))
 W.close()
-json.dump(dict(garment=NAME, frames=nf, moved_mean=float(np.mean(moved)), moved_max=int(np.max(moved)), clear=CLEAR, depth=DEPTH, iters=ITERS, spread=SPREAD, core=CORE if SIDES else None, core_radii=RAD),
+json.dump(dict(garment=NAME, frames=nf, moved_mean=float(np.mean(moved)), moved_max=int(np.max(moved)), clear=CLEAR, depth=DEPTH, iters=ITERS, spread=SPREAD, core=CORE if SIDES else None, core_radii=RAD,
+               reverted_mean=float(np.mean(reverted)) if reverted else 0.0, reverted_max=int(np.max(reverted)) if reverted else 0),
           open(os.path.join(CACHE, NAME + TOUT + "_fix.json"), "w"), indent=1)
 log("FIX DONE", NAME, "moved per frame: mean %.0f max %d" % (np.mean(moved), np.max(moved)))

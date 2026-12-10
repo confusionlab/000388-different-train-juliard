@@ -51,7 +51,7 @@ P = dict(
     tie=False,
     style="suit",                   # "suit" | "dress" (viola_right: fitted bodice with wrap-V + collar, 3/4 sleeves, flared skirt, heels)
     d_waist_above_pelvis=0.19, d_hem_below_knee=0.10, d_flare=0.42, d_ease_hip=0.022, d_cols_half=48, heel=0.055, d_v_bottom_above_waist=0.11,
-    d_band_fade=0.08,
+    d_band_fade=0.08, d_band_gap=0.006,
 )
 P.update(SPEC.get("params", {}))
 REPORT = {"player": PLAYER, "params": P}
@@ -108,7 +108,12 @@ if zs_up[-1] - z_crotch > 0.003: zs_up = np.r_[zs_up, z_crotch]
 R = np.array([polar(hull2d(slice_pts(VS, FS, z, NOARM_T)), c0, TH) for z in zs_up])
 R = np.where(np.isnan(R), np.nanmedian(R), R)
 g = smoothstep(z_top, pel[2] - 0.02, zs_up)
-R = R + (P["tr_ease_band"] + (P["tr_ease_hip"] - P["tr_ease_band"]) * g)[:, None]
+# dress: the skirt's waistband must sit OUTSIDE the bodice it covers (both are pinned there): with band ease 0.008 under a bodice of waist
+# ease 0.010 the bodice showed 1-3 mm through the top 3 cm of the skirt in every frame (round 2: ~420 vertices = the jagged streaks
+# under viola_right's waistband)
+e_band = max(P["tr_ease_band"], P["j_ease_waist"] + P["d_band_gap"]) if DRESS else P["tr_ease_band"]
+e_hip = max(P["tr_ease_hip"], e_band) if DRESS else P["tr_ease_hip"]
+R = R + (e_band + (e_hip - e_band) * g)[:, None]
 for _ in range(3):
     R = smooth_ring(R, 1); Rv = R.copy(); Rv[1:-1] = 0.25 * R[:-2] + 0.5 * R[1:-1] + 0.25 * R[2:]; R = Rv
 M = P["tr_cols_half"] if not DRESS else P["d_cols_half"]; Ki = P["tr_cols_inner"]

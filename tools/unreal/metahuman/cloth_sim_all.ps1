@@ -11,6 +11,8 @@
 #     retarget scene's). -Frames N: only the first N bake frames (quick test). Implies -Post (waits for the sims).
 #   -Out <folder>: work folder of a variant without a bake (e.g. cloth\motion\<player>_procplay: same chain on the deployed retarget scene).
 #   -Post: wait for the sims, then bl_cloth_fix.py per garment (tag <Tag>f), bl_cloth_export.py --check 50 --qa (3 frames) --abc.
+#   -PostOnly: only fix + export (+ -Import) of finished sims (same -Player / -Bake or -Out / -Tag).
+#   -ImportOnly: only the import stage of a finished variant (same -Player / -Bake or -Out).
 #   -Import: then mh.ps1 ue_cloth.py (geometry caches + materials, 7-9 min; MH project slot: claimed / released in
 #     T:\unreal\musician\PROGRESS.md as [characters-cloth]) into /Game/MH/<player>/cloth_<bake>/ (variant folder; not the carriage scene).
 # -Player: cellist (default; bl_cloth_build.py, files in cloth\) or another player (bl_suit_build.py unless -Builder; files in cloth\<player>\;
@@ -22,7 +24,7 @@
 # Run it detached for the long chain: Start-Process powershell -ArgumentList "-ExecutionPolicy Bypass -File ... -Bake latest" -WindowStyle Hidden
 param([string]$Player = "cellist", [string]$Builder = "", [string]$Tag = "", [int]$End = -1, [switch]$NoBuild, [switch]$BuildOnly, [string]$Garments = "",
       [string]$Retarget = "", [string]$Blend = "", [string]$GarmentArgs = "",
-      [string]$Bake = "", [string]$Body = "", [int]$Frames = 0, [switch]$Post, [switch]$Import, [string]$QaFrames = "", [string]$Out = "")
+      [string]$Bake = "", [string]$Body = "", [int]$Frames = 0, [switch]$Post, [switch]$Import, [string]$QaFrames = "", [string]$Out = "", [switch]$ImportOnly, [switch]$PostOnly)
 $here = (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $bl = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe"
 $env:MH_PLAYER = $Player
@@ -34,6 +36,7 @@ function RunBl($argline, $logname) {
   $null = $p.Handle; $p.WaitForExit(); return $p.ExitCode
 }
 $bakeName = ""
+if ($PostOnly) { $Post = $true }
 if ($Bake) {
   $root = "T:/unreal/musician/motion/bake"
   if ($Bake -eq "latest") { $Bake = (Get-Content "$root/LATEST.txt" -Raw).Trim() }
@@ -53,7 +56,25 @@ if ($Out) { $cdir = $Out; $env:MH_CLOTH_DIR = $Out }     # any other variant fol
 $logs = "$cdir/logs"
 New-Item -ItemType Directory -Force $logs, "$cdir/work", "$cdir/cache" | Out-Null
 $script:chainlog = "$logs/chain$Tag.log"
-if ($Bake) {
+function DoImport {
+  if (-not $Bake -and -not $Out) { Say "import skipped: deployed folder (run ue_cloth.py directly)"; return }
+  $dst = "_" + ((Split-Path -Leaf $cdir) -replace "^${Player}_", "")     # variant asset folder cloth_<bake | variant>: never the deployed GC_*
+  $pl = "T:/unreal/musician/PROGRESS.md"
+  for ($w = 0; $w -lt 90; $w++) {          # wait (up to 90 min) while another agent holds an open claim on the MH project
+    $last = @{}
+    foreach ($l in (Get-Content $pl)) { if ($l -match "\[([\w-]+)\] (CLAIM|DONE) MH project") { $last[$Matches[1]] = $Matches[2] } }
+    $held = @($last.Keys | Where-Object { $last[$_] -eq "CLAIM" })
+    if ($held.Count -eq 0) { break }
+    if ($w -eq 0) { Say "MH project held by $($held -join ','); waiting" }
+    Start-Sleep -Seconds 60
+  }
+  if ($held.Count -gt 0) { Say "MH project still held by $($held -join ','): import skipped"; return }
+  Add-Content -Path $pl -Value ("- {0:yyyy-MM-dd HH:mm} [characters-cloth] CLAIM MH project: ue_cloth.py import $Player cloth$dst (geometry caches + materials, ~8 min, no render)" -f (Get-Date))
+  & powershell -ExecutionPolicy Bypass -File "$here/mh.ps1" ue_cloth.py -NoLock -Set "MH_PLAYER=$Player;MH_CLOTH_DIR=$cdir;MH_CLOTH_DST=$dst;MH_CLOTH_STEPS=import,materials" | ForEach-Object { Say $_ }
+  Add-Content -Path $pl -Value ("- {0:yyyy-MM-dd HH:mm} [characters-cloth] DONE MH project (ue_cloth.py import $Player cloth$dst)" -f (Get-Date))
+}
+if ($ImportOnly) { DoImport; exit 0 }
+if ($Bake -and -not $PostOnly) {
   $motion = "T:/unreal/metahuman/anim/${Player}_motion_$bakeName.blend"
   $src = if ($Retarget) { $Retarget } else { "T:/unreal/metahuman/anim/${Player}_retarget.blend" }
   $a = "-b `"$src`" -P `"$here/bl_motion_anim.py`" -- --bake `"$Bake`" --out `"$motion`" --take `"$cdir/work/take.json`""
@@ -71,7 +92,7 @@ if ($End -lt 0) {                # the take length: <cloth dir>/work/take.json (
 if (-not $Builder) { $Builder = if ($Player -eq "cellist") { "bl_cloth_build.py" } else { "bl_suit_build.py" } }
 if (-not $Retarget) { $Retarget = "T:/unreal/metahuman/anim/${Player}_retarget.blend" }
 if (-not $Blend) { $Blend = "$cdir/work/garments.blend" }
-if (-not $NoBuild) {
+if (-not $NoBuild -and -not $PostOnly) {
   $x = RunBl "-b `"$Retarget`" -P `"$here/$Builder`" -- --norender" "build$Tag"
   Say "build exit $x ($Builder from $Retarget); log $logs/build$Tag.log"
 }
@@ -85,20 +106,26 @@ $extra = @{}
 foreach ($kv in $GarmentArgs.Split(";")) { if ($kv -match "^\s*(\w+)=(.*)$") { $extra[$Matches[1]] = $Matches[2] } }
 $procs = @()
 foreach ($g in $Garments.Split(",")) {
+  if ($PostOnly) { break }
   $x = if ($extra.ContainsKey($g)) { " " + $extra[$g] } else { "" }
   $procs += Start-Process -FilePath $bl -ArgumentList "-b `"$Blend`" -P `"$here/bl_cloth_sim.py`" -- $g --end $End --tag `"$Tag`"$x" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logs/sim_$g$Tag.log" -RedirectStandardError "$logs/sim_$g${Tag}_err.log"
   Say "started $g$Tag on $Blend$x (end $End)"
 }
-Say "started ($Player, tag '$Tag', end $End)"
+if (-not $PostOnly) { Say "started ($Player, tag '$Tag', end $End)" }
 if (-not $Post) { exit 0 }
 foreach ($p in $procs) { $p.WaitForExit() }
 Say ("sims done ({0:N1} min)" -f ((Get-Date) - $t00).TotalMinutes)
-foreach ($g in $Garments.Split(",")) { if (-not (Test-Path "$cdir/cache/$g$Tag.pc2")) { Say "FAILED: no cache $g$Tag"; exit 1 } }
-# post-pass: crease-aware push-out per garment (skirts / bodice deeper: hem / tuck vertices can be trapped up to ~4 cm)
+foreach ($g in $Garments.Split(",")) {        # every sim must have reached the end frame (a killed / crashed sim leaves a partial cache)
+  $pj = "$cdir/cache/$g${Tag}_progress.json"
+  $fr = if (Test-Path $pj) { [int]((Get-Content $pj -Raw | ConvertFrom-Json).frame) } else { -1 }
+  if ($fr -ne $End) { Say "FAILED: $g$Tag stopped at frame $fr of $End"; exit 1 }
+}
+# post-pass: crease-aware push-out per garment (skirts / bodice / sleeves deeper: hem / tuck / armpit vertices can be trapped up to ~4 cm;
+# the fix never leaves a vertex deeper than the sim had it)
 $fixed = "${Tag}f"
 $procs = @()
 foreach ($g in $Garments.Split(",")) {
-  $d = if ($g -match "skirt|bodice") { " --depth 0.06" } else { "" }
+  $d = if ($g -match "skirt|bodice") { " --depth 0.06" } elseif ($g -match "sleeve") { " --depth 0.05" } else { "" }
   $procs += Start-Process -FilePath $bl -ArgumentList "-b `"$Blend`" -P `"$here/bl_cloth_fix.py`" -- $g --in `"$Tag`" --out `"$fixed`"$d" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logs/fix_$g$fixed.log" -RedirectStandardError "$logs/fix_$g${fixed}_err.log"
 }
 foreach ($p in $procs) { $p.WaitForExit() }
@@ -108,20 +135,5 @@ if (-not $n) { $n = 1700 }
 if (-not $QaFrames) { $QaFrames = "{0},{1},{2}" -f (60 + [int]($n * 0.15)), (60 + [int]($n * 0.48)), (60 + [int]($n * 0.8)) }
 $x = RunBl "-b `"$Blend`" -P `"$here/bl_cloth_export.py`" -- --tag `"$fixed`" --check 50 --qa `"$($fixed.TrimStart('_'))`" $QaFrames --abc" "export$fixed"
 Say "export exit ${x}: check $cdir/work/check$fixed.json, QA $cdir/qa/$($fixed.TrimStart('_'))_*, Alembic $cdir/abc/"
-if ($Import) {
-  $pl = "T:/unreal/musician/PROGRESS.md"
-  for ($w = 0; $w -lt 90; $w++) {          # wait (up to 90 min) while another agent holds an open claim on the MH project
-    $last = @{}
-    foreach ($l in (Get-Content $pl)) { if ($l -match "\[([\w-]+)\] (CLAIM|DONE) MH project") { $last[$Matches[1]] = $Matches[2] } }
-    $held = @($last.Keys | Where-Object { $last[$_] -eq "CLAIM" })
-    if ($held.Count -eq 0) { break }
-    if ($w -eq 0) { Say "MH project held by $($held -join ','); waiting" }
-    Start-Sleep -Seconds 60
-  }
-  if ($held.Count -gt 0) { Say "MH project still held by $($held -join ','): import skipped"; exit 2 }
-  Add-Content -Path $pl -Value ("- {0:yyyy-MM-dd HH:mm} [characters-cloth] CLAIM MH project: ue_cloth.py import $Player cloth_$bakeName (geometry caches + materials, ~8 min, no render)" -f (Get-Date))
-  $dst = if ($bakeName) { "_$bakeName" } else { "" }
-  & powershell -ExecutionPolicy Bypass -File "$here/mh.ps1" ue_cloth.py -NoLock -Set "MH_PLAYER=$Player;MH_CLOTH_DIR=$cdir;MH_CLOTH_DST=$dst;MH_CLOTH_STEPS=import,materials" | ForEach-Object { Say $_ }
-  Add-Content -Path $pl -Value ("- {0:yyyy-MM-dd HH:mm} [characters-cloth] DONE MH project (ue_cloth.py import $Player cloth_$bakeName)" -f (Get-Date))
-}
+if ($Import) { DoImport }
 Say ("CHAIN DONE ({0:N1} min)" -f ((Get-Date) - $t00).TotalMinutes)
