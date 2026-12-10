@@ -93,8 +93,10 @@ pinky and index places), `balance_x`, `mass`, `mesh_to_bf`, `unreal`.
         "down": 0..1,                    // 1 = pressing the string to the board, 0 = fully lifted
         "hover": metres,                 // height above the string when lifted
         "role": "stop" | "keep" | "prep" | "free" | "guide" | "trill",
-        "touch": 0..1 }                  // 1 = the pad only touches the string surface (harmonic), not pressed to the board
+        "touch": 0..1,                   // 1 = the pad only touches the string surface (harmonic), not pressed to the board
+        "contact": { "flat": 0..1, "lean": -1..1, "slant": -1..1, "approach": deg } }   // round 3: how the finger meets the string (below)
     ],
+    "tilt": deg,                       // round 3: hand frame roll on top of the motion's own frame (+ towards the 4th finger)
     "vibrato": { "cents": c, "phase": rad, "finger": 1..4 | null },
     "extension": { "kind": "none" | "forward" | "backward", "amount": semitones }
   },
@@ -323,6 +325,7 @@ MusicianState(t). It does no geometry beyond string lengths and semitone distanc
 score.json -> plan/score.js (dyn numbers, metre and beat strength, rests, phrases, slur groups)
            -> plan/fingering.js (string, finger, position, hand shape, shifts)  -> plan/bowing.js (strokes, direction, bow
               distribution, sounding point, force, articulation shapes)          -> plan/posture.js (rest / ready)
+           (right after the fingering: plan/contact.js, the finger contact style per note and finger)
            = plan/index.js planPlayer(score, player, { spec, bowSpec })  ->  tracks.js createTracks(plan).state(t)
 ```
 
@@ -514,7 +517,8 @@ Fingers are built as engagements (a finger down on a stop over a time span):
   elsewhere, the old note is shortened by the travel, as it is for a player; the planner avoids that case.
 * An alternating fifth with one finger is played with the finger flat across both strings (`string` half way, pressed).
 * Lifted fingers prepare over their next stop (role `prep`, lower hover) or hover over their natural place (`free`):
-  9 mm violin, 12 mm cello, lower in fast passages, higher in rest position.
+  2.2 / 2.4 / 2.5 cm violin / viola / cello (round 5, set by [motion] on the user's feedback; was 9-12 mm), prepared x0.45,
+  fast passages x0.75, rest position x1.2.
 * Cello thumb position: the thumb lies lightly on its two strings (`thumb.down` 0.5) and presses (1) when it stops a note.
 
 Vibrato is on stopped notes of ≥ 0.3 s that are not staccato, spiccato or martelé, using the measured values:
@@ -588,6 +592,99 @@ Round 2 timing:
   - The plan (PLAN_VERSION 2) has per note `art` (the stroke actually played), `dynEnd`, `pizz`, `harmonic`, `trill`,
     `left.harm`, `left.trill`, `left.nBow` (the semitones of the vibrating length: 0 for a natural harmonic),
     `bow.split` / `bow.pieces`, `bow.sp0/sp1/force0/force1` (hairpins). Strokes have `pieces`, `hidden` and `splitOf`.
+
+* Round 3 (announced in PROGRESS.md 2026-12-11): **finger contact style** (`plan/contact.js`, "Finger contact" below).
+  - `fingers[i].contact.flat` 0..1: which part of the fingertip stops the string. 0 = upright, the tip (about 3 mm behind the
+    nail edge, Fischer's "track"); 1 = flat, the middle of the pad (the end phalanx nearly parallel to the board, as in a
+    one-finger fifth). **It is a request: the motion layer may cap it** so the pad never touches a neighbouring string (the
+    cap depends on the string spacing at that stop and the finger's real skin). The brain already asks for less flatness
+    and a lean away when a neighbour sounds.
+  - `fingers[i].contact.lean` -1..1: sideways roll of the finger about the string, relative to the hand frame's natural
+    placement. The sign is where the finger's body (middle phalanx and above) leans: - over the lower neighbouring string,
+    + over the higher one. Leaning over a string brings the finger's flesh nearer to it, so a finger leans away from a
+    sounding neighbour. Suggested full scale: 1 = about 15 deg of roll.
+  - `fingers[i].contact.slant` -1..1: lean along the string: - the finger leans towards the scroll (nut), + towards the
+    bridge (Fischer's fan: 1st finger towards the scroll, 4th towards the bridge). Suggested full scale: 1 = about 15 deg.
+  - `fingers[i].contact.approach` deg: the suggested end-phalanx angle to the board, lerp(up, pad, flat) with up / pad =
+    70 / 25 (violin), 69 / 25 (viola), 80 / 35 (cello). The neutral style gives the motion's round-5 fixed angles (violin
+    55, cello 62). It is derived from `flat`; if the motion caps `flat` it should derive its own angle the same way.
+  - Timing: a pressed finger keeps its lean and slant (it does not re-shape on the string); `flat` of a pressed finger only
+    grows as its vibrato develops and relaxes when the vibrato stops. Styles change while the finger is lifted and
+    travelling, with its travel. Free fingers drift to their neutral style. The values are defined for every finger at all
+    times (lifted fingers carry the style they will land with).
+  - `left.tilt` deg (about -12..12): roll of the whole hand frame about the string axis, on top of the motion's own frame
+    (which already swings the elbow by string and position): + = rolled towards the 4th finger (the little-finger side
+    nearer the board), - = towards the 1st. It comes with the stopping finger (4th, extended 4th, low or back-extended 1st)
+    and with a flatter request; it is damped in quick notes and relaxes to 0 in rest position.
+  - Plan: `notes[].left.contact = { fingers: [{ f, s, flat, lean, slant, why }], tilt }` (PLAN_VERSION 3); `why` lists
+    the rules that moved it (e.g. `vib+0.13 long+0.06 nbr-0.26`).
+
+### Finger contact (`plan/contact.js`, round 3)
+
+Players do not always press from straight above with the tip. They choose, note by note, how much of the pad meets the
+string and which way the finger leans, for tone, vibrato, speed and clean crossings. The brain makes that choice per note and
+finger and `tracks.js` times it. The motion layer realises it (round 6 of [motion]).
+
+What the pedagogy says, and the rule each point became (weights in `CONTACT`):
+* **Pad for warmth and wide vibrato, tip for clarity.** "Vibrato is narrower when the finger is placed on the string very
+  upright, so that the tip of the finger stops the string. Placing the finger flatter, so that more of the pad touches the
+  string, produces a wider vibrato" (Fischer, "Vibrato"; also "Vibrato width"). Cello: in expressive playing "the contact
+  point can move slightly away from the nail to the pad of the finger, allowing a fuller vibrato" (Wikipedia, Cello
+  technique). Flat fingers for cantabile, "a warm, fleshy touch"; tips for rapid or brilliant passages (String Technique
+  Glossary; Cellofun, "Fingertips or pads?"). Rules: a note that will carry vibrato +0.16 × its vibrato weight; a long note
+  (≥ 0.8 s) up to +0.06; a soft lyrical note +0.05; in `tracks.js` the vibrating finger rolls a further +0.14 × (extent /
+  measured extent) onto the pad as the vibrato develops (lag 0.35 s; relaxes in 0.12 s).
+* **Fast notes on the tips.** Light, quick fingers: the stopping force falls from about 2.7 N on average to about 1 N at fast
+  tempi (Kinoshita & Obata 2009, as reported by Hofmann & Goebl 2016; peak 4.5 vs 1.7 N, Obata & Aiba 2016). Rule: -0.24 at a
+  spacing ≤ 0.13 s, fading out at 0.3 s; staccato / spiccato / martelé -0.08 more, accents -0.04.
+* **Cello more on the pad than violin.** Cellists generally need the pads ("tips give too little contact surface"; a low
+  elbow puts the fingers on their pads: Cellofun). Neutral flat: violin 0.33, viola 0.36, cello 0.40.
+* **The fan of the fingers.** The 1st finger contacts on its side and leans towards the scroll; the 3rd and 4th the other
+  way; "to widen the hand, tilt the 4th finger towards the bridge and the 1st towards the scroll"; a finger "should normally
+  lean towards the scroll" (Fischer, "Positioning the left hand", "The track"). Neutral slant: -0.35 / -0.15 / -0.05 /
+  +0.10 for fingers 1-4. Extensions lean them further apart (violin extended 4th +0.25, low 1st -0.25; cello forward
+  extension 1st -0.25 and the others +0.15, backward extension 1st -0.30).
+* **The 4th finger sits flatter.** With the pad on the string "the finger will want to straighten" (Fischer, The Strad 2005);
+  its vibrato wants a flatter finger (Zweig, The Strad 2011). Neutral +0.10.
+* **The lower strings flatter.** The elbow comes further under the violin for the G string, higher positions and the 4th
+  finger (Fischer, "Left elbow"): the hand reaches over. +0.10 × (3 - string) / 3 (violin, viola), +0.05 cello.
+* **High positions and thumb position upright.** Curved fingers on their tips in cello thumb position (Wikipedia, Thumb
+  position); violin / viola high positions: common teaching, no written source found (the strings stand higher and closer).
+  Violin / viola -0.10 from 7th position (ramping from pos 8); cello thumb position -0.18.
+* **Clear the neighbouring string.** A collapsed end joint spreads the pad and mutes the next string (Young, Checkpoints).
+  When a neighbour sounds while the finger is down (this note's chord, or the notes around it in a figure, weighted by how
+  close they are; later notes more, because the finger stays down into them), the finger is more upright (-0.30 × the
+  weight) and leans away from that string (0.55 × weight); both neighbours: upright and centred. The motion's hard no-touch
+  cap is the final word.
+* **Fifths flat.** A one-finger fifth is played with the finger flat across both strings (Wikipedia, Cello technique;
+  Cellofun, "Fifths"): flat 0.92, lean 0 while the barre lasts (tracks.js).
+* **Semitones.** Two adjacent fingers a semitone apart on one string, in one frame, lean towards each other (±0.125 slant
+  each; common teaching, no written source found).
+* Harmonics are touched lightly with the pad (+0.12). The trilling finger is upright (-0.18).
+* **Hand tilt.** 4th finger +6 deg, extended 4th +9, 3rd +2, 1st -2, low / back-extended 1st -5, cello forward extension +4,
+  plus 8 deg per unit of extra flatness; × (1 - 0.7 fast) so the hand keeps a quiet frame in runs. No source gives degrees
+  for hand roll; these are parameters.
+
+No study measures fingertip angle or contact area in string playing (round-3 search); all weights are parameters. Results
+on the demos (sounding, mid-note): fast notes (spacing ≤ 0.22 s) mean flat 0.14 / 0.16 / 0.22 (violin / viola / cello),
+approach 64 / 62 / 70 deg; long notes (≥ 0.8 s) 0.69 / 0.70 / 0.69, approach at 80 % of the note 40 / 37 / 49 deg. Largest
+per-frame change (120 Hz) of flat / lean / slant 0.069, of the hand tilt 0.99 deg; a pressed finger's lean / slant changes
+at most 0.013 per frame (the smoothing at its landing). The report (`plan_report.mjs`) shows per note the style of each
+stopping finger with its reasons, and graphs of flat (thick where pressed) and lean per finger and the hand tilt. Tests:
+`tools/musician/tests/brain_r3.test.mjs`.
+
+Sources (round 3):
+* S. Fischer, handouts from *Basics* / The Strad on simonfischeronline.com: "Vibrato" (204), "Vibrato width" (104), "The
+  track" (123), "Positioning the left hand" (148), "Left first finger" (177), "Left elbow" (157);
+  https://www.simonfischeronline.com/uploads/5/7/7/9/57796211/204_june_vibrato.pdf, .../123the_track.pdf,
+  .../148hand_position_rev.pdf, .../157_left_elbow.pdf. The Strad, March 2005 (4th finger on the tip).
+* M. Zweig in "5 ways to build fourth finger strength", The Strad (2011), https://www.thestrad.com/5-ways-to-build-fourth-finger-strength/130.article
+* Cellofun, "Fingertips or pads?" and "Fifths on the cello", https://cellofun.eu/ (cello pad contact, low elbow, fifths).
+* Wikipedia, "Cello technique" and "Thumb position".
+* P. Young, "Checkpoints for home practice" (violin / viola, cello), IUP String Project.
+* String Technique Glossary (anonymous, Scribd 50397960).
+* Kinoshita & Obata (2009), finger force in violin playing; Obata & Aiba (2016); via Hofmann & Goebl, Frontiers in
+  Psychology 7:1140 (2016), https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01140/pdf
 
 ### Demo scores and results
 
@@ -673,7 +770,12 @@ the table above; level correlates with dynamic at 0.81-0.95.
   thresholds (`SPLIT`) are parameters.
 * The fingering costs are tuned on the demos. The real score may show other choices a player would not make; score
   hints override them.
-* The posture, pizz switching, trill rate and lifted-finger heights have no measured source (round-2 search). The rest
+* The posture, pizz switching, trill rate and lifted-finger heights have no measured source (round-2 search). Finger contact
+  (round 3) has no measured fingertip angle or contact area either; its weights are tuned by ear and eye on the demos.
+* Finger contact is decided per note from local context. It does not know the real string spacing at the stop or the
+  finger's size (the motion caps `flat` for that), it treats every sounding neighbour alike (an open string a finger would
+  mute is not weighted more than a stopped one), and the vibrato's roll inside each cycle is left to the motion (only the
+  slow development is in `flat`). The rest
   position and entry rules come from an orchestral-etiquette guide.
 * The viola has default dimensions only. The violin, viola and bows use standard sizes until their specs exist.
 * The synth is a sketch for review audio. It has no bow-string physics, no sympathetic strings, and no real body response.
@@ -1323,6 +1425,122 @@ Round 4 bakes `T:\unreal\musician\motion\bake\musicians_r6\` (LATEST.txt): the s
 Hands lab: m5 (round 3's bake, frames 660-960) `T:\unreal\musician\renders\m5\index.html`; m6 (this bake, frames 120-480)
 `T:\unreal\musician\renders\m6\index.html`. QA renders and window tests: `T:\unreal\musician\motion\work\dev4\`.
 
+### Round 5: an open violin hand, thumb by position, no crossing fingers, lifted fingers higher, pizzicato
+
+**Violin / viola left hand: from a fist to an open frame.** The hands lab (m6, violin_right f330, 7th position) showed a clenched
+fist. Measured on the probe (`_t_lh.mjs`): MCP flexion 13-35 deg, PIP 87-105 (at its limit), DIP 50-77, the wrist flexed 26 deg, the
+index base 12-19 mm off the neck. A real violinist's hand (pedagogy; the user's and a Commons reference photo): the wrist straight, the
+fingers arching from the knuckles with PIP ~90 and a clearly smaller end joint, fingers separated, the index base lightly at the neck,
+the thumb soft and pointing up the neck. Changes (VIOLIN_LH):
+
+* the hand's axis follows the forearm from the elbow the arm reaches (`follow` 0.8; as the cello's thumb position does): wrist
+  flexion 26 -> 4-12 deg;
+* fingertips at 55 deg to the board (70 forced the end joint to hook), DIP ~0.35 x PIP when pressing (0.55 hooked it), comfort bands
+  MCP 25-70 / PIP 40-95 / DIP 5-40 weighted 1.5;
+* the radial side of the index base 1.5 mm from the neck's measured section (`Instrument.neckDist`), soft (sd 7 mm: tighter cost
+  stop accuracy, p95 0.15 -> 0.3-0.6 mm in full bakes), fading out from 4th position;
+* high positions: the knuckles 15 mm higher and 6 mm nearer the played string, the hand leaning 15 deg over the board (7th
+  position: wrist 64 / 45 deg flexion / deviation before, 8 / 3 after; stops 2 mm -> 0.14 mm in that window);
+* lifted fingers pull the frame less (`hoverSd` 8 mm) now that they hover higher; the palm / web skin is kept within 1.5 mm of
+  the board's slab (it reached 7 mm at the board's edge).
+
+**Thumb by position (violin / viola; user feedback; Galamian, Flesch, Fischer).** 1st-3rd position: opposite fingers 1-2 on the
+neck's G side (phi -50 deg); from 4th position it travels with the hand to the heel and stays there (the base of the palm meets the
+rib); from 5th up (`thumbHigh` 7 -> 11 semitones) it goes round under the neck at the heel (phi -10 deg, 16 mm above the heel line),
+its side against the junction of neck and body while the hand goes over the shoulder. Cello unchanged: the thumb stops at the heel
+in 4th position, then thumb position.
+
+**Fingers never cross (user feedback, twice).** The first version (an along-the-string tip order, only when a finger was lifted)
+reported 0 crossings while the hands lab m7 showed violin_right's index tucked under the middle finger in 7th position (frames
+276-298; both fingers pressed). Now, measured and enforced on the real skin for pressed and lifted pairs alike (in
+lefthand.js `sepViol`):
+
+* lateral order in the hand's own frame: along the knuckle line (index -> pinky) the later finger's tip, distal phalanx, DIP and
+  middle phalanx stay at least 7 mm beyond the earlier finger's (4 mm when both press);
+* no skin into the neighbour: the middle / distal phalanx skin samples of either finger against the other's capsules, both
+  directions (3 mm squeeze allowed between two pressing fingertips side by side, 0.5 mm otherwise);
+* as stiff as a pressing pad's position (1 / 0.1 mm), in the sequential solve against the previous finger and then in up to three
+  symmetric Gauss-Seidel sweeps against both neighbours (lifted fingers re-solved first); a velocity-limited lifted finger that
+  would cross takes the fast move; lifted fingers' targets are kept in finger order before the solve;
+* in high positions a semitone is 8-12 mm, less than two fingertips: a pressed finger whose bridge-ward neighbour on the same
+  string presses closer than 9-13 mm lifts just off its stop (the pitch is the bridge-ward stop's; players do not keep the
+  lower finger down there). First-position semitones (16 mm) keep both down.
+
+Metric `frames_with_crossed_fingers`: lateral order violated by > 0.5 mm or neighbour skin > 3.5 mm in (split lifted / pressed).
+With the constraint switched off (SEP_OFF) the m7 passage (8.5-11 s) has 72 of 76 frames crossed; with it 0.
+
+**Lifted fingers higher (user feedback, `src/musician/tracks.js` TIMING.hover).** Free fingers 2.2 / 2.4 / 2.5 cm above the free
+string (violin / viola / cello; was 0.9-1.2), prepared x0.45 (~1 cm over the next note), fast passages x0.75, rest x1.2.
+
+**Hand set over the pressing fingers (cello 49-55 s).** The frame's string is pulled halfway from the brain's set string to the
+strings the pressing fingers hold (`setFromFingers` 0.5): with a barred index across G-D and the pinky on G while the set string
+moved to D, the frame had left them and they flipped (window 48-56 s: pops 11 -> 1, max stop error 3.2 -> 0.001 mm).
+
+**violin_right's bow.** Its hold rolled the violin 27 deg (the jaw pulled it; the others 20 / 15.5): on the E string the bow then
+stood 54 deg tip-up and at the tip the hand dropped to hip height. `VIOLIN_STYLE_BY_BODY.violin_right` keeps the roll at 20 deg
+(jaw error 8.8 mm, unchanged in kind). The right wrist's long stretches of 25-44 deg sideways bend were not the roll: the bow-arm
+swivel and the grip table now weigh deviation more (violin / viola: arm devSd 10, table 6 deg, the hand may turn 35 deg in the
+hold): deviation 30 -> 10 deg, flexion 11 -> 22 (a hand dropped from the wrist), grip 2.4 -> 0.9 mm (window 0-6 s).
+
+**Pizzicato.** A 6-DOF hand solve (warm-started frame to frame) puts the plucking pad on the pluck point and (violin / viola) the
+thumb on the board's corner: pad 0.00 mm, thumb 0.00-0.04 mm at full pizz (round 4: 13 mm / 9-18 mm). The hand anticipates the
+arco -> pizz switch (the brain's blend rises in ~0.1 s: the motion's blend is the larger of it and its mean over the next 0.2 s),
+and around a switch the right finger joints turn at most 12 deg per frame: right-hand pops 14 / 12 -> 0 / 0 (violin / cello).
+
+**Contact style (brain round 3).** The motion now takes `fingers[i].contact.approach` as each finger's end-phalanx angle to the board
+(clamped 20-85 deg; without it the style's 55 / 62 deg) and turns the hand frame about the string by `left.tilt` (+ brings the
+pinky's knuckle towards the board). `flat` is used only through `approach` (no cap against neighbouring strings yet); `lean` and
+`slant` are not realised yet. On the test windows this was neutral (fast passage stop p95 0.16 -> 0.32 mm, crossings 0). It is
+not in the musicians_r7 bake / lab m7 (baked before).
+
+**Engine API** (above, "Motion: engine API") for [integration]: `basePose` / `ref()` / `carryHold`, `bake.mjs --base-follow`.
+
+**Results (round 5 bakes `T:\unreal\musician\motion\bake\musicians_r8\`, LATEST.txt; musicians_r7 = the same before the real-skin crossing constraint;** the four demo takes as before + `pizz_cello` /
+`pizz_violin` = the brain's features.json 20-30.5 s). Compare with round 4's table below.
+
+| metric (all frames) | violin_right | violin_left | viola_right | cello (E) |
+|---|---|---|---|---|
+| stop error, sounding finger: mean / p95 / max (mm) | 0.144 / 0.62 / 7.1 | 0.156 / 0.66 / 4.9 | 0.221 / 1.22 / 8.4 | 0.106 / 0.62 / 12.8 |
+| thumb contact mean (mm) | 1.03 | 0.94 | 1.66 | 1.12 |
+| frames crossed on the real skin (lifted / pressed pairs) | 6 / 42 | 3 / 16 | 8 / 31 | 0 / 0 |
+| lifted fingers above the strings, mean / p95 (mm) | 16.9 / 27.1 | 17.3 / 27.0 | 18.0 / 25.4 | 21.4 / 27.0 |
+| frames with finger pops (> 15 deg/frame, not a lift / drop) | 150 | 148 | 137 | 59 |
+| left wrist flexion mean / p95 (deg; rest included) | 10 / 20 | 9 / 17 | 10 / 18 | 17 / 30 |
+| right wrist flexion / deviation mean (deg) | 10 / 5 | 17 / 7 | 9 / 5 | 9 / 4 |
+| right wrist deviation p95 / max (deg) | 13 / 39 | 17 / 32 | 14 / 31 | 8 / 13 |
+| bow grip contacts, worst finger mean / p95 (mm) | 0.7 / 1.3 | 0.8 / 1.5 | 0.9 / 1.7 | 1.0 / 2.1 |
+| skin into board mean / p95 (mm) | 1.5 / 7.0 | 1.2 / 6.9 | 1.4 / 7.0 | 0.0 / 0.0 |
+| pizz (full pizz): pluck pad / thumb on the board corner (mm) | 0.00 / 0.00-0.04 | - | - | 0.00 / - |
+
+Round 4 for the same rows: stops p95 0.10-0.14 mm (violins), pops 3 / 3 / 5 / 27, lifted fingers ~7-12 mm, left wrist 20 / 20 / 25 /
+15 deg, right wrist deviation p95 35 / 19 / 20 / 8 deg, grip 1.3 / 1.1 / 0.9 / 1.0 mm. musicians_r7 (before the real-skin crossing
+constraint): stops p95 0.07-0.35 mm, pops 23 / 32 / 30 / 36 - but the index went under the middle finger in 7th position (lab m7).
+The crossing constraint as it stands costs stop accuracy (p95 0.6-1.2 mm) and makes end joints flip (pops 137-150 on the upper
+strings): see open problems.
+
+### Open problems (after round 5)
+
+* **Crossing vs smoothness (not solved).** On the real skin the violin family's high positions put pressed neighbours a semitone
+  apart (8-12 mm, less than two fingertips): without the constraint 72 of 76 frames in the 7th-position passage cross; with it 0
+  in that window, but across whole takes 19-48 frames still cross (mostly pressed pairs over 3.5 mm) and the re-solve sweeps flip
+  end joints (pops 137-150, stop p95 0.6-1.2 mm). Without the sweeps the crossings return (63 frames in the window); running the
+  sweeps through the coherence step did not help. The per-finger solve (4 DOF each, a fixed pad target, neighbours solved in
+  turn) is the limit: next is ONE solve for all four fingers and the hand frame together (the frame may spread / turn so the
+  fingers fit), with the brain's lean / slant (round-3 contract) giving each finger room, and the hand frame's knuckle spread
+  in high positions. Tried this round (opt-in `SEP_JOINT=1`, `JPROX` deg): one refinement of the four fingers together
+  (16 parameters, the separations and a frame-to-frame proximity in one solve) - 7th-position window 7 crossed / 33 pop frames vs the
+  sweeps' 0 / 11; the hand frame has to join that solve.
+* Violin pizzicato: the contacts are exact, but the right forearm comes up across the face (elbow above the head) - the 6-DOF
+  solve weighs the forearm twist and the wrist, not the elbow height or the head (lab m7c).
+* 7th position on the E string still reads compact; the thumb at the heel / under the neck is there (lab m7 LeftHandThumb) but
+  its side does not yet visibly rest on the body.
+* Cello: 59 pop frames, one 12.8 mm sounding-stop transient at the thumb-position entry (10 s); its frame solve is
+  history-sensitive (window A/B tests are noisy: thumb 1.4 vs 4.3 mm from a no-op change), judge only on full bakes.
+* Rest position: thumb tip over the board's bass edge and pinky on the treble edge (6-7 mm into the board's slab).
+* violin_right's jaw 8.8 mm from the chin-cup target (body: 4-6 cm between jawbone and collarbone).
+* Bow at the tip on the E string: the hand still low (the E-side bridge puts the E plane at roll + 28 deg).
+* The brain's contact style (round 3): approach and tilt used; lean, slant and the flat cap not yet.
+
 ### Results (round 3, for comparison)
 
 Round 3 bakes `T:\unreal\musician\motion\bake\musicians_r5\` (LATEST.txt): `cello_*` (cellist on body E, brain cello_demo.json,
@@ -1356,7 +1574,7 @@ mean with gaps to 55 mm where her short arm could not reach.
 QA renders (Blender): `T:\unreal\musician\motion\work\dev3\` (vp2 = the new violin hold, vb2 = bow hand, vr3 = rest and
 transitions, ce1 / ce2 = cello on body E).
 
-### Open problems (after round 4)
+### Open problems (after round 4, for reference)
 
 * Violin / viola hold: these MetaHumans have 4-6 cm between jawbone and collarbone ridge, so the hold is a player without a
   shoulder rest with 4-5.4 mm tissue give and the jaw 2.5-8 mm off the chin cup's centre (violin_right worst); a body with a
@@ -1460,6 +1678,22 @@ the rigs were extracted. Prop rotations in the scene were 0.06-0.11 deg off with
 touch a neighbour on 7 frames (viola bow / violin_right's left forearm, 4.5 mm) and 2 frames (violin_right's bow / the viola player's right
 forearm). The upper arms of the two pairs overlap in every frame (>= 3 cm), in the engine bake AND in the deployed procplay retargets: the
 seats are too close for these bodies (a scene change, not made here).
+
+**Renders** (`carriage_r2`, `T:\unreal\musician\integration\renders\carriage_r2\`): path-traced stills (128 spp, 1920 x 1080) of Warm / Noir x
+Close, Default, HandBow, HandNeck at frames 200 and 1400 (`SEQ_*.0200.png`, `review_sheet.jpg`), and a Lumen `final` clip of frames 1300-1599
+(43.4-53.4 s, all four playing) from Warm Close and Warm Default with the real recording (`Warm_<Cam>_1300-1599.mp4`). The first two -game
+renders after the garment import crashed while Movie Render Queue reloaded DT_Main ("array index 0 into an array of size 0" in RenderCore,
+during CleanupWorld); the same queue rendered cleanly 15 minutes later with nothing changed (transient). Following the speed policy, check
+changes on single frames / short windows (`STILLS=<f> CLIP=<a>-<b> CLIP_CAMS=Warm:Default perf_render.sh`, Blender QA via `bl_qa.py` on the
+bake's `<label>_qa.json`) and render the full set once at a milestone.
+
+**Open** (round 1): the newest engine (motion round 5 interim, e931b3b, bake `carriage_r3`) regressed viola_right (stops 0.82 mm mean, 223 pop
+frames) and is not in the scene yet - rerun `perf_all.sh <name>` when round 5 is done. Garments pushed into the instruments (cellist skirt into
+the cello 50 mm, violin_right's shirt collar into the violin 45 mm, viola_right's bodice 17.5 mm; lapels into the raised left shoulders 21-23 mm)
+and the cellist's blouse shows a gap at the left shoulder in the Default view: for an instrument push-out in `bl_cloth_fix.py`. The seats are too
+close for these bodies (arms overlap, above). violin_left's thumb is 18 mm off its place for F4 = finger 1 at pos 3 on the D string (0-2.9 s).
+Prop rotations are 0.06-0.12 deg off the bake in the evaluated sequence (~1 mm at the bow's far end); the Newton correction of the Euler keys did
+not change the evaluated result, so the residual is in Sequencer's own evaluation.
 
 ## Status
 
