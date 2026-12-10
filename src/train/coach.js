@@ -61,6 +61,9 @@ export function createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base = '/trai
     uLife: { value: new THREE.Vector4(0, 0, 0.05, 0.03) }, // scroll (m), time, shadow depth, drift depth
   };
   const worldInv = new THREE.Matrix4();
+  // the track frame (where the land outside stands): the coach's own frame unless the train motion (trainshake_layer.js)
+  // moves the coach on its suspension; it writes the inverse here every frame, after update()
+  const trackInv = new THREE.Matrix4();
   let worldRef = null;
 
   // ------------------------------------------------------------------ coach materials
@@ -142,19 +145,21 @@ export function createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base = '/trai
     uFar: { value: null }, uMid: { value: null }, uNear: { value: null }, uDust: { value: null },
     uProbe: coachUniforms.uProbe, uProbeGain: coachUniforms.uProbeGain,
     uScroll: { value: 0 }, uShutter: { value: 1.2 }, uGain: { value: EXPOSURE },
-    uWorldInv: { value: worldInv },
+    uWorldInv: { value: worldInv }, uTrackInv: { value: trackInv },
     ...gradeUniforms,
   };
   const glassMaterial = new THREE.ShaderMaterial({
     uniforms: glassUniforms,
     vertexShader: /* glsl */ `
-      varying vec3 vLocal;
-      void main() { vLocal = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      uniform mat4 uTrackInv;
+      varying vec3 vLocal, vTrack;
+      void main() { vLocal = position; vTrack = (uTrackInv * (modelMatrix * vec4(position, 1.0))).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: GRADE_GLSL + /* glsl */ `
       uniform sampler2D uFar, uMid, uNear, uDust, uProbe;
       uniform float uScroll, uShutter, uGain, uProbeGain;
       uniform mat4 uWorldInv;
-      varying vec3 vLocal;
+      uniform mat4 uTrackInv;   // (quartet3d_look.js extends the line above: keep it on its own)
+      varying vec3 vLocal, vTrack;
       float hash12(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
       // layer on the plane z = side * dist: strip of width w and height h (metres), its base at y = y0
       vec4 layer(sampler2D map, vec3 o, vec3 d, float side, float dist, float w, float h, float y0, float taps, float jitter, float ground, out float t) {
@@ -176,8 +181,9 @@ export function createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base = '/trai
         return acc;
       }
       void main() {
-        vec3 o = (uWorldInv * vec4(cameraPosition, 1.0)).xyz;
-        vec3 d = normalize(vLocal - o);
+        // the view ray in the track frame: the land stands on the track, the window moves with the coach
+        vec3 o = (uTrackInv * vec4(cameraPosition, 1.0)).xyz;
+        vec3 d = normalize(vTrack - o);
         float side = d.z >= 0.0 ? 1.0 : -1.0;
         if (abs(d.z) < 1e-4) d.z = 1e-4 * side;
         float jit = hash12(gl_FragCoord.xy + fract(uTime) * 61.0);
@@ -289,6 +295,7 @@ export function createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base = '/trai
   const m4 = new THREE.Matrix4();
   return {
     layout: null,
+    trackInv,
     async load(world) {
       worldRef = world;
       this.layout = await fetch(`${BASE}/coach.json`).then((r) => r.json());
@@ -304,6 +311,7 @@ export function createCoach({ addGrade, gradeUniforms, GRADE_GLSL, base = '/trai
       if (worldRef) {
         worldRef.updateWorldMatrix(true, false);
         worldInv.copy(worldRef.matrixWorld).invert();
+        trackInv.copy(worldInv);
         coachUniforms.uCoachRot.value.setFromMatrix4(m4.extractRotation(worldInv));
       }
     },

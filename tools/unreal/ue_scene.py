@@ -15,6 +15,9 @@ import unreal
 
 from dt_common import CFG, EAL, HERE, MEL, ROOT, SRC, TOOLS, create, exists, load, log, save, state
 from ue_materials import instance, MAT
+import importlib
+import ue_trainshake                                      # train motion (only when <src>/trainshake/car_body.json exists)
+importlib.reload(ue_trainshake)
 
 MAPS = ROOT + "/Maps"
 MAIN = MAPS + "/DT_Main"
@@ -144,6 +147,7 @@ def build_main():
         fs.set_editor_property("manual_focus_distance", (web(d["focus"]) - pos).length())
         c.set_editor_property("focus_settings", fs)
     log("cameras placed:", list(CFG["cameras"]))
+    ue_trainshake.rig_scene(spawn)                     # coach, players, coach-mounted cameras onto the moving CoachRig
 
 
 # ------------------------------------------------------------------------------------------------------------ looks
@@ -403,6 +407,7 @@ def build_sequences():
             csec = ct.add_section()
             csec.set_range(0, n)
             csec.set_camera_binding_id(seq.get_binding_id(cb))
+            ue_trainshake.key_sequence(seq, actors, n, cam, cb)  # the car body's motion (and the camera operator's)
             half = travel_m() * 50.0                           # the land outside runs past: +half .. -half (cm), linear
             for label, actor in actors.items():
                 if not (label.startswith("Ext_") and label.endswith("_" + look)):

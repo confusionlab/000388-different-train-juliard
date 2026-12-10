@@ -128,6 +128,42 @@ middle / thumb mean 10 / 6 / 15 mm (the Meshy source hand is smaller and pivots 
 `anim/cellist_retarget_report_procplay.json`. `RIGS.metahuman` (src/train/corrector_rigs.js) holds the MetaHuman skeleton for running
 the engine natively on her later; that path is not exercised yet.
 
+## Train motion (the web's model, baked; `ue_trainshake.py`)
+
+The same shake as `train.html` (docs/TRAIN.md, "Train motion"). The physics is not reimplemented: the web's
+`src/train/trainshake.js` is baked, at the web default parameters and the same speed. `train_speed_mps` is 22 m/s
+here, the web default; it was 21 before 10 Dec. The land cards run at that speed too.
+
+```
+node tools/train3d/procplay_bake.mjs --post tools/train3d/trainshake_bake_adapter.js --out T:/dt-work/quartet3d/trainshake/bake_players
+blender -b --factory-startup -P tools/unreal/blender_procplay_keys.py -- --bake T:/dt-work/quartet3d/trainshake/bake_players --src T:/dt-work/quartet3d/perf_long --out T:/dt-work/quartet3d/trainshake/work
+powershell -File tools/unreal/dt.ps1 export -Only players -Work T:/dt-work/quartet3d/trainshake/work -Clip procplay
+node tools/train3d/trainshake_bake.mjs            # car body -> T:/dt-work/quartet3d/trainshake/bake/car_body.json + T:/unreal/src/trainshake/
+powershell -File tools/unreal/dt.ps1 build ; dt.ps1 shaders ; dt.ps1 render ...
+```
+(The whole chain: `T:\dt-work\quartet3d\trainshake\unreal_chain.sh`.)
+
+* **Players.** The procedural engine's bake runs the passenger-response post-layer after every frame. The keyed clip
+  `<player>_procplay` is the procedural animation with the response on top.
+* **Car body.** `trainshake_bake.mjs` runs the model in Node and writes per frame:
+  * the car-body displacement and rotation about its centre of mass (web (0, 0.9, 0) = Unreal (0, 0, 90) cm), keys
+    0..1700, where key 1700 = key 0 (seamless loop);
+  * the seated camera-operator shake of the coach-mounted cameras;
+  * the joint crossings, for sound later.
+* **Scene** (`ue_trainshake.rig_scene`, called from `ue_scene.build_main`).
+  * Attached to the actor `CoachRig` at the centre of mass: the coach meshes (now Movable), the four players, and
+    `Cam_Default` / `Cam_Aisle` / `Cam_Close`.
+  * They ride with the coach, so the land outside moves past their windows with the true relative motion.
+  * `Cam_Window` (outside the coach), the land, the sky, the sun and the look sublevels' lamps stay in the world:
+    from the Window camera the coach visibly rocks.
+* **Sequences** (`ue_trainshake.key_sequence`):
+  * a transform track on `CoachRig` with one key per frame;
+  * for a coach-mounted camera, its operator shake (`camShake` 0.3) as relative keys.
+* **Switching off:** delete `T:\unreal\src\trainshake\car_body.json` and run `dt.ps1 build -Stages scene,sequences`.
+  The MetaHuman project builds from its own src copy, which has no bake, so it is not affected.
+* **Parity with the web:** `.work/trainshake/parity.mjs` compares the web model's car body with the keys read back
+  from the Unreal sequence, and one player bone with the response layer.
+
 ## New looks
 
 Add an entry to `tools/unreal/looks.json` (copy `Warm`), then `dt.ps1 build -Stages scene,sequences`. `sun.dir` is the

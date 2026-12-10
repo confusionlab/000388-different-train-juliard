@@ -15,7 +15,7 @@
   "players": ["cellist", "violin_left", "viola_right", "violin_right"],
   "fps": [30000, 1001],
   "anim_fps": 30,
-  "train_speed_mps": 21.0,
+  "train_speed_mps": 22.0,
   "cameras": {
     "Default": { "pos": [0.95, 1.2, -0.42], "look": [0.95, 0.85, 1.0], "focal": 15.6, "fstop": 4.0, "focus": [0.9, 1.0, 0.75],
                  "note": "the web default view: aisle, facing the quartet; three.js vertical fov 66 deg on a 36 x 20.25 mm gate" },

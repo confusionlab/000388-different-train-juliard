@@ -256,6 +256,9 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   for (const [k, v] of qs) { const m = /^pp_([A-Za-z]+)$/.exec(k); if (m && PROCPLAY_KEYS.includes(m[1])) ppParams[m[1]] = +v; }
   let animMode = qs.get('anim') === 'procedural' ? 'procedural' : 'captured';
   let procplay = null;
+  // post-processing layers, applied after the whole animation (captured or procedural) every frame, the LAST thing that
+  // touches the bones (e.g. the train-motion passenger response, trainshake_layer.js): { apply(segSeconds, ctx), restore() }
+  const postLayers = [];
   queueMicrotask(() => { drawCorrButton(corrParams.enabled !== false); drawAnimButton(animMode); });
   const hzClock = new THREE.Clock();
   const camPos = new THREE.Vector3();
@@ -392,6 +395,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     const seg = audio ? audio.currentTime || 0 : (video.currentTime || 0) + videoOffset();
     const t = seg * ((meta.fps[0] / meta.fps[1]) / 30);
     const live = hzMode === 'live' && humanizer && humanizer.params.amount > 0;
+    for (let i = postLayers.length - 1; i >= 0; i--) postLayers[i].restore?.();   // post-layers first (applied last)
     corrector?.restore();                                  // undo last frame's corrections, then the live offsets, before the mixers write
     humanizer?.restore();
     if (Math.abs(t - lastT) > 1e-4 && !(animMode === 'procedural' && procplay)) {
@@ -409,6 +413,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
     }
     corrector?.update(seg, hdt, { hz: live ? humanizer : null });
     }
+    for (const L of postLayers) L.apply(seg, { live: true });
     world.updateWorldMatrix(true, false);
     uniforms.uQWorldInv.value.copy(world.matrixWorld).invert();
     uniforms.uQRot.value.setFromMatrix4(m4.extractRotation(uniforms.uQWorldInv.value));
@@ -446,6 +451,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
   const videoOffset = () => meta?.segment?.video_offset_s || 0;
   return {
     group, button, look, uniforms, players,
+    postLayers, trainshake: null,                  // trainshake: the train-motion layer (main.js sets it; the bake looks for it)
     get corrDefaults() { return corrector ? null : corrParams; },
     get audio() { return audio; },
     get videoOffset() { return videoOffset(); },

@@ -22,6 +22,8 @@ import { PROCPLAY_PARAMS } from './procplay.js';
 import { createQuartet3D } from './quartet3d.js';
 import { createQuartetLook } from './quartet3d_look.js';
 import { createSideBySide } from './sbs.js';
+import { createTrainMotion } from './trainshake_layer.js';
+import { initTrainMotionUI } from './trainshake_ui.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initSimple, SIMPLE, setCurrentDemo, goToDemo, currentDemo } from '../simple/simple.js';
 import { createXrMenu } from '../simple/xrmenu.js';
@@ -385,6 +387,11 @@ let probePending = false;
 function setLook(name) { params.look = name; qlook?.setPreset(name).then(() => { probePending = true; }); }
 addEventListener('keydown', (e) => { if (e.code === 'KeyL' && qlook) setLook(qlook.nextPreset()); });
 const q3d = createQuartet3D({ renderer, world, video, base: BASE, gradeUniforms, GRADE_GLSL, compUniforms, COMP_GLSL, addGrade, look: qlook });
+// train motion (src/train/trainshake_layer.js, model in trainshake.js): the coach on its suspension, the land on the track, the
+// passengers' response as the last animation layer, VR comfort. ?shake=0|1, ?shake_<param>=, ?shake_json=<url>
+const motion = createTrainMotion({ world, coach, q3d, addGrade, VIEW, getSpeed: () => params.speed, query });
+q3d.postLayers.push(motion.layer);
+q3d.trainshake = motion.layer;
 const is3d = () => params.quartet === '3d' && q3d.ready;
 // The clock and the sound: the keyed video in Video mode, the 3D quartet's own (longer) audio track in 3D mode.
 // Segment time = video time + q3d.videoOffset. On a mode change the play state and the time go to the other one.
@@ -769,6 +776,7 @@ function xrSelect(c) {
   xrRay.ray.direction.set(0, 0, -1).transformDirection(c.matrixWorld);
   if (qlook?.button.visible && xrRay.intersectObject(qlook.button, false).length > 0) { setLook(qlook.nextPreset()); lastSelect = -1e9; return; }
   if (q3d.animButton?.visible && xrRay.intersectObject(q3d.animButton, false).length > 0) { q3d.setAnim(q3d.animMode === 'procedural' ? 'captured' : 'procedural'); if ($('#anim-mode')) $('#anim-mode').value = q3d.animMode; lastSelect = -1e9; return; }
+  if (motion.button.visible && xrRay.intersectObject(motion.button, false).length > 0) { motion.toggle(); lastSelect = -1e9; return; }
   if (q3d.corrButton.visible && xrRay.intersectObject(q3d.corrButton, false).length > 0) { q3d.setCorrector(!q3d.corrOn); if ($('#corr-mode')) $('#corr-mode').value = q3d.corrOn ? 'live' : 'off'; lastSelect = -1e9; return; }
   const hit = q3d.button.visible && xrRay.intersectObject(q3d.button, false).length > 0;
   const twice = now - lastSelect < 450;
@@ -917,6 +925,7 @@ if ($('#anim-mode')) {
   };
   $('#pp-panel').addEventListener('toggle', (e) => { if (e.target.open) build(); });
 }
+initTrainMotionUI(motion);
 $('#play').addEventListener('click', togglePlay);
 video.addEventListener('play', sync);
 video.addEventListener('pause', sync);
@@ -964,6 +973,7 @@ renderer.setAnimationLoop(() => {
       probeTimer = probe.n < 6 ? 0.5 : 3; // textures and lightmaps may still be arriving
     }
   }
+  motion.update(dt, presenting);   // the coach's motion (world), the land's track frame; the head is never moved
   world.updateMatrixWorld();
   worldInv.copy(world.matrixWorld).invert();
   setPost(params.post);
@@ -987,6 +997,8 @@ renderer.setAnimationLoop(() => {
   q3d.corrButton.visible = switches && is3d();
   if (q3d.animButton) q3d.animButton.visible = switches && is3d();
   if (qlook) qlook.button.visible = switches;
+  motion.button.visible = switches;
+  motion.applyVideo(peopleGroup);
   xrMenu?.update();
   q3d.update(probe, presenting ? renderer.xr.getCamera() : camera);
   sbs.update(presenting);
@@ -1007,7 +1019,7 @@ renderer.setAnimationLoop(() => {
 // test hook
 window.__train = {
   params, camera, controls, video, world, peopleGroup, sync, renderer, probe, xrStats, lookUniforms, compUniforms, gradeUniforms,
-  updateProbe, applyProbe, matteRT, VIEW, film, q3d, setQuartet, media, look: qlook, setLook, scene, sbs, setSbs,
+  updateProbe, applyProbe, matteRT, VIEW, film, q3d, motion, setQuartet, media, look: qlook, setLook, scene, sbs, setSbs,
   get loaded() { return coachLoaded; },
   get post() { return postOn; },
 };

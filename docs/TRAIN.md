@@ -10,7 +10,7 @@ npm run dev:vr            # then on the headset: https://<PC-IP>:3881/train.html
 
 Headset controls: trigger or pinch plays and pauses (twice quickly: quartet Video / 3D); squeeze recenters. The view is recentred on entering VR.
 Two switches lie on the aisle floor in VR: Video | 3D and Warm | Noir (point and select).
-On the desktop page there are Grade, Exposure, Speed (landscape), Quartet, Look (Warm / Noir, key L) and Film pass controls.
+On the desktop page there are Grade, Exposure, Speed (landscape), Train motion (see **Train motion** below), Quartet, Look (Warm / Noir, key L) and Film pass controls.
 
 ## The coach (`tools/train3d/build_coach.py`, Blender 5.2)
 
@@ -1026,6 +1026,110 @@ reads `perf_long/solve_raw`, drivers.json, audio.m4a). `node .work/procplay/pp_m
 `.work/procplay/raw.json`, then `python .work/procplay/pp_analyse.py` (`metrics.json`, `metrics.md`,
 `curves_<player>.png`); `node .work/procplay/pp_series.mjs` + `an_ours.py` (reference comparison) and
 `head_metrics.py`; `bash .work/procplay/make_videos.sh` (review videos); `.work/procplay/pp_cam.mjs` (stills).
+
+## Train motion (`src/train/trainshake.js`, `trainshake_layer.js`, `trainshake_ui.js`)
+
+The coach rides on its suspension over 1940s jointed track, and the players respond as seated passengers. One model
+drives the web, the Quest and Unreal. It is pure maths (no DOM, no three.js), runs live in the browser and is baked
+from the same file for Unreal (see docs/UNREAL.md, "Train motion").
+
+**The model** (a pure function of track position s and speed v; closed form, so seekable, deterministic and never
+non-finite):
+* **Track.** Random vertical profile, alignment and cross-level from the FRA track-geometry spectra (class 1-6;
+  Garg & Dukkipati 1984), wavelengths 1.2-50 m.
+* **Jointed rail.** 39 ft (11.89 m) rails with battered 2.5 mm cusp joints, staggered (US practice) or opposite,
+  with a random severity per joint. Gentle curves with cant (balance speed 17 m/s). Mild bogie hunting at
+  speed / 19 m.
+* **Running gear.** Two bogies 13 m apart with two axles 2.5 m apart each. The delays between axles and bogies give
+  the clickety-clack rhythm, about 15 wheel knocks per second at 22 m/s (0.67 x speed). A primary-spring low-pass
+  sits on the rail input (6 Hz vertical, 4 Hz lateral).
+* **Car body.** Five base-driven modes: bounce 1.15 Hz, pitch 1.4 Hz, swing-hanger sway 0.72 Hz, yaw 0.95 Hz and
+  roll 1.05 Hz, with damping ratios of 0.12-0.15 (worn dampers). Lower-sway coupling, coupler surge, and the shell's
+  9.2 Hz bending and 6.5 Hz rocking modes, rung by every wheel's joint impact (the faint buzz).
+* **Passengers**, driven by the felt acceleration at the seat (gravity included, so a rolled coach is felt as a push):
+  * the trunk as an actively stiffened inverted pendulum: 1.3 Hz lateral, 1.15 Hz fore-aft;
+  * the seated vertical resonance at 5 Hz (head/seat transmissibility peak 1.66 at 4.5 Hz);
+  * head roll and nod on the neck, with a reflex that keeps the gaze level (`headLevel`).
+* The spectrum lies on a grid that repeats every `loopSeconds x loopSpeed` metres (the 1700-frame segment at
+  22 m/s = 1248 m), so a bake loops exactly.
+
+**Measured** (default parameters, `.work/trainshake/metrics.json`):
+
+| quantity | at 22 m/s |
+|---|---|
+| felt acceleration, RMS | vertical 0.46, lateral 0.25, longitudinal 0.07 m/s² (an older coach: felt, gentle) |
+| dominant frequencies | 1.2 Hz (suspension); 6.7-7.4 Hz (knocks, shell) |
+| trunk lean | 0.41° RMS |
+| head nod / roll | 0.34° / 0.32° RMS |
+
+**In the scene.** `main.js` hooks:
+* `motion.update(dt, presenting)` before the world matrices update;
+* `q3d.postLayers` / `q3d.trainshake`;
+* `motion.applyVideo`;
+* the VR floor switch.
+
+Live, the train has its own clock: distance accumulates from Speed, smoothed with a 1.2 s time constant, so pausing
+the music does not stop the train. Speed 0 means no motion.
+
+**Frames.** The model gives the car body's motion q_B, relative to the track. What is drawn is relative to the
+viewer's frame q_V:
+* coach = q_B − q_V (the `world` group, on top of the VR recentring);
+* the land outside = −q_V (`coach.trackInv`: the glass shader intersects its view ray with the land layers in the
+  track frame).
+
+Per view:
+* **Desktop:** the camera rides in the coach (q_V = q_B), plus a seated camera operator's dynamic sway (`camShake`
+  0.3: about 0.1° RMS). `camFrame` 1 puts the camera on the track instead, so the coach rocks in view.
+* **VR comfort:** the viewer is a passenger, so the coach rides with the head. The head and camera are never moved,
+  only the world group. With the default `vrComfort` 1:
+  * the coach moves 0.017 mm / 0.0005° RMS relative to the head: only 25 % of the >5 Hz knock buzz;
+  * the land outside moves by 60 % of its true relative motion (0.27° RMS roll, peak angular rate 3.2°/s);
+  * the players move relative to the coach.
+
+  `vrComfort` 0 shows the full car-body motion.
+
+**Passenger response = a post-processing layer, the last thing that touches the bones.** It runs after clip,
+humanizer and corrector, or after procplay; in Video mode the planes ride with their seats. Contacts are kept by
+construction:
+* The trunk rotates about the spine joint and carries chest, neck, head, shoulders and arms.
+* Instrument and bow move together by one rigid transform:
+  * violin and viola: together with the trunk (the head is locked to the instrument);
+  * cello: about the endpin, so that it follows the sternum.
+* Both hands follow the instrument transform, and the arms are re-closed by analytic two-bone IK (the cellist's arms
+  counter-balance by 1-2°).
+
+| contact, shake on vs off | change |
+|---|---|
+| bow in the instrument's frame, hands, fingertips, jaw-chinrest | ≤ 0.0002 mm |
+| cello endpin | 0 |
+| heads, relative to the coach | 2-8 mm |
+
+The layer notices whether the animation rewrote a bone since its own write, so it never accumulates (bake without
+`restore()`). Cost: 0.014 ms for the model plus 0.028 ms for the four players per frame, with no per-frame
+allocation.
+
+**Controls.**
+* **Train motion** (checkbox), **Motion** (amount), and the **Motion** panel: every parameter in one JSON object
+  (Copy / Download / Defaults). The parameters are `amount`, `trackClass` (4.5), `joints`, `jointStagger`,
+  `damping`, `hunting`, `vibration`, `curves`, `passenger`, `headLevel`, `camShake`, `camFrame`, `vrComfort` and
+  `seed`.
+* URL: `?shake=0|1`, `?shake_<param>=<v>`, `?shake_json=<url>`.
+* VR floor switch **Train motion On | Off**.
+
+**Bake hook.** `q3d.trainshake = { apply(t, ctx), restore(), carBody(t) }`. Without `ctx.live` it is a pure function
+of segment time t (s = bakeSpeed x t). `tools/train3d/procplay_bake.mjs` runs it after `pp.update(t)` (`--post auto`;
+`--post tools/train3d/trainshake_bake_adapter.js` for Unreal; `--post none` for a clean bake).
+
+**Checks:**
+* `.work/trainshake/metrics.mjs` + `aggregate.mjs` (→ metrics.json);
+* `contacts.mjs` (on vs off);
+* `vrcheck.mjs` (VR comfort, cost);
+* `video.mjs` (web_wide.mp4, web_close.mp4).
+
+**Known limits:**
+* Curves are felt (lean, cant tilt of the horizon) but the land layers do not bend.
+* The shell bending is drawn as a rigid vertical buzz.
+* The knock events (`ts.events`) are available, but there is no sound for them yet.
 
 ## The look (`src/train/quartet3d_look.js`, `public/train/quartet3d/look/`)
 
