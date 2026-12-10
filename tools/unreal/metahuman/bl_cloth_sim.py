@@ -31,6 +31,17 @@ SETTINGS = {
                        pin_stiffness=0.6, colliders=["c_skin", "c_cello", "c_skirt", "c_bodice"], dist=0.003, self=True, shrink=-0.10),
 }
 SETTINGS["g_sleeve_r"] = SETTINGS["g_sleeve_l"]
+# suits (bl_suit_build.py): worsted wool, ~1 cm resolution; the jacket carries a lining and canvas (heavier, stiffer)
+SETTINGS["g_trousers"] = dict(quality=8, mass=0.30, air_damping=1.0, tension_stiffness=30, compression_stiffness=30, shear_stiffness=15,
+                              bending_stiffness=4.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
+                              pin_stiffness=1.0, colliders=["c_skin", "c_cello"], dist=0.004, self=False)
+SETTINGS["g_jacket"] = dict(quality=8, mass=0.40, air_damping=1.0, tension_stiffness=35, compression_stiffness=35, shear_stiffness=20,
+                            bending_stiffness=8.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
+                            pin_stiffness=1.0, colliders=["c_skin", "c_cello", "c_trousers", "c_shirt"], dist=0.004, self=False)
+SETTINGS["g_jsleeve_l"] = dict(quality=8, mass=0.30, air_damping=1.0, tension_stiffness=25, compression_stiffness=6, shear_stiffness=10,
+                               bending_stiffness=5.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
+                               pin_stiffness=1.0, colliders=["c_skin", "c_cello", "c_jacket"], dist=0.0035, self=False)
+SETTINGS["g_jsleeve_r"] = SETTINGS["g_jsleeve_l"]
 cfg = dict(SETTINGS[NAME])
 for kv in A:
     if kv.startswith("--set="):                     # --set=key:value,key:value  (quick tuning)
@@ -49,7 +60,7 @@ ob = bpy.data.objects[NAME]
 
 # ---- colliders
 cc = bpy.data.collections.new("coll_" + NAME); sc.collection.children.link(cc)
-cel = bpy.data.objects["cellist_instrument"]
+cel = bpy.data.objects[INSTR_NAME]
 cello_c = cel.copy(); cello_c.data = cel.data.copy(); cello_c.name = "c_cello"
 cello_c.parent = cel.parent; cello_c.parent_type = cel.parent_type; cello_c.parent_bone = cel.parent_bone
 cello_c.matrix_parent_inverse = cel.matrix_parent_inverse.copy()
@@ -62,7 +73,7 @@ for nm in cfg["colliders"]:
     cs = o.collision
     cs.thickness_outer = 0.0015 if nm != "c_cello" else 0.002
     cs.thickness_inner = 0.01
-    cs.cloth_friction = 3.0 if nm in ("c_skin", "c_skirt", "c_bodice") else 1.0
+    cs.cloth_friction = 3.0 if nm in ("c_skin", "c_skirt", "c_bodice", "c_trousers", "c_jacket", "c_shirt") else 1.0
     cs.damping = 0.2
     cs.use_culling = True
 # the cello collides only once the body is seated (it overlaps the standing rest pose)

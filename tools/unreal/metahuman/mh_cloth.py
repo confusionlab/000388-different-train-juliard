@@ -9,18 +9,24 @@ import unreal
 from mh_common import ROOT, PV, WORK, EAL, TOOLS, log, ride_coach
 
 DST = f"{ROOT}/{PV}/cloth"
-ABC = f"{WORK}/cloth/abc"
-TEX = f"{WORK}/cloth/tex"
-INFO = f"{WORK}/cloth/cloth_ue.json"
+CDIR = f"{WORK}/cloth" if PV == "cellist" else f"{WORK}/cloth/{PV}"        # the other players: cloth/<player>/ (bl_suit_build.py)
+ABC = f"{CDIR}/abc"
+TEX = f"{WORK}/cloth/tex"                                                  # fabric textures shared by every player
+INFO = f"{CDIR}/cloth_ue.json"
 MEL = unreal.MaterialEditingLibrary
 EAS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 UV_SCALE = 2.5        # garment UVs = metres / UV_SCALE (bl_cloth_export.py): tile sizes in the look json are in metres
 GROUPS = ["blouse", "sleeves", "skirt"]          # tights: skin shader on the clothed body (ue_body_clothed.py)          # + the static shoes (FBX -> static mesh)
+_gj = f"{CDIR}/work/garments.json"
+if PV != "cellist" and os.path.exists(_gj):        # suits: jacket, jsleeves, shirt, trousers (bl_suit_build.py "export")
+    GROUPS = list(json.load(open(_gj))["export"]["groups"])
 
 # material slot (Blender material name, Alembic face set) -> material instance
 SLOT_MI = {"M_blouse_crepe": "MI_cloth_crepe", "M_blouse_placket": "MI_cloth_crepe_placket", "M_tulle_dots": "MI_cloth_tulle",
            "M_skirt_suiting": "MI_cloth_suiting", "M_skirt_band": "MI_cloth_suiting_band", "M_tights": "MI_cloth_tights",
-           "M_button": "MI_cloth_button"}
+           "M_button": "MI_cloth_button",
+           "M_suit_wool": "MI_cloth_suiting", "M_trouser_band": "MI_cloth_suiting_band", "M_shirt": "MI_cloth_shirt", "M_tie": "MI_cloth_tie", "M_sock": "MI_cloth_shirt",
+           "M_shoe_leather": "MI_cloth_leather"}
 
 
 # ------------------------------------------------------------------ import
@@ -283,8 +289,11 @@ def build_materials(look):
     j = mi("MI_cloth_suiting_band", M_fab, {**sv, "NormalStrength": 0.8}, vv); out["MI_cloth_suiting_band"] = j
     MEL.set_material_instance_texture_parameter_value(j, "Normal", tx["suiting_normal"]); MEL.set_material_instance_texture_parameter_value(j, "Roughness", tx["suiting_roughness"])
     EAL.save_asset(j.get_path_name())
-    out["MI_cloth_tulle"] = mi("MI_cloth_tulle", M_sheer, L["tulle"]["s"], L["tulle"]["v"])
-    out["MI_cloth_tights"] = mi("MI_cloth_tights", M_tights, L["tights"]["s"], L["tights"]["v"])
+    if "tulle" in L: out["MI_cloth_tulle"] = mi("MI_cloth_tulle", M_sheer, L["tulle"]["s"], L["tulle"]["v"])
+    if "tights" in L: out["MI_cloth_tights"] = mi("MI_cloth_tights", M_tights, L["tights"]["s"], L["tights"]["v"])
+    for key in ("shirt", "tie"):                   # suits: shirt / tie fabrics (crepe recipe, own colour), default = the crepe
+        src = L.get(key, L["crepe"])
+        out["MI_cloth_" + key] = mi("MI_cloth_" + key, M_fab, src["s"], src["v"])
     out["MI_cloth_button"] = mi("MI_cloth_button", M_button)
     out["MI_cloth_leather"] = mi("MI_cloth_leather", M_leather, L["leather"]["s"])
     return out
@@ -418,12 +427,12 @@ def spawn_shoes(mh_actor, info):
 
 
 def import_textures_extra(name, srgb=False):
-    """one more linear texture from <work>/cloth/tex (e.g. body_cloth_mask)"""
+    """one more linear texture from the player's cloth dir tex/ (e.g. body_cloth_mask)"""
     path = f"{DST}/tex/T_{name}"
     if EAL.does_asset_exist(path):
         EAL.delete_asset(path)
     t = unreal.AssetImportTask()
-    t.filename = f"{TEX}/{name}.png"; t.destination_path = f"{DST}/tex"; t.destination_name = f"T_{name}"
+    t.filename = f"{CDIR}/tex/{name}.png"; t.destination_path = f"{DST}/tex"; t.destination_name = f"T_{name}"
     t.automated = True; t.replace_existing = True; t.save = False
     TOOLS.import_asset_tasks([t])
     tx = unreal.load_asset(path)

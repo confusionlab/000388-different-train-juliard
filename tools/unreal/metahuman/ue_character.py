@@ -83,7 +83,7 @@ def set_look(ch, s, look):
     s.commit_head_model_settings(ch, hm)
     col = ch.internal_collection
     for slot, wi in look.get("grooms", {}).items():
-        folder = {"Eyebrows": "Eyebrows", "Peachfuzz": "Peachfuzz", "Hair": "Hair"}[slot]
+        folder = {"Eyebrows": "Eyebrows", "Peachfuzz": "Peachfuzz", "Hair": "Hair", "Beard": "Beards", "Mustache": "Mustaches"}[slot]
         item = unreal.load_asset(f"/MetaHumanCharacter/Optional/Grooms/Bindings/{folder}/{wi}")
         if item is None:
             log("missing wardrobe item", wi); continue

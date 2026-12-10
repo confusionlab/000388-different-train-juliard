@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import unreal
 from mh_common import *
 
-OUT = f"{WORK}/look/sweep"
+OUT = f"{WORK}/look/sweep" if PV == "cellist" else f"{WORK}/look/sweep_{PV}"
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -46,7 +46,7 @@ try:
     tmp = f"{ROOT}/MHC_sweep"
     if EAL.does_asset_exist(tmp):
         EAL.delete_asset(tmp)
-    EAL.duplicate_asset(f"{ROOT}/MHC_cellist", tmp)
+    EAL.duplicate_asset(f"{ROOT}/MHC_{PV}", tmp)
     ch = unreal.load_asset(tmp)
     mode = os.environ.get("MH_SWEEP", "tone")
     jobs = []

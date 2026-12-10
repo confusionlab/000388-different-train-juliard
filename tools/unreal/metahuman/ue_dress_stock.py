@@ -7,7 +7,8 @@ strand groom and hat: ue_dress.py). Re-run after every ue_character.py build (th
    (the wardrobe's own parameter values are not exposed headless: ue_character.py logged "params []"), set as the groom component's
    override materials on BP_MHC_<player> (and the variants listed in MH_DRESS_BPS);
 2. every groom of the build: ray-tracing geometry ON (the path tracer skips strand hair otherwise), strand simulation OFF (deterministic renders);
-3. lists every groom component, its groom / binding and material parameters -> <work>/dress_<player>.json.
+3. BP_MHC_<player>_Clothed: a copy for the carriage (ue_body_clothed.py puts the clothed body on it); MH_CLOTHED_COPY=0 skips it;
+4. lists every groom component, its groom / binding and material parameters -> <work>/dress_<player>.json.
 """
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -102,6 +103,14 @@ try:
             log(bpn, cname, g.get_name(), "slots", [(s["slot"], s.get("set")) for s in rec["slots"]])
         unreal.BlueprintEditorLibrary.compile_blueprint(bp)
         EAL.save_asset(bp.get_path_name(), only_if_is_dirty=False)
+    if os.environ.get("MH_CLOTHED_COPY", "1") == "1":     # carriage variant (garments + clothed body: ue_body_clothed.py), the base stays bare (studio)
+        p2 = f"{BASE}/BP_MHC_{PV}_Clothed"
+        if EAL.does_asset_exist(p2):
+            EAL.delete_asset(p2)
+        EAL.duplicate_asset(f"{BASE}/BP_MHC_{PV}", p2)
+        EAL.save_asset(p2, only_if_is_dirty=False)
+        info["clothed_bp"] = p2
+        log("clothed variant", p2)
     json.dump(info, open(f"{WORK}/dress_{PV}.json", "w"), indent=1)
     log("DRESS STOCK OK", PV)
 except Exception:

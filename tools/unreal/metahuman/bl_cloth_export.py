@@ -18,6 +18,15 @@ NEXP = int(A[A.index("--nframes") + 1]) if "--nframes" in A else N_ANIM      # -
 SIM = ["g_skirt", "g_bodice", "g_sleeve_l", "g_sleeve_r"]
 UV_SCALE = 2.5        # exported UV = metres / UV_SCALE (keep in sync with mh_cloth.UV_SCALE)
 SOLID = {"g_skirt": 0.0009, "g_bodice": 0.0006, "g_collar": 0.0011, "g_cuff_l": 0.0012, "g_cuff_r": 0.0012}
+GROUPS = {"blouse": ["g_bodice", "g_collar", "g_cuff_l", "g_cuff_r", "g_buttons"], "sleeves": ["g_sleeve_l", "g_sleeve_r"],
+          "skirt": ["g_skirt"], "tights": ["g_tights"]}
+SOLID_APPLY = ["g_collar", "g_cuff_l", "g_cuff_r"]
+CHECK = SIM + ["g_collar", "g_cuff_l", "g_cuff_r"]
+_gj = os.path.join(WORK, "work", "garments.json")
+_ex = json.load(open(_gj)).get("export") if os.path.exists(_gj) else None
+if _ex:                                   # builders other than the cellist's write their garment set here (bl_suit_build.py)
+    SIM, SOLID, GROUPS = _ex["sim"], _ex["solid"], _ex["groups"]
+    SOLID_APPLY = _ex.get("solid_apply", []); CHECK = _ex.get("check", SIM)
 sc = bpy.context.scene
 nframes = {}
 
@@ -44,11 +53,11 @@ def assemble():
 
 def check(step):
     """depth of cloth vertices inside the skin / the cello (signed distance to the nearest face, outward normals)"""
-    skin = bpy.data.objects["c_skin"]; cel = bpy.data.objects["cellist_instrument"]; bow = bpy.data.objects["cellist_bow"]
+    skin = bpy.data.objects["c_skin"]; cel = bpy.data.objects[INSTR_NAME]; bow = bpy.data.objects[BOW_NAME]
     res = {}
     last = min([nframes.get(n, T0 + N_ANIM) for n in SIM]) - 1
     frames = list(range(T0, min(T0 + N_ANIM, last + 1), step))
-    for nm in SIM + ["g_collar", "g_cuff_l", "g_cuff_r"]:
+    for nm in CHECK:
         res[nm] = dict(skin_mm=[], cello_mm=[], skin_n2=[], cello_n2=[])
     for f in frames:
         sc.frame_set(f)
@@ -81,26 +90,25 @@ def export_abc():
     Unreal import (mh_cloth.import_cache): rotation (90, 0, 0) then scale (100, -100, 100) -> (x, -y, z) cm = the character's component space.
     The rigid shoes go out as a static FBX (posed at frame 0; the feet move < 0.1 mm over the take)."""
     os.makedirs(os.path.join(WORK, "abc"), exist_ok=True)
-    groups = {"blouse": ["g_bodice", "g_collar", "g_cuff_l", "g_cuff_r", "g_buttons"], "sleeves": ["g_sleeve_l", "g_sleeve_r"],
-              "skirt": ["g_skirt"], "tights": ["g_tights"]}
+    groups = GROUPS
     # undo the sim's T0 shift: rig actions back to animation time, caches offset accordingly
     def shift(ob, dt):
         for fc in fcurves_of(ob.animation_data.action):
             for kp in fc.keyframe_points:
                 kp.co.x += dt; kp.handle_left.x += dt; kp.handle_right.x += dt
-    shift(bpy.data.objects["mh_cellist"], -T0); shift(bpy.data.objects["cellist"], -T0)
+    shift(bpy.data.objects[ARM_NAME], -T0); shift(bpy.data.objects[SRC_ARM_NAME], -T0)
     for nm in SIM:
         for m in bpy.data.objects[nm].modifiers:
             if m.type == "MESH_CACHE": m.frame_start = -float(T0)
     # constant topology for Alembic (only deform modifiers -> positions per frame): no Solidify on the cached sheets,
     # collar / cuffs get their thickness applied to the base mesh (before the Armature), n-gons triangulated in the base meshes
     import bmesh
-    for nm in ["g_bodice", "g_skirt", "g_sleeve_l", "g_sleeve_r", "g_collar", "g_cuff_l", "g_cuff_r", "g_buttons", "g_tights"]:
+    for nm in sorted({n for g in GROUPS.values() for n in g}):
         ob = bpy.data.objects.get(nm)
         if ob is None: continue
         for m in list(ob.modifiers):
             if m.type == "SOLIDIFY":
-                if nm in ("g_collar", "g_cuff_l", "g_cuff_r"):
+                if nm in SOLID_APPLY:
                     with bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.modifier_move_to_index(modifier=m.name, index=0)
                         bpy.ops.object.modifier_apply(modifier=m.name)
@@ -129,7 +137,7 @@ def export_abc():
             o = bpy.data.objects.get(nm)
             if o is None: continue
             o.select_set(True); sel.append(nm)
-        p = os.path.join(WORK, "abc", "cellist_%s.abc" % gname)
+        p = os.path.join(WORK, "abc", "%s_%s.abc" % (PLAYER, gname))
         bpy.ops.wm.alembic_export(filepath=p, start=0, end=NEXP - 1, selected=True, flatten=True, packuv=False, init_scene_frame_range=False,
                                   as_background_job=False, uvs=True, normals=True, face_sets=True, apply_subdiv=False, global_scale=1.0,
                                   evaluation_mode="RENDER", export_hair=False, export_particles=False, triangulate=False)
@@ -141,10 +149,10 @@ def export_abc():
     if sh is not None:
         dg = bpy.context.evaluated_depsgraph_get()
         me = bpy.data.meshes.new_from_object(sh.evaluated_get(dg))
-        st = bpy.data.objects.new("cellist_shoes", me); sc.collection.objects.link(st); st.matrix_world = sh.matrix_world.copy()
+        st = bpy.data.objects.new(PLAYER + "_shoes", me); sc.collection.objects.link(st); st.matrix_world = sh.matrix_world.copy()
         for o in bpy.data.objects: o.select_set(False)
         st.select_set(True); bpy.context.view_layer.objects.active = st
-        p = os.path.join(WORK, "abc", "cellist_shoes.fbx")
+        p = os.path.join(WORK, "abc", PLAYER + "_shoes.fbx")
         bpy.ops.export_scene.fbx(filepath=p, use_selection=True, object_types={"MESH"}, apply_unit_scale=True, apply_scale_options="FBX_SCALE_UNITS",
                                  mesh_smooth_type="FACE", add_leaf_bones=False, bake_space_transform=False)
         out["shoes"] = dict(objects=["g_shoes"], file=p, static=True)

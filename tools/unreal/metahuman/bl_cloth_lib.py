@@ -9,11 +9,18 @@ import bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-WORK = r"T:\unreal\metahuman\cloth"
-SRC_BLEND = r"T:\unreal\metahuman\anim\cellist_retarget.blend"
+# Player: env MH_PLAYER (default cellist, whose files keep their round-1..4 paths); the other players live in cloth\<player>\
+PLAYER = os.environ.get("MH_PLAYER", "cellist")
+WORK = r"T:\unreal\metahuman\cloth" if PLAYER == "cellist" else os.path.join(r"T:\unreal\metahuman\cloth", PLAYER)
+SRC_BLEND = r"T:\unreal\metahuman\anim\%s_retarget.blend" % PLAYER
 GARMENT_BLEND = os.path.join(WORK, "work", "garments.blend")
 CACHE = os.path.join(WORK, "cache")
-FACE_FBX = r"T:\unreal\metahuman\body\cellist_built_face.fbx"
+FACE_FBX = r"T:\unreal\metahuman\body\%s_built_face.fbx" % PLAYER
+ARM_NAME = "mh_" + PLAYER                  # the retarget scene's MetaHuman rig / body, source rig, instrument, bow
+BODY_NAME = "mh_%s_body" % PLAYER
+SRC_ARM_NAME = PLAYER
+INSTR_NAME = PLAYER + "_instrument"
+BOW_NAME = PLAYER + "_bow"
 SHOES_BLEND = os.path.join(WORK, "work", "shoes_tights.blend")
 BENCH_NPZ = os.path.join(WORK, "work", "bench_retarget.npz")
 T0 = 60                      # sim frame of animation frame 0 (rest -> seated transition in front of it)

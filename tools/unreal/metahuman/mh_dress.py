@@ -51,6 +51,10 @@ def hat_rel():
 
 
 def bp_path(skin="mh", hat=False):
+    if skin.startswith("bp:"):                 # any blueprint of the build, e.g. groom candidates (ue_groom_test.py)
+        return f"{ROOT}/built/MHC_{PV}/{skin[3:]}"
+    if skin == "clothed":                      # the other players: the carriage variant with the clothed body (ue_dress_stock.py MH_CLOTHED_COPY)
+        return f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}_Clothed"
     return f"{ROOT}/built/MHC_{PV}/BP_MHC_{PV}" + ("_Photo" if skin == "photo" else "") + ("_Hat" if hat else "")
 
 

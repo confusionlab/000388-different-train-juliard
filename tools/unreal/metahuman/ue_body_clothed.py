@@ -108,12 +108,14 @@ try:
         d = EAL.duplicate_asset(src.get_path_name().split(".")[0], p)
         MEL.set_material_instance_parent(d, parent); MEL.update_material_instance(d); EAL.save_asset(p)
         return d
-    if rebuild:          # (deleting / re-creating the material while instances use it can crash the editor: only on request)
+    if rebuild or not EAL.does_asset_exist(f"{DST}/M_Body_Clothed"):   # (deleting the material while instances use it can crash: only on request)
         newbase = clothed_base(base, look)
-        mid = dup(mi_mid, mi_mid.get_name() + "_Clothed", newbase) if isinstance(mi_mid, unreal.MaterialInstance) else newbase
-        body_mi = dup(mi_body, "MI_Body_Clothed_VT", mid)
     else:
-        body_mi = unreal.load_asset(f"{DST}/MI_Body_Clothed_VT")
+        newbase = unreal.load_asset(f"{DST}/M_Body_Clothed")
+    # the instances are ALWAYS re-derived from the current build (every ue_character.py assembly regenerates the baked textures;
+    # instances copied from an earlier build point at stale textures and render white)
+    mid = dup(mi_mid, mi_mid.get_name() + "_Clothed", newbase) if isinstance(mi_mid, unreal.MaterialInstance) else newbase
+    body_mi = dup(mi_body, "MI_Body_Clothed_VT", mid)
     for bpn in os.environ.get("MH_BODY_BPS", f"BP_MHC_{PV},BP_MHC_{PV}_Hat").split(","):
         bp = unreal.load_asset(f"{BASE}/{bpn}")
         if bp is None: log("missing", bpn); continue

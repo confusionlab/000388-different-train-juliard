@@ -16,6 +16,7 @@ CFG = json.load(open(os.path.join(HERE, "mh_config.json")))
 ap = argparse.ArgumentParser()
 ap.add_argument("cmd"); ap.add_argument("--player", default=CFG["player"]); ap.add_argument("--mesh"); ap.add_argument("--tag", default="a")
 ap.add_argument("--crop", default="neck"); ap.add_argument("--zmin", default="0.45")
+ap.add_argument("--drop-proud", type=float, default=0.0, help="mm: drop target vertices standing out more than this from the MetaHuman head above the nose tip (fringe, glasses frames fused into the mesh)")
 ap.add_argument("--portrait-eyes", action="store_true", help="centre the portrait camera on the eyes (full-body source meshes, e.g. the players' character.glb)")
 a = ap.parse_args()
 W = CFG["work"]; H = f"{W}/head"
@@ -89,6 +90,19 @@ if a.cmd == "prep":
         oval = np.array([lmT[i] for i in lm2["oval"] if i in lmT])
         top = oval[:, 2].max() + 0.005; back = oval[:, 1].max() + 0.035
         keepv = (V[:, 2] < top) & (V[:, 2] > chin[2] - 0.04) & (V[:, 1] < back) & (np.abs(V[:, 0] - eye_mid[0]) < (oval[:, 0].max() - oval[:, 0].min()) / 2 + 0.02)
+    if a.drop_proud > 0:                      # hair / glasses fused into the source mesh: not skin, do not conform to them
+        from scipy.spatial import cKDTree
+        blender("dump", mh_fbx, f"{H}/{a.player}_mh_mesh.json")
+        gm = json.load(open(f"{H}/{a.player}_mh_mesh.json")); MV = np.array(gm["v"]); MT = np.array(gm["t"])
+        fn = np.cross(MV[MT[:, 1]] - MV[MT[:, 0]], MV[MT[:, 2]] - MV[MT[:, 0]]); MN = np.zeros_like(MV)
+        for k in range(3): np.add.at(MN, MT[:, k], fn)
+        MN /= np.linalg.norm(MN, axis=1, keepdims=True) + 1e-12
+        d, j = cKDTree(MV).query(V)
+        sd = ((V - MV[j]) * MN[j]).sum(1)
+        nose = lmT[1] if 1 in lmT else eye_mid - np.array([0, 0, 0.04])
+        proud = (sd > a.drop_proud / 1000.0) & (V[:, 2] > nose[2])
+        keepv &= ~proud
+        print(f"dropped {int(proud.sum())} proud vertices (> {a.drop_proud} mm above the MetaHuman head, above the nose tip)")
     keept = keepv[T].all(1)
     remap = -np.ones(len(V), int); remap[keepv] = np.arange(keepv.sum())
     V2 = V[keepv]; T2 = remap[T[keept]]

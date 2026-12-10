@@ -4,8 +4,8 @@
 Unreal's MetaHuman body is posed with corrective joints the Blender rig does not have, so it can bulge a few mm past the simulated
 garments; hiding what the garments cover is the robust fix (ue_body_clothed.py), and the tights become a skin shader instead of a shell.
 
-    blender -b T:/unreal/metahuman/anim/cellist_retarget.blend -P bl_body_mask.py [-- --res 2048]
--> T:/unreal/metahuman/cloth/tex/body_cloth_mask.png (+ qa/body_mask_preview.png)
+    [MH_PLAYER=<p>] blender -b T:/unreal/metahuman/anim/<p>_retarget.blend -P bl_body_mask.py [-- --res 2048]
+-> <cloth dir>/tex/body_cloth_mask.png (suits: hide all but the hands) (+ qa/body_mask_preview.png)
 """
 import bpy, sys, os
 import numpy as np
@@ -15,7 +15,8 @@ from bl_cloth_lib import *
 A = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 RES = int(A[A.index("--res") + 1]) if "--res" in A else 2048
 P = dict(skirt_hem=0.425, hem_margin=0.07, waist=0.93, arm_hide=0.35, tights_top=0.93, tights_feather=0.03)
-body = bpy.data.objects["mh_cellist_body"]; arm = bpy.data.objects["mh_cellist"]
+body = bpy.data.objects[BODY_NAME]; arm = bpy.data.objects[ARM_NAME]
+SUIT = PLAYER != "cellist"                  # suits (bl_suit_build.py): everything but the hands is covered (jacket sleeves + shirt cuffs to the wrist)
 V = world_verts(body); me = body.data
 names = [g.name for g in body.vertex_groups]
 def desc(n):
@@ -31,10 +32,17 @@ for v in me.vertices:
 z = V[:, 2]
 torso = (z > P["skirt_hem"] + P["hem_margin"]) & (warm < P["arm_hide"])
 hide = torso.astype(float)
+if SUIT:
+    HAND = desc("hand_l") | desc("hand_r")
+    whand = np.zeros(len(V))
+    for v in me.vertices:
+        for g in v.groups:
+            if names[g.group] in HAND: whand[v.index] += g.weight
+    hide = (whand < 0.35).astype(float)
 hid_feet = os.path.join(WORK, "work", "shoes_hidden_body_vids.npy")
 if os.path.exists(hid_feet):
     ids = np.load(hid_feet); hide[ids[ids < len(V)]] = 1.0
-legs = (warm < 0.2) & (z < P["tights_top"])
+legs = (warm < 0.2) & (z < P["tights_top"]) & (not SUIT)
 tights = legs * smoothstep(P["tights_top"], P["tights_top"] - P["tights_feather"], z)
 # rasterise per triangle in UV space (corner UVs -> seams handled), values interpolated
 me.calc_loop_triangles()
@@ -74,6 +82,7 @@ for _ in range(8):
 img[..., 0] = (img[..., 0] > 0.5).astype(np.float32)
 log("raster stats", float(img[..., 0].mean()), float(img[..., 1].mean()), int(cov.sum()))
 np.save(os.path.join(WORK, "work", "body_cloth_mask.npy"), img)
+os.makedirs(os.path.join(WORK, "tex"), exist_ok=True)
 out = os.path.join(WORK, "tex", "body_cloth_mask.png")
 def write_png(path, rgb):
     """8-bit RGB PNG (zlib), rows top to bottom"""
