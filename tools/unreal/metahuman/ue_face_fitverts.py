@@ -39,7 +39,7 @@ try:
         except Exception as e:
             log("fitverts: alignment NONE not available:", str(e)[:200], "options", o.export_text())
         p.set_editor_property("options", o)
-        p.set_editor_property("head_vertices", [unreal.Vector3f(*v) for v in V])
+        p.set_editor_property("head_vertices", [unreal.Vector(*v) for v in V])
         with Editing(ch) as s:
             ok = s.fit_state_to_target_vertices(ch, p)
             log("fitverts: fit returned", ok)
