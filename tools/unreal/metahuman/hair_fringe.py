@@ -298,6 +298,16 @@ if __name__ == "__main__":
         C[fi] = C[fi] * (1 - st_) + (Lk + (C[fi, :1] - Lk[:, :1]) * ST.get("LOCK_KEEP", 0.08)) * st_
         C[fi, 0] = CP[fi]
         trim[fi] *= rng.uniform(*ST["LOCK_TRIM"], ST["N_LOCKS"])[ol]                  # jagged lock lengths
+        if ST.get("LOCK_ROUND"):                                             # broad ribbon locks with soft rounded points: the strands
+            tdir = unit(Lk[:, -1] - Lk[:, -4])                                # get shorter towards the lock's lateral edges (no needle tips)
+            nrm = Lk[:, -1] - CEN; nrm[:, 2] = 0; nrm = unit(nrm)
+            rel = C[fi, -1] - Lk[:, -1]
+            rel = rel - (rel * tdir).sum(1, keepdims=True) * tdir; rel = rel - (rel * nrm).sum(1, keepdims=True) * nrm
+            rl = np.linalg.norm(rel, axis=1); rad = np.ones(ST["N_LOCKS"])
+            for j in range(ST["N_LOCKS"]):
+                if (ol == j).sum() > 5:
+                    rad[j] = np.percentile(rl[ol == j], 90)
+            trim[fi] *= 1 - ST["LOCK_ROUND"] * np.clip(rl / np.maximum(rad[ol], 1e-4), 0, 1) ** 2
     C = resample(C, KC, trim)
     # slight wave
     Tg, N1, N2 = parallel_frames(C)
