@@ -135,6 +135,8 @@ def flow(P, nrm):
     f[:, 0] += front * np.sign(dx) * ST["PART_PUSH"] * np.exp(-np.abs(dx) / ST["PART_FALLOFF"])         * (ST["PART_FRONT"] + (1 - ST["PART_FRONT"]) * sstep(P[:, 1] - EYE[1], ST["PART_Y"][0], ST["PART_Y"][1]))   # weaker at the hairline
     f[:, 1] -= front * ST["FWD"] * sstep(-(P[:, 1] - (EYE[1] + 0.07)), -0.03, 0.02)    # front: combed forward over the forehead
     f[:, 0] -= front * ST["SWEEP"] * sstep(-(P[:, 1] - (EYE[1] + 0.06)), -0.02, 0.04)    # the fringe sweeps to his right
+    if ST.get("CURTAIN"):                                       # curtain: the front hair falls away from the part to both sides
+        f[:, 0] += front * np.sign(dx) * ST["CURTAIN"] * np.exp(-np.abs(dx) / ST["CURTAIN_FALL"]) * sstep(-(P[:, 1] - (EYE[1] + 0.07)), -0.03, 0.02)
     f[:, 2] -= 0.25 * (1 - front)                               # sides / back: down
     return tangent(f, nrm)
 
@@ -163,11 +165,18 @@ def grow(P0, n0, layer, taper):
         ez = end_z(pa)
         tuck = 1 - (1 - ST["TUCK"][0]) * (1 - sstep(pa[:, 2] - ez, 0.0, ST["TUCK"][1])) * (np.abs(az(pa)) < ST["TUCK"][2])
         latp = sstep(np.abs(pa[:, 0] - EYE[0]), *ST["TEMPLE_X"]) * sstep(EYE[2] + ST["TEMPLE_ZTOP"] - pa[:, 2], -0.01, 0.01) * (pa[:, 1] < EYE[1] + 0.07)
+        if "SIDE_ENV" in ST:                                    # sides over / behind the ears lie flatter (tapered, no helmet)
+            fs, a0, a1, a2, a3, zt = ST["SIDE_ENV"]; aa = np.abs(az(pa))
+            sidew = sstep(aa, a0, a1) * (1 - sstep(aa, a2, a3)) * sstep(EYE[2] + zt - pa[:, 2], -0.015, 0.015)
+            tuck = tuck * (1 - (1 - fs) * sidew)
         env = np.maximum(H * layer[a] * tuck * (1 - (1 - ST.get("TEMPLE_ENV", 1.0)) * latp), ST["CLEAR"] * 3)   # temples / sideburns lie flatter                # ends tuck in towards the skin above the cut line
         over = sd > env
         fl = flow(c, nn)
         kg = ST["G_BASE"] + ST["G_LEN"] * s
         dn = d[a] + ST["K_FLOW"] * fl + kg * down
+        if "CURTAIN_GROW" in ST:                                # curtain: after the front roll the fringe falls outward, away from the part
+            kc, s0, s1, fall = ST["CURTAIN_GROW"]; dxp = pa[:, 0] - XP
+            dn[:, 0] += kc * sstep(s, s0, s1) * np.sign(dxp) * np.exp(-np.abs(dxp) / fall) * frs * (pa[:, 2] > EYE[2] - 0.01)
         dn[over] -= 0.6 * nn[over]
         floor = env * np.maximum(ST["FLOOR"][0] + (ST["FLOOR"][1] - ST["FLOOR"][0]) * frs, ST["FLOOR_TOP"] * topz)      # keep some volume: not below this height
         low = (sd < ST["CLEAR"] * 2.5) | (sd < floor)
@@ -272,7 +281,18 @@ if __name__ == "__main__":
     fi = np.where(cfront)[0]; gF = np.where(gfr)[0]
     if len(fi) and len(gF) > ST["N_LOCKS"]:
         lk = rng.choice(gF, ST["N_LOCKS"], replace=False)
+        if ST.get("LOCK_EVEN"):                                              # evenly spread lock tips (farthest-point sampling)
+            gF = gF[G[gF, -1, 2] >= np.percentile(G[gF, -1, 2], 20)]          # not the lowest tips (FPS favours outliers)
+            tp = G[gF, -1]; sel = [int(rng.integers(len(gF)))]; dmin = np.linalg.norm(tp - tp[sel[0]], axis=1)
+            for _ in range(ST["N_LOCKS"] - 1):
+                j = int(np.argmax(dmin)); sel.append(j); dmin = np.minimum(dmin, np.linalg.norm(tp - tp[j], axis=1))
+            lk = gF[np.array(sel)]
         _, ol = cKDTree(G[lk, -1]).query(C[fi, -1])
+        if ST.get("LOCK_SIDE"):                                              # a lock only gathers hair from its own side of the part
+            for sgn in (-1, 1):
+                ls = np.where(gside[lk] == sgn)[0]; cs = cside[fi] == sgn
+                if len(ls) and cs.any():
+                    ol[cs] = ls[cKDTree(G[lk[ls], -1]).query(C[fi[cs], -1])[1]]
         Lk = G[lk][ol]
         st_ = rng.uniform(*ST["LOCK_STRENGTH"], len(fi))[:, None, None] * u ** ST["LOCK_EXP"]
         C[fi] = C[fi] * (1 - st_) + (Lk + (C[fi, :1] - Lk[:, :1]) * ST.get("LOCK_KEEP", 0.08)) * st_
