@@ -34,13 +34,20 @@ bpy.context.view_layer.update()
 for o in bpy.context.scene.objects:
     if o.parent is None:
         o.matrix_world = Matrix(X.tolist()) @ o.matrix_world
+for o in tg:                                           # rigged models: bake the rest mesh (the xform was fitted on the rest vertices)
+    for md in [m for m in o.modifiers if m.type == "ARMATURE"]:
+        o.modifiers.remove(md)
 for o in tg:                                           # emission of the base colour
     for m in o.data.materials:
         nt = m.node_tree
-        img = next(n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image)
+        img = next((n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image), None)
         outn = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
         em = nt.nodes.new("ShaderNodeEmission")
-        nt.links.new(img.outputs["Color"], em.inputs["Color"])
+        if img is None:                                # untextured part (e.g. glasses frames): its flat base colour
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            em.inputs["Color"].default_value = bsdf.inputs["Base Color"].default_value if bsdf else (0.1, 0.1, 0.1, 1)
+        else:
+            nt.links.new(img.outputs["Color"], em.inputs["Color"])
         nt.links.new(em.outputs[0], outn.inputs["Surface"])
 
 before = set(bpy.data.objects)
