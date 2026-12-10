@@ -5,14 +5,16 @@ import { readPlayer } from './score.js';
 import { planFingering, fingeringStats } from './fingering.js';
 import { planBowing, bowingStats } from './bowing.js';
 import { planPosture } from './posture.js';
+import { planContact, contactStats } from './contact.js';
 
-export const PLAN_VERSION = 2;
+export const PLAN_VERSION = 3;   // 3: notes[].left.contact (finger contact style)
 
 // planPlayer(score, playerName?, { spec, bowSpec, cost, shift, posture }) -> plan
 export function planPlayer(score, playerName, opts = {}) {
   const P = readPlayer(score, playerName);
   const inst = instrumentFor(P.kind, opts.spec || null, opts.bowSpec || null);
   const fing = planFingering(inst, P.notes, opts);
+  planContact(inst, P.notes, fing);                // round 3: per finger contact style (left.contact)
   const bow = planBowing(inst, P.notes, fing, opts);
   const end = Math.max(P.end, P.duration + 2.5);
   // per-player posture parameters may come from the score (players.<name>.posture, e.g. { restMin: 1e6 }: the instrument stays up
@@ -30,7 +32,7 @@ export function planPlayer(score, playerName, opts = {}) {
   return {
     version: PLAN_VERSION, player: P.name, kind: P.kind, tempo: P.tempo, meter: P.meter, end,
     instrument: inst, notes, strokes: bow.strokes, posture,
-    stats: { fingering: fingeringStats(fing), bowing: bowingStats(bow) },
+    stats: { fingering: fingeringStats(fing), bowing: bowingStats(bow), contact: contactStats(fing) },
   };
 }
 

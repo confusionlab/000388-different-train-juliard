@@ -52,9 +52,13 @@ for (const player of players) {
   L.push('        F = force N [Schelleng min..max], v = mean bow speed m/s; shift: kind, guide finger, start..arrival');
   L.push('        dyn a>b = hairpin inside the note; PIZZ = pizzicato (sp = pluck point); split xN = N bows with hidden changes;');
   L.push('        harm k/j = natural harmonic (partial k, node j/k), art.harm = artificial harmonic; tr = trill (finger -> upper note)');
+  L.push('        contact (per stopping finger, plan/contact.js): f<finger> flat (0 upright on the tip .. 1 flat on the pad) lean (-1 over the lower');
+  L.push('        string .. +1 over the higher; a finger leans away from a sounding neighbour) slant (- towards the scroll, + the bridge) [reasons];');
+  L.push('        tilt = hand frame roll in deg (+ towards the 4th finger)');
   L.push('');
   const secs = (Array.isArray(score.sections) ? score.sections : (score.sections || {})[player] || []).slice();
   L.push('  #     t   beat note   dyn artic     str f pos      ext  | bow  u0 ->  u1    v     sp     F  [min..max]       | shift');
+  const ctxt = (n) => { const c = n.left.contact; if (!c || !c.fingers.length) return ''; return 'contact ' + c.fingers.map((x) => `f${x.f} flat ${x.flat.toFixed(2)} lean ${x.lean >= 0 ? '+' : ''}${x.lean.toFixed(2)} slant ${x.slant >= 0 ? '+' : ''}${x.slant.toFixed(2)}${x.why ? ' [' + x.why + ']' : ''}`).join('; ') + ` tilt ${c.tilt.toFixed(1)}`; };
   plan.notes.forEach((n) => {
     while (secs.length && secs[0].t0 <= n.t0 + 1e-6) { const s = secs.shift(); L.push(`--- ${s.name}: ${s.what}`); }
     const l = n.left, b = n.bow;
@@ -66,7 +70,7 @@ for (const player of players) {
     const extra = [l.harm ? (l.harm.kind === 'natural' ? `harm ${l.harm.k}/${l.harm.j}` : 'art.harm') : '', l.trill ? `tr ${l.trill.f}->${nn(l.trill.upper)}` : '',
       b.split ? `split x${b.split}` : '', n.accent ? 'acc' : '', n.attack === 'fp' ? 'fp' : '', n.spHint || ''].filter(Boolean).join(' ');
     const bowTxt = b.pizz ? `PIZZ pluck at sp ${b.sp.toFixed(3)}`.padEnd(52) : `${b.dir > 0 ? 'D' : 'U'} ${b.u0.toFixed(2)} -> ${b.u1.toFixed(2)} ${b.speed.toFixed(2).padStart(5)} ${b.sp.toFixed(3)} ${b.force.toFixed(2).padStart(5)} [${b.fmin.toFixed(2)}..${b.fmax.toFixed(2)}]`;
-    L.push(`${String(n.i).padStart(3)} ${n.t0.toFixed(2).padStart(6)} ${n.beat.toFixed(1).padStart(5)} ${(nn(n.midi) + slur).padEnd(5)} ${dyns.padStart(4)} ${(n.art || n.artic).padEnd(9)} ${inst.names[l.s].padStart(3)} ${fingerName(l.f)} ${posName(kind, l).padEnd(8)} ${(l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext).padEnd(4)} | ${bowTxt}`.padEnd(118) + ` | ${sh}${chord ? '  chord ' + chord : ''}${extra ? '  ' + extra : ''}`);
+    L.push(`${String(n.i).padStart(3)} ${n.t0.toFixed(2).padStart(6)} ${n.beat.toFixed(1).padStart(5)} ${(nn(n.midi) + slur).padEnd(5)} ${dyns.padStart(4)} ${(n.art || n.artic).padEnd(9)} ${inst.names[l.s].padStart(3)} ${fingerName(l.f)} ${posName(kind, l).padEnd(8)} ${(l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext).padEnd(4)} | ${bowTxt}`.padEnd(118) + ` | ${sh}${chord ? '  chord ' + chord : ''}${extra ? '  ' + extra : ''}${ctxt(n) ? '  ' + ctxt(n) : ''}`);
   });
   fs.writeFileSync(`${base}.txt`, L.join('\n') + '\n');
   // ---- HTML: a notes table and SVG graphs
@@ -84,6 +88,9 @@ for (const player of players) {
     return s;
   };
   const fingerDown = (f) => tr.fingers[f].down;
+  const line = (arr, lo, hi, color, dash = '') => { const pts = []; for (let i = 0; i < arr.length; i += 2) pts.push(`${((i / rate) / dur * W).toFixed(1)},${(gh - ((arr[i] - lo) / (hi - lo)) * gh).toFixed(1)}`); return `<polyline fill="none" stroke="${color}" stroke-width="1" ${dash ? `stroke-dasharray="${dash}"` : ''} points="${pts.join(' ')}"/>`; };
+  // thick segments of the flat curve where the finger presses
+  const pressed = (f) => { const F = tr.fingers[f]; let o = '', seg = []; const flush = () => { if (seg.length > 1) o += `<polyline fill="none" stroke="${['#c60', '#690', '#069', '#906'][f]}" stroke-width="3.5" opacity="0.55" points="${seg.join(' ')}"/>`; seg = []; }; for (let i = 0; i < F.down.length; i += 2) { if (F.down[i] > 0.9) seg.push(`${((i / rate) / dur * W).toFixed(1)},${(gh - F.flat[i] * gh).toFixed(1)}`); else flush(); } flush(); return o; };
   const strokeMarks = plan.strokes.map((s) => `<text x="${(s.ts / dur) * W}" y="10" font-size="9" fill="${s.dir > 0 ? '#c33' : '#36c'}">${s.hidden ? '·' : ''}${s.dir > 0 ? '⊓' : 'V'}</text>`).join('');
   const rows = plan.notes.map((n) => {
     const l = n.left, b = n.bow;
@@ -92,12 +99,12 @@ for (const player of players) {
       b.split ? `${b.split} bows` : '', n.accent ? 'accent' : '', n.attack || '', n.spHint || ''].filter(Boolean).join(', ');
     const bowCells = b.pizz ? `<td>pizz</td><td></td><td></td><td>${b.sp.toFixed(3)}</td><td></td>`
       : `<td class="${b.dir > 0 ? 'd' : 'u'}">${b.dir > 0 ? '⊓' : 'V'}</td><td>${b.u0.toFixed(2)}→${b.u1.toFixed(2)}</td><td>${b.speed.toFixed(2)}</td><td>${b.sp.toFixed(3)}</td><td>${b.force.toFixed(2)}</td>`;
-    return `<tr><td>${n.i}</td><td>${n.t0.toFixed(2)}</td><td>${nn(n.midi)}${n.chord.length > 1 ? ' +' + n.chord.slice(0, -1).map(nn).join(',') : ''}</td><td>${dyns}</td><td>${n.art || n.artic}</td><td>${inst.names[l.s]}</td><td>${fingerName(l.f)}</td><td>${posName(kind, l)}</td><td>${l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext}</td>${bowCells}<td>${l.shiftIn ? `${l.shiftIn.kind}${l.shiftIn.guide ? ' g' + l.shiftIn.guide : ''} ${l.shiftIn.from}→${l.shiftIn.to}` : ''}</td><td style="text-align:left">${extra}</td></tr>`;
+    return `<tr><td>${n.i}</td><td>${n.t0.toFixed(2)}</td><td>${nn(n.midi)}${n.chord.length > 1 ? ' +' + n.chord.slice(0, -1).map(nn).join(',') : ''}</td><td>${dyns}</td><td>${n.art || n.artic}</td><td>${inst.names[l.s]}</td><td>${fingerName(l.f)}</td><td>${posName(kind, l)}</td><td>${l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext}</td>${bowCells}<td>${l.shiftIn ? `${l.shiftIn.kind}${l.shiftIn.guide ? ' g' + l.shiftIn.guide : ''} ${l.shiftIn.from}→${l.shiftIn.to}` : ''}</td><td style="text-align:left">${extra}</td><td style="text-align:left">${(l.contact?.fingers || []).map((x) => `${x.f}: <b>${x.flat.toFixed(2)}</b> ${x.lean >= 0 ? '+' : ''}${x.lean.toFixed(2)} ${x.slant >= 0 ? '+' : ''}${x.slant.toFixed(2)} <span class="why">${x.why}</span>`).join('<br>')}${l.contact?.fingers.length ? ` <span class="why">tilt ${l.contact.tilt.toFixed(1)}</span>` : ''}</td></tr>`;
   }).join('');
   const html = `<!doctype html><meta charset="utf-8"><title>${player} plan</title><style>
 body{font:12px system-ui,sans-serif;margin:16px;color:#222} .g{margin:6px 0} .gt{font-weight:600;margin:2px 0}
 table{border-collapse:collapse;font-size:11px} td,th{border-bottom:1px solid #eee;padding:1px 6px;text-align:right} .d{color:#c33} .u{color:#36c}
-.wrap{overflow-x:auto;border:1px solid #ddd;padding:4px}</style>
+.wrap{overflow-x:auto;border:1px solid #ddd;padding:4px} .why{color:#888;font-size:10px}</style>
 <h2>${score.name || ''} — ${player} (${kind})</h2>
 <p>${score.description || ''}</p>
 <p>${plan.notes.length} notes · ${JSON.stringify(plan.stats.fingering)} · bowing ${JSON.stringify(plan.stats.bowing)}<br>
@@ -111,10 +118,12 @@ ${graph('sounding point (share of the open string from the bridge)', ch.sp, 0, 0
 ${graph('bow lift (m)', ch.lift, 0, 0.08, '#555')}
 ${graph('vibrato extent (cents p-p)', ch.vibCents, 0, 60, '#707')}
 ${[0, 1, 2, 3].map((f) => graph(`finger ${f + 1} down`, fingerDown(f), 0, 1.05, ['#c60', '#690', '#069', '#906'][f])).join('')}
+${[0, 1, 2, 3].map((f) => graph(`finger ${f + 1} contact: flat (solid; 0 tip … 1 pad; thick where pressed), lean (dashed; −1 lower string … +1 higher, drawn 0.5 + lean/2)`, tr.fingers[f].flat, 0, 1, ['#c60', '#690', '#069', '#906'][f], line(tr.fingers[f].lean.map((v) => 0.5 + 0.5 * v), 0, 1, '#888', '3,2') + pressed(f))).join('')}
+${graph('hand tilt (deg, + towards the 4th finger)', ch.handTilt, -12, 12, '#444')}
 ${graph('posture (1 playing, 0 rest / ready)', ch.blend, 0, 1.05, '#000')}
 ${ch.pblend.some((v) => v > 0) ? graph('right hand: pizz hold (1) / bow hold (0), and the pluck pull', ch.pblend, 0, 1.05, '#b0b', `<polyline fill="none" stroke="#f80" stroke-width="1" points="${Array.from({ length: Math.ceil(ch.pull.length / 2) }, (_, j) => `${((2 * j / rate) / dur * W).toFixed(1)},${(gh - ch.pull[2 * j] * gh * 0.95).toFixed(1)}`).join(' ')}"/>`) : ''}
 </div>
-<h3>Notes</h3><table><tr><th>#</th><th>t</th><th>note</th><th>dyn</th><th>stroke</th><th>str</th><th>f</th><th>pos</th><th>ext</th><th>bow</th><th>u</th><th>v m/s</th><th>sp</th><th>F N</th><th>shift</th><th>also</th></tr>${rows}</table>`;
+<h3>Notes</h3><table><tr><th>#</th><th>t</th><th>note</th><th>dyn</th><th>stroke</th><th>str</th><th>f</th><th>pos</th><th>ext</th><th>bow</th><th>u</th><th>v m/s</th><th>sp</th><th>F N</th><th>shift</th><th>also</th><th>contact: finger: flat lean slant (reasons)</th></tr>${rows}</table>`;
   fs.writeFileSync(`${base}.html`, html);
   console.log(`${player}: ${base}.txt, ${base}.html`);
   if (args.includes('--png')) {

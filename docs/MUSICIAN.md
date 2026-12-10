@@ -93,8 +93,10 @@ pinky and index places), `balance_x`, `mass`, `mesh_to_bf`, `unreal`.
         "down": 0..1,                    // 1 = pressing the string to the board, 0 = fully lifted
         "hover": metres,                 // height above the string when lifted
         "role": "stop" | "keep" | "prep" | "free" | "guide" | "trill",
-        "touch": 0..1 }                  // 1 = the pad only touches the string surface (harmonic), not pressed to the board
+        "touch": 0..1,                   // 1 = the pad only touches the string surface (harmonic), not pressed to the board
+        "contact": { "flat": 0..1, "lean": -1..1, "slant": -1..1, "approach": deg } }   // round 3: how the finger meets the string (below)
     ],
+    "tilt": deg,                       // round 3: hand frame roll on top of the motion's own frame (+ towards the 4th finger)
     "vibrato": { "cents": c, "phase": rad, "finger": 1..4 | null },
     "extension": { "kind": "none" | "forward" | "backward", "amount": semitones }
   },
@@ -323,6 +325,7 @@ MusicianState(t). It does no geometry beyond string lengths and semitone distanc
 score.json -> plan/score.js (dyn numbers, metre and beat strength, rests, phrases, slur groups)
            -> plan/fingering.js (string, finger, position, hand shape, shifts)  -> plan/bowing.js (strokes, direction, bow
               distribution, sounding point, force, articulation shapes)          -> plan/posture.js (rest / ready)
+           (right after the fingering: plan/contact.js, the finger contact style per note and finger)
            = plan/index.js planPlayer(score, player, { spec, bowSpec })  ->  tracks.js createTracks(plan).state(t)
 ```
 
@@ -514,7 +517,8 @@ Fingers are built as engagements (a finger down on a stop over a time span):
   elsewhere, the old note is shortened by the travel, as it is for a player; the planner avoids that case.
 * An alternating fifth with one finger is played with the finger flat across both strings (`string` half way, pressed).
 * Lifted fingers prepare over their next stop (role `prep`, lower hover) or hover over their natural place (`free`):
-  9 mm violin, 12 mm cello, lower in fast passages, higher in rest position.
+  2.2 / 2.4 / 2.5 cm violin / viola / cello (round 5, set by [motion] on the user's feedback; was 9-12 mm), prepared x0.45,
+  fast passages x0.75, rest position x1.2.
 * Cello thumb position: the thumb lies lightly on its two strings (`thumb.down` 0.5) and presses (1) when it stops a note.
 
 Vibrato is on stopped notes of ≥ 0.3 s that are not staccato, spiccato or martelé, using the measured values:
@@ -588,6 +592,99 @@ Round 2 timing:
   - The plan (PLAN_VERSION 2) has per note `art` (the stroke actually played), `dynEnd`, `pizz`, `harmonic`, `trill`,
     `left.harm`, `left.trill`, `left.nBow` (the semitones of the vibrating length: 0 for a natural harmonic),
     `bow.split` / `bow.pieces`, `bow.sp0/sp1/force0/force1` (hairpins). Strokes have `pieces`, `hidden` and `splitOf`.
+
+* Round 3 (announced in PROGRESS.md 2026-12-11): **finger contact style** (`plan/contact.js`, "Finger contact" below).
+  - `fingers[i].contact.flat` 0..1: which part of the fingertip stops the string. 0 = upright, the tip (about 3 mm behind the
+    nail edge, Fischer's "track"); 1 = flat, the middle of the pad (the end phalanx nearly parallel to the board, as in a
+    one-finger fifth). **It is a request: the motion layer may cap it** so the pad never touches a neighbouring string (the
+    cap depends on the string spacing at that stop and the finger's real skin). The brain already asks for less flatness
+    and a lean away when a neighbour sounds.
+  - `fingers[i].contact.lean` -1..1: sideways roll of the finger about the string, relative to the hand frame's natural
+    placement. The sign is where the finger's body (middle phalanx and above) leans: - over the lower neighbouring string,
+    + over the higher one. Leaning over a string brings the finger's flesh nearer to it, so a finger leans away from a
+    sounding neighbour. Suggested full scale: 1 = about 15 deg of roll.
+  - `fingers[i].contact.slant` -1..1: lean along the string: - the finger leans towards the scroll (nut), + towards the
+    bridge (Fischer's fan: 1st finger towards the scroll, 4th towards the bridge). Suggested full scale: 1 = about 15 deg.
+  - `fingers[i].contact.approach` deg: the suggested end-phalanx angle to the board, lerp(up, pad, flat) with up / pad =
+    70 / 25 (violin), 69 / 25 (viola), 80 / 35 (cello). The neutral style gives the motion's round-5 fixed angles (violin
+    55, cello 62). It is derived from `flat`; if the motion caps `flat` it should derive its own angle the same way.
+  - Timing: a pressed finger keeps its lean and slant (it does not re-shape on the string); `flat` of a pressed finger only
+    grows as its vibrato develops and relaxes when the vibrato stops. Styles change while the finger is lifted and
+    travelling, with its travel. Free fingers drift to their neutral style. The values are defined for every finger at all
+    times (lifted fingers carry the style they will land with).
+  - `left.tilt` deg (about -12..12): roll of the whole hand frame about the string axis, on top of the motion's own frame
+    (which already swings the elbow by string and position): + = rolled towards the 4th finger (the little-finger side
+    nearer the board), - = towards the 1st. It comes with the stopping finger (4th, extended 4th, low or back-extended 1st)
+    and with a flatter request; it is damped in quick notes and relaxes to 0 in rest position.
+  - Plan: `notes[].left.contact = { fingers: [{ f, s, flat, lean, slant, why }], tilt }` (PLAN_VERSION 3); `why` lists
+    the rules that moved it (e.g. `vib+0.13 long+0.06 nbr-0.26`).
+
+### Finger contact (`plan/contact.js`, round 3)
+
+Players do not always press from straight above with the tip. They choose, note by note, how much of the pad meets the
+string and which way the finger leans, for tone, vibrato, speed and clean crossings. The brain makes that choice per note and
+finger and `tracks.js` times it. The motion layer realises it (round 6 of [motion]).
+
+What the pedagogy says, and the rule each point became (weights in `CONTACT`):
+* **Pad for warmth and wide vibrato, tip for clarity.** "Vibrato is narrower when the finger is placed on the string very
+  upright, so that the tip of the finger stops the string. Placing the finger flatter, so that more of the pad touches the
+  string, produces a wider vibrato" (Fischer, "Vibrato"; also "Vibrato width"). Cello: in expressive playing "the contact
+  point can move slightly away from the nail to the pad of the finger, allowing a fuller vibrato" (Wikipedia, Cello
+  technique). Flat fingers for cantabile, "a warm, fleshy touch"; tips for rapid or brilliant passages (String Technique
+  Glossary; Cellofun, "Fingertips or pads?"). Rules: a note that will carry vibrato +0.16 × its vibrato weight; a long note
+  (≥ 0.8 s) up to +0.06; a soft lyrical note +0.05; in `tracks.js` the vibrating finger rolls a further +0.14 × (extent /
+  measured extent) onto the pad as the vibrato develops (lag 0.35 s; relaxes in 0.12 s).
+* **Fast notes on the tips.** Light, quick fingers: the stopping force falls from about 2.7 N on average to about 1 N at fast
+  tempi (Kinoshita & Obata 2009, as reported by Hofmann & Goebl 2016; peak 4.5 vs 1.7 N, Obata & Aiba 2016). Rule: -0.24 at a
+  spacing ≤ 0.13 s, fading out at 0.3 s; staccato / spiccato / martelé -0.08 more, accents -0.04.
+* **Cello more on the pad than violin.** Cellists generally need the pads ("tips give too little contact surface"; a low
+  elbow puts the fingers on their pads: Cellofun). Neutral flat: violin 0.33, viola 0.36, cello 0.40.
+* **The fan of the fingers.** The 1st finger contacts on its side and leans towards the scroll; the 3rd and 4th the other
+  way; "to widen the hand, tilt the 4th finger towards the bridge and the 1st towards the scroll"; a finger "should normally
+  lean towards the scroll" (Fischer, "Positioning the left hand", "The track"). Neutral slant: -0.35 / -0.15 / -0.05 /
+  +0.10 for fingers 1-4. Extensions lean them further apart (violin extended 4th +0.25, low 1st -0.25; cello forward
+  extension 1st -0.25 and the others +0.15, backward extension 1st -0.30).
+* **The 4th finger sits flatter.** With the pad on the string "the finger will want to straighten" (Fischer, The Strad 2005);
+  its vibrato wants a flatter finger (Zweig, The Strad 2011). Neutral +0.10.
+* **The lower strings flatter.** The elbow comes further under the violin for the G string, higher positions and the 4th
+  finger (Fischer, "Left elbow"): the hand reaches over. +0.10 × (3 - string) / 3 (violin, viola), +0.05 cello.
+* **High positions and thumb position upright.** Curved fingers on their tips in cello thumb position (Wikipedia, Thumb
+  position); violin / viola high positions: common teaching, no written source found (the strings stand higher and closer).
+  Violin / viola -0.10 from 7th position (ramping from pos 8); cello thumb position -0.18.
+* **Clear the neighbouring string.** A collapsed end joint spreads the pad and mutes the next string (Young, Checkpoints).
+  When a neighbour sounds while the finger is down (this note's chord, or the notes around it in a figure, weighted by how
+  close they are; later notes more, because the finger stays down into them), the finger is more upright (-0.30 × the
+  weight) and leans away from that string (0.55 × weight); both neighbours: upright and centred. The motion's hard no-touch
+  cap is the final word.
+* **Fifths flat.** A one-finger fifth is played with the finger flat across both strings (Wikipedia, Cello technique;
+  Cellofun, "Fifths"): flat 0.92, lean 0 while the barre lasts (tracks.js).
+* **Semitones.** Two adjacent fingers a semitone apart on one string, in one frame, lean towards each other (±0.125 slant
+  each; common teaching, no written source found).
+* Harmonics are touched lightly with the pad (+0.12). The trilling finger is upright (-0.18).
+* **Hand tilt.** 4th finger +6 deg, extended 4th +9, 3rd +2, 1st -2, low / back-extended 1st -5, cello forward extension +4,
+  plus 8 deg per unit of extra flatness; × (1 - 0.7 fast) so the hand keeps a quiet frame in runs. No source gives degrees
+  for hand roll; these are parameters.
+
+No study measures fingertip angle or contact area in string playing (round-3 search); all weights are parameters. Results
+on the demos (sounding, mid-note): fast notes (spacing ≤ 0.22 s) mean flat 0.14 / 0.16 / 0.22 (violin / viola / cello),
+approach 64 / 62 / 70 deg; long notes (≥ 0.8 s) 0.69 / 0.70 / 0.69, approach at 80 % of the note 40 / 37 / 49 deg. Largest
+per-frame change (120 Hz) of flat / lean / slant 0.069, of the hand tilt 0.99 deg; a pressed finger's lean / slant changes
+at most 0.013 per frame (the smoothing at its landing). The report (`plan_report.mjs`) shows per note the style of each
+stopping finger with its reasons, and graphs of flat (thick where pressed) and lean per finger and the hand tilt. Tests:
+`tools/musician/tests/brain_r3.test.mjs`.
+
+Sources (round 3):
+* S. Fischer, handouts from *Basics* / The Strad on simonfischeronline.com: "Vibrato" (204), "Vibrato width" (104), "The
+  track" (123), "Positioning the left hand" (148), "Left first finger" (177), "Left elbow" (157);
+  https://www.simonfischeronline.com/uploads/5/7/7/9/57796211/204_june_vibrato.pdf, .../123the_track.pdf,
+  .../148hand_position_rev.pdf, .../157_left_elbow.pdf. The Strad, March 2005 (4th finger on the tip).
+* M. Zweig in "5 ways to build fourth finger strength", The Strad (2011), https://www.thestrad.com/5-ways-to-build-fourth-finger-strength/130.article
+* Cellofun, "Fingertips or pads?" and "Fifths on the cello", https://cellofun.eu/ (cello pad contact, low elbow, fifths).
+* Wikipedia, "Cello technique" and "Thumb position".
+* P. Young, "Checkpoints for home practice" (violin / viola, cello), IUP String Project.
+* String Technique Glossary (anonymous, Scribd 50397960).
+* Kinoshita & Obata (2009), finger force in violin playing; Obata & Aiba (2016); via Hofmann & Goebl, Frontiers in
+  Psychology 7:1140 (2016), https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.01140/pdf
 
 ### Demo scores and results
 
@@ -673,7 +770,12 @@ the table above; level correlates with dynamic at 0.81-0.95.
   thresholds (`SPLIT`) are parameters.
 * The fingering costs are tuned on the demos. The real score may show other choices a player would not make; score
   hints override them.
-* The posture, pizz switching, trill rate and lifted-finger heights have no measured source (round-2 search). The rest
+* The posture, pizz switching, trill rate and lifted-finger heights have no measured source (round-2 search). Finger contact
+  (round 3) has no measured fingertip angle or contact area either; its weights are tuned by ear and eye on the demos.
+* Finger contact is decided per note from local context. It does not know the real string spacing at the stop or the
+  finger's size (the motion caps `flat` for that), it treats every sounding neighbour alike (an open string a finger would
+  mute is not weighted more than a stopped one), and the vibrato's roll inside each cycle is left to the motion (only the
+  slow development is in `flat`). The rest
   position and entry rules come from an orchestral-etiquette guide.
 * The viola has default dimensions only. The violin, viola and bows use standard sizes until their specs exist.
 * The synth is a sketch for review audio. It has no bow-string physics, no sympathetic strings, and no real body response.

@@ -40,6 +40,18 @@ export function checkTracks(plan, tr, opts = {}) {
   J('vibCents', (s) => s.left.vibrato.cents); J('ext', (s) => s.left.extension.amount); J('tilt', (s) => s.bow.tilt); J('skew', (s) => s.bow.skew);
   for (let f = 0; f < 4; f++) {
     J(`f${f + 1}.down`, (s) => s.left.fingers[f].down); J(`f${f + 1}.semis`, (s) => s.left.fingers[f].semis); J(`f${f + 1}.string`, (s) => s.left.fingers[f].string);
+    // round 3: contact style (plan/contact.js)
+    J(`f${f + 1}.flat`, (s) => s.left.fingers[f].contact.flat); J(`f${f + 1}.lean`, (s) => s.left.fingers[f].contact.lean); J(`f${f + 1}.slant`, (s) => s.left.fingers[f].contact.slant);
+  }
+  J('handTilt', (s) => s.left.tilt);
+  // a pressed finger keeps its style (lean / slant fixed; flat only rolls with the vibrato's development)
+  res.pressedRestyle = { max: 0, t: 0 };
+  for (let i = 1; i < S.length; i++) for (let f = 0; f < 4; f++) {
+    const a = S[i - 1].left.fingers[f], b = S[i].left.fingers[f];
+    if (a.down > 0.95 && b.down > 0.95 && a.role === 'stop' && b.role === 'stop') {
+      const d = Math.abs(a.contact.lean - b.contact.lean) + Math.abs(a.contact.slant - b.contact.slant);
+      if (d > res.pressedRestyle.max) res.pressedRestyle = { max: +d.toFixed(5), t: +(i / rate).toFixed(3), f: f + 1 };
+    }
   }
   // pressed fingers moving along / across the string (not allowed unless guiding)
   res.pressedSlide = { max: 0, t: 0 };

@@ -23,6 +23,7 @@
 import { PP_MEASURED } from '../train/procplay_rigs.js';
 import { BOW, strokeWeight, schelleng, measuredProfile } from './plan/bowing.js';
 import { planPlayer } from './plan/index.js';
+import { CONTACT, neutralContact, approachOf } from './plan/contact.js';
 
 export const RATE = 120;
 export const TIMING = {
@@ -465,6 +466,73 @@ export function createTracks(plan, opts = {}) {
     ch.vibPhase = ph;
   }
 
+  // ---- finger contact style (round 3; plan/contact.js decides it per note, docs/MUSICIAN.md "Finger contact"). Timing as a
+  // player does it: a finger keeps its style while it is down (it does not re-shape on the string: the engagement's style is
+  // the duration-weighted mean of the notes it sounds), changes while it is lifted and travelling (from its lift to its
+  // landing, with the same minimum-jerk shape as its travel), drifts to the neutral style of its place when free for a
+  // while, and the vibrating finger rolls flatter onto the pad as its vibrato develops (vibDevelop x extent / measured
+  // extent, first-order lag vibTau: wide, mature vibrato = more pad, Fischer). A fifth (barre) lies flat across both
+  // strings; the trilling finger is upright. The hand tilt changes with the hand's string moves (end of the old note).
+  {
+    const C = CONTACT, V = meas.vib;
+    const styleOf = (k, f) => notes[k].left.contact?.fingers.find((c) => c.f === f) || null;
+    for (let f = 1; f <= 4; f++) {
+      const F = fingerCh[f - 1], list = eng[f], nc = neutralContact(kind, f);
+      const kf = [], kl = [], ks = [];
+      for (const E of list) {
+        let w = 0, fl = 0, le = 0, sl = 0;
+        for (const k of E.sounds) { const c = styleOf(k, f); if (!c) continue; const d = notes[k].dur; w += d; fl += d * c.flat; le += d * c.lean; sl += d * c.slant; }
+        const st = w ? { flat: fl / w, lean: le / w, slant: sl / w } : { ...nc };
+        if (E.barre) { st.flat = 0.92; st.lean = 0; }
+        E.contact = st;
+        // hold from the landing (down reached) to the lift; the change happens between the previous lift and this landing
+        const a = E.tDrop + 0.6 * (E.tDown - E.tDrop), b = E.tUp;
+        kf.push([a, st.flat], [b, st.flat]); kl.push([a, st.lean], [b, st.lean]); ks.push([a, st.slant], [b, st.slant]);
+      }
+      let fa = list.length ? renderKeys(L, kf, nc.flat) : new Float64Array(L).fill(nc.flat);
+      let la = list.length ? renderKeys(L, kl, 0) : new Float64Array(L);
+      let sa = list.length ? renderKeys(L, ks, nc.slant) : new Float64Array(L).fill(nc.slant);
+      // free for a while: the neutral style of the finger's place (same weight as its position uses)
+      const fw = new Float64Array(L);
+      for (let i = 0; i < L; i++) {
+        const t = i / RATE;
+        const nx = list.find((E) => E.tDrop >= t), pv = [...list].reverse().find((E) => E.tUp + E.liftD <= t);
+        const inside = list.some((E) => t > E.tDrop && t < E.tUp + E.liftD);
+        fw[i] = inside ? 0 : sstep(Math.min(pv ? t - (pv.tUp + pv.liftD) : Infinity, nx ? nx.tDrop - t : Infinity) / 0.5 - 0.3);
+      }
+      const fws = gauss(fw, 0.06);
+      for (let i = 0; i < L; i++) { fa[i] = lerp(fa[i], nc.flat, fws[i]); la[i] = lerp(la[i], 0, fws[i]); sa[i] = lerp(sa[i], nc.slant, fws[i]); }
+      // vibrato development: the vibrating finger's share of the vibrato, lagged
+      const vw = new Float64Array(L);
+      for (let i = 0; i < L; i++) vw[i] = ch.vibFinger[i] === f ? clamp(ch.vibCents[i] / V.cents, 0, 1.2) : 0;
+      // (grows with vibTau as the vibrato matures; relaxes quicker, vibRelax, when it stops or the finger lifts)
+      const vs = gauss(vw, 0.04), dev = new Float64Array(L), a1 = 1 - Math.exp(-1 / (RATE * C.vibTau)), a2 = 1 - Math.exp(-1 / (RATE * C.vibRelax));
+      for (let i = 1; i < L; i++) dev[i] = dev[i - 1] + (vs[i] > dev[i - 1] ? a1 : a2) * (vs[i] - dev[i - 1]);
+      const devS = gauss(dev, 0.05);
+      for (let i = 0; i < L; i++) fa[i] += C.vibDevelop * devS[i];
+      F.flat = gauss(fa, 0.015).map((v) => clamp(v, C.min, C.max));
+      F.lean = gauss(la, 0.015).map((v) => clamp(v, -1, 1));
+      F.slant = gauss(sa, 0.015).map((v) => clamp(v, -1, 1));
+    }
+    // the trilling finger: upright and quick while it trills (the plan's trill style), eased with the trill's window
+    for (let i = 0; i < L; i++) {
+      const k = ch.trill[i]; if (k < 0) continue;
+      const tr = notes[k].left.trill, F = fingerCh[tr.f - 1], c = styleOf(k, tr.f);
+      if (c) { F.flat[i] = Math.min(F.flat[i], c.flat + 0.04); }
+    }
+    for (const F of fingerCh) F.flat = gauss(F.flat, 0.01);
+    // hand tilt: per stopped note, moving with the hand at the end of the old note; in rest position it relaxes to 0
+    const stopped = notes.filter((n) => n.left.contact && n.left.contact.fingers.length);
+    const tl = mkSteps(L, stopped.length ? stopped[0].left.contact.tilt : 0);
+    for (let q = 1; q < stopped.length; q++) {
+      const a = stopped[q - 1], b = stopped[q], d = b.left.contact.tilt - a.left.contact.tilt;
+      if (!d) continue;
+      const t1 = b.t0 - pre[b.i] - 0.5 * drop[b.i], t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.08, 0.2);
+      tl.list.push({ t0, t1, dv: d });
+    }
+    ch.handTilt = gauss(renderSteps(tl), 0.03).map((v, i) => v * ch.blend[i]);
+  }
+
   // ---- bow position and velocity
   const H = inst.hair, strokes = plan.strokes;
   {
@@ -763,6 +831,10 @@ export function createTracks(plan, opts = {}) {
 
   // ------------------------------------------------------------------------------------------------- the state function
   const nearest = (t) => clamp(Math.round(t * RATE), 0, L - 1);
+  const contactAt = (F, t) => {
+    const flat = clamp(sample(F.flat, t), CONTACT.min, CONTACT.max);
+    return { flat, lean: clamp(sample(F.lean, t), -1, 1), slant: clamp(sample(F.slant, t), -1, 1), approach: approachOf(kind, flat) };
+  };
   function state(t) {
     const i = nearest(t);
     const s = (a) => sample(a, t);
@@ -772,6 +844,7 @@ export function createTracks(plan, opts = {}) {
     const fingers = fingerCh.map((F) => ({
       string: s(F.string), semis: s(F.semis), down: clamp(s(F.down), 0, 1), hover: Math.max(0, s(F.hover)), role: ROLES[F.role[i]],
       touch: clamp(s(F.touch), 0, 1),
+      contact: contactAt(F, t),
     }));
     const pbl = clamp(s(ch.pblend), 0, 1), pk = ch.pidx[i];
     const ext = s(ch.ext);
@@ -790,6 +863,7 @@ export function createTracks(plan, opts = {}) {
           stop: kind === 'cello' && slide > 0.02 ? { string: s(ch.thumbString), semis: s(ch.thumbSemis) } : null, slide,
           down: kind === 'cello' ? clamp(s(ch.thumbDown), 0, 1) : 0 },
         fingers,
+        tilt: s(ch.handTilt),
         vibrato: { cents: Math.max(0, s(ch.vibCents)), phase: s(ch.vibPhase), finger: ch.vibFinger[i] || null },
         extension: { kind: ext > 0.05 ? 'forward' : ext < -0.05 ? 'backward' : 'none', amount: Math.abs(ext) },
       },
