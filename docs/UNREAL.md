@@ -330,8 +330,8 @@ while the knee bent in the rest -> seated transition and the knee tore through);
 (the open edge contracts during the bridging smoothing).
 
 Results (round 1, details in the work log): likeness of the path-traced studio portraits against renders of the source model (SFace
-y0/30/60/90; landmark RMS % IOD y0/30): violin_right 0.21/0.30/0.25/0.31, 1.6/2.4; violin_left 0.17/0.07/0.08/0.48, 1.3/3.7 (profile line
-0.95 %); viola_right 0.38/0.42/0.37/0.61, 2.0/2.6 (cellist final: 0.23/0.39/0.31, 2.65/4.18). Garments, deepest cloth inside the posed skin
+y0/30/60/90; landmark RMS % IOD y0/30): violin_right 0.21/0.30/0.25/0.31, 1.6/2.4; violin_left 0.19/0.09/0.09/0.41, 1.3/2.9 (profile line
+1.0 %); viola_right 0.38/0.42/0.37/0.61, 2.0/2.6 (cellist final: 0.23/0.39/0.31, 2.65/4.18). Garments, deepest cloth inside the posed skin
 over the take (sampled every 50 frames): jackets / bodice / trousers / skirt 1.9-3.0 mm; sleeves 7-21 mm in the inner elbow crease of the
 bent arms (body hidden there or in the fold). Pitfalls: a groom component without a binding asset stays in the reference pose in animated
 renders (hair floating at standing height; first builds left the bindings unassigned, `ue_dress_stock.py` now assigns them,
