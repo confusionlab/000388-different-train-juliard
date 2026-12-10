@@ -1,0 +1,312 @@
+// Instrument and bow specs for the musician engine (docs/MUSICIAN.md, "Instruments").
+//
+//   node tools/musician/instruments/build_specs.mjs [cello|violin|viola ...]
+//
+// Writes tools/musician/instruments/<kind>.json (+ <kind>_bow.json). The design is done in the corrected MESH frame of the
+// instrument (the Meshy model after the corrections below, Blender axes, metres: x across with the treble side at +x, y up
+// the neck, z out of the top): lutherie standards (string length, spacings, actions, board, projection, gauges) are fitted
+// to the anchors measured on the Meshy model (tools/musician/instruments/measure/<kind>.json, from measure_meshy.py: where
+// the bridge stands, the height of the top plate there, the board's height at the nut, the neck, the pegs, the tailpiece).
+// The instrument frame (IF) then follows from the strings; build_instrument.py (Blender) builds the board, nut, bridge,
+// pegs and strings from the spec, so the mesh and the spec agree by construction.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stopPoint, maxSemisOnBoard, boardSurfaceMesh, applyMat4, bridgeLevelFrame, vec } from '../../../src/musician/instrument.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const { add, sub, mul, dot, cross, len, norm } = vec;
+const r6 = (v) => Math.round(v * 1e6) / 1e6;
+const R6 = (a) => a.map(r6);
+
+// ---------------------------------------------------------------------------------------------------------- designs
+// Units: metres. Mesh-frame anchors (y, z) are measured on the Meshy GLB (as imported in Blender); x values are after the
+// body's x scale. Sources for the lutherie numbers: standard full-size dimensions (Strad / luthier set-up tables, e.g.
+// string length cello 690-695, violin 328-330, viola 370-380 mm; spacings at the nut and the bridge; board radii; actions
+// at the end of the board for steel-core strings; gauges of common synthetic / steel sets: cello Larsen/Spirocore class,
+// violin Dominant class, viola Dominant class).
+export const DESIGNS = {
+  cello: {
+    source: 'T:/dt-work/chars/instruments/cello_v2.glb',
+    names: ['C', 'G', 'D', 'A'], midi: [36, 43, 50, 57],
+    diameter: [0.00170, 0.00135, 0.00108, 0.00085],
+    wound: [true, true, true, false],
+    silk: ['#7a2f7a', '#7a2f7a', '#7a2f7a', '#7a2f7a'],
+    L: 0.690,
+    // corrections of the Meshy model: the body is ~5% too wide (bouts 455/363/250 mm vs 440/345/235), the neck too wide
+    // for a 33 mm board at the nut (39 mm): x scaled by scale_x everywhere and the neck narrowed to the board's width
+    scale_x: 0.955,
+    bridge: { y: 0.684, spacing: 0.0160, top_thick: 0.0021, feet_thick: 0.0052, top_halfwidth: 0.046, feet_halfspan: 0.0455, foot_width: 0.020 },
+    nut: { spacing: 0.0075, action: [0.0009, 0.0008, 0.0007, 0.0006], thick: 0.009, y_ref: 1.370, z_ref: 0.0530 },
+    board: { length: 0.580, w_nut: 0.033, w_end: 0.063, radius: 0.065, relief: 0.0008, projection: 0.082, cut: 0.009, t_end: 0.016 },
+    action_end: [0.0068, 0.0062, 0.0055, 0.0048],           // bottom of the string above the board at its end
+    neck: { heel_y: 1.090, ramp: 0.015, pegbox_ramp: 0.014, top_end_y: 1.345 },
+    tail: { y: 0.567, z: 0.1420, x: [-0.0245, -0.0080, 0.0080, 0.0245], tuners: [true, true, true, true] },
+    // peg shaft axes (along x) through (y, z); the strings: lower pegs C (bass) and A (treble), upper pegs G and D
+    pegs: [{ side: -1, y: 1.3903, z: 0.0199 }, { side: -1, y: 1.4481, z: -0.0282 }, { side: 1, y: 1.4683, z: -0.0469 }, { side: 1, y: 1.4134, z: 0.0081 }],
+    peg: { shaft_r: 0.0045, inner_hw: 0.0165, turns: 3.0 },
+    body: { end_button_y: 0.3266, endpin: [0, 0, 0], chest_y: 1.043 },
+  },
+};
+
+// ------------------------------------------------------------------------------------------------------------ build
+function lin(rows, k) {
+  if (k <= rows[0][0]) return rows[0].slice(1);
+  if (k >= rows[rows.length - 1][0]) return rows[rows.length - 1].slice(1);
+  let i = 1;
+  while (rows[i][0] < k) i++;
+  const a = rows[i - 1], b = rows[i], t = (k - a[0]) / (b[0] - a[0]);
+  return a.slice(1).map((v, j) => v + (b[j + 1] - v) * t);
+}
+
+function median(a) { const b = a.slice().sort((p, q) => p - q); return b[b.length >> 1]; }
+
+export function buildSpec(kind) {
+  const D = DESIGNS[kind];
+  const meas = JSON.parse(fs.readFileSync(path.join(HERE, 'measure', `${kind}.json`), 'utf8'));
+  const n = D.names.length, mid = (n - 1) / 2;
+  const radius = D.diameter.map((d) => d / 2);
+  const sx = D.scale_x;
+
+  // top plate across the bridge (strings removed: outliers above the median)
+  const plate = meas.plate_at_bridge.filter((p) => Math.abs(p[0]) < 0.08);
+  const med = median(plate.map((p) => p[1]));
+  const plateRows = plate.filter((p) => p[1] < med + 0.004).map((p) => [p[0] * sx, p[1]]);
+  const plateZ = (x) => lin(plateRows, x)[0];
+  const plate0 = plateZ(0);
+
+  // board: straight edge through the Meshy board's height at the nut and the projection over the plate at the bridge
+  const B = D.board, yb = D.bridge.y;
+  const slope = (plate0 + B.projection - D.nut.z_ref) / (yb - D.nut.y_ref);
+  const model = { frame: 'mesh', y_ref: D.nut.y_ref, z_ref: D.nut.z_ref, slope, relief: B.relief, radius: B.radius, nut_y: 0, end_y: 0 };
+  const dyBoard = B.length / Math.sqrt(1 + slope * slope);
+  const fbz = (x, y) => boardSurfaceMesh({ fingerboard: { model } }, x, y).z;
+
+  const xn = (i) => (i - mid) * D.nut.spacing * 1;
+  const xb = (i) => (i - mid) * D.bridge.spacing;
+  const strings = (yn) => {
+    model.nut_y = yn; model.end_y = yn - dyBoard;
+    const ye = model.end_y;
+    return D.names.map((name, i) => {
+      const r = radius[i];
+      const N = [xn(i), yn, fbz(xn(i), yn) + D.nut.action[i] + r];
+      const xe = xn(i) + (xb(i) - xn(i)) * (yn - ye) / (yn - yb);
+      const E = [xe, ye, fbz(xe, ye) + D.action_end[i] + r];
+      const t = (yn - yb) / (yn - ye);
+      const Bp = [xb(i), yb, N[2] + (E[2] - N[2]) * t];
+      return { name, N, E, B: Bp, L: len(sub(Bp, N)) };
+    });
+  };
+  // nut position: the middle strings' vibrating length = L
+  let lo = yb + D.L * 0.95, hi = yb + D.L * 1.05;
+  for (let it = 0; it < 80; it++) {
+    const m = 0.5 * (lo + hi), S = strings(m);
+    if (0.5 * (S[1].L + S[2].L) > D.L) hi = m; else lo = m;
+  }
+  const yn = 0.5 * (lo + hi);
+  const S = strings(yn);
+
+  // instrument frame
+  const O = mul(add(S[1].B, S[2].B), 0.5);
+  const Nm = mul(add(S[1].N, S[2].N), 0.5);
+  let ey = norm(sub(Nm, O)); ey = norm([0, ey[1], ey[2]]);
+  const ez = norm(sub([0, 0, 1], mul(ey, ey[2])));
+  const ex = cross(ey, ez);
+  const toIF = (p) => { const d = sub(p, O); return [dot(ex, d), dot(ey, d), dot(ez, d)]; };
+  const dirIF = (v) => [dot(ex, v), dot(ey, v), dot(ez, v)];
+  const t0 = [-dot(ex, O), -dot(ey, O), -dot(ez, O)];
+  const mesh_to_if = [ex[0], ey[0], ez[0], 0, ex[1], ey[1], ez[1], 0, ex[2], ey[2], ez[2], 0, t0[0], t0[1], t0[2], 1];
+
+  // ---------------------------------------------------------------- string paths (mesh frame): peg winding, nut, bridge, tail
+  const tailX = D.tail.x.map((x) => x * sx);
+  const paths = S.map((s, i) => {
+    const r = radius[i];
+    const T = [tailX[i], D.tail.y, D.tail.z + r];
+    // over the nut: the string follows the nut's top to its back edge, then down to the peg
+    const nutBack = [s.N[0], yn + D.nut.thick, s.N[2] - 0.0012];
+    const pg = D.pegs[i];
+    const rho = D.peg.shaft_r + r;
+    // landing on the shaft: outer strings near their cheek, inner strings nearer the middle; winding towards the peg's head
+    const outer = i === 0 || i === n - 1;
+    const pitch = 1.08 * D.diameter[i];
+    const span = pitch * D.peg.turns;
+    const xEnd = pg.side * (outer ? D.peg.inner_hw - 0.0008 - r : D.peg.inner_hw * 0.62);
+    const xLand = xEnd - pg.side * span;
+    // tangent from the nut's back edge (in the y-z plane) to the shaft circle, on the upper side
+    const P = [nutBack[1], nutBack[2]], C = [pg.y, pg.z];
+    const dP = [P[0] - C[0], P[1] - C[1]], dl = Math.hypot(dP[0], dP[1]);
+    const base = Math.atan2(dP[1], dP[0]), off = Math.acos(rho / dl);
+    const cand = [base + off, base - off].map((a) => ({ a, z: C[1] + rho * Math.sin(a) }));
+    const tan = cand[0].z > cand[1].z ? cand[0] : cand[1];
+    // direction of travel when arriving: from P towards the tangent point; the wrap continues with the same sense
+    const Tp = [C[0] + rho * Math.cos(tan.a), C[1] + rho * Math.sin(tan.a)];
+    const v = [Tp[0] - P[0], Tp[1] - P[1]];
+    const rad = [Tp[0] - C[0], Tp[1] - C[1]];
+    const sense = Math.sign(rad[0] * v[1] - rad[1] * v[0]) || 1;  // + = counter-clockwise in (y, z)
+    const helix = [];
+    const steps = Math.ceil(D.peg.turns * 24);
+    for (let k = 0; k <= steps; k++) {
+      const f = k / steps, a = tan.a + sense * f * D.peg.turns * 2 * Math.PI;
+      helix.push([xLand + (xEnd - xLand) * f, C[0] + rho * Math.cos(a), C[1] + rho * Math.sin(a)]);
+    }
+    helix.reverse();                                         // from the wound end to the landing
+    const pts = [...helix, nutBack, s.N, s.B, T];
+    return { pts, nutIndex: helix.length + 1, bridgeIndex: helix.length + 2, peg: [0.5 * (xLand + xEnd), pg.y, pg.z], T };
+  });
+
+  // ---------------------------------------------------------------- neck: narrowing table and sections
+  const N = D.neck;
+  const boardHW = (ym) => {
+    const s = Math.min(1, Math.max(0, (yn - ym) / (yn - model.end_y)));
+    return 0.5 * (B.w_nut + (B.w_end - B.w_nut) * s);
+  };
+  const cutIdx = Math.round(B.cut * 1000) + 1;               // Meshy half-width 1 mm below the cut (glue) line
+  const neckScale = [];
+  for (const row of meas.neck) {
+    if (row.y > N.top_end_y + 0.03) continue;
+    const hwM = row.halfwidth_by_depth_mm[cutIdx];
+    if (!hwM) continue;
+    let s = Math.min(1, boardHW(row.y) / (sx * hwM));
+    // ramps: into the body at the heel, into the pegbox past the nut
+    const rampIn = Math.min(1, Math.max(0, (row.y - (N.heel_y - N.ramp)) / N.ramp));
+    const rampOut = Math.min(1, Math.max(0, (yn + N.pegbox_ramp - row.y) / N.pegbox_ramp));
+    s = 1 + (s - 1) * Math.min(rampIn, rampOut);
+    neckScale.push([r6(row.y), r6(s)]);
+  }
+  const nsc = (y) => lin(neckScale, y)[0];
+  // the cut (glue) line: Meshy board top - cut, on the neck; my board's top is above the Meshy one by dz(y)
+  const sections = [], back = [];
+  for (const row of meas.neck) {
+    if (row.y < N.heel_y + 0.029 || row.y > N.top_end_y || row.top - row.back > 0.06) continue;
+    const ym = row.y, f = sx * nsc(ym);
+    const hw = boardHW(ym), top = fbz(0, ym), edge = fbz(hw, ym);
+    const glue = row.top - B.cut;
+    const outline = [[hw, edge], [hw, glue]];
+    const hwd = row.halfwidth_by_depth_mm;
+    const below = [];
+    for (let k = cutIdx; k < hwd.length; k++) {
+      const z = row.top - k / 1000;
+      if (z < row.back + 0.0005) break;
+      if (hwd[k] === null) break;
+      below.push([hwd[k] * f, z]);
+    }
+    for (const p of below) outline.push(p);
+    outline.push([0, row.back]);
+    for (const p of below.slice().reverse()) outline.push([-p[0], p[1]]);
+    outline.push([-hw, glue], [-hw, edge]);
+    const oIF = outline.map(([x, z]) => { const q = toIF([x, ym, z]); return [r6(q[0]), r6(q[2])]; });
+    const yIF = toIF([0, ym, row.back])[1];
+    sections.push({ y: r6(yIF), y_mesh: r6(ym), top_z: r6(toIF([0, ym, top])[2]), outline: oIF });
+    const maxW = Math.max(...below.map((p) => p[0]), hw);
+    back.push([r6(yIF), r6(top - row.back), r6(2 * maxW)]);
+  }
+  sections.sort((a, b) => a.y - b.y); back.sort((a, b) => a[0] - b[0]);
+
+  // ---------------------------------------------------------------- bridge arc (top of the bridge: string bottoms, grooves 1/3 d)
+  const arcPts = S.map((s, i) => [s.B[0], s.B[2] - radius[i] + D.diameter[i] / 3]);
+  // quadratic least squares through the four notch heights, sampled across the bridge top
+  const fit = (() => {
+    let A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bb = [0, 0, 0];
+    for (const [x, z] of arcPts) { const r = [1, x, x * x]; for (let a = 0; a < 3; a++) { bb[a] += r[a] * z; for (let c = 0; c < 3; c++) A[a][c] += r[a] * r[c]; } }
+    // solve 3x3
+    const M = A.map((row, i) => [...row, bb[i]]);
+    for (let c = 0; c < 3; c++) { let p = c; for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r; [M[c], M[p]] = [M[p], M[c]]; for (let r = 0; r < 3; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k < 4; k++) M[r][k] -= f * M[c][k]; } }
+    return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
+  })();
+  const arcZ = (x) => fit[0] + fit[1] * x + fit[2] * x * x;
+  const bw = D.bridge.top_halfwidth;
+  const arcMesh = [];
+  for (let k = 0; k <= 40; k++) { const x = -bw + (2 * bw * k) / 40; arcMesh.push([x, arcZ(x)]); }
+
+  // ---------------------------------------------------------------- body markers (mesh frame)
+  const W = meas.widths.map(([y, x0, x1, ztop, zbot]) => [y, (x1 - x0) * sx]);
+  const argExt = (y0, y1, better) => W.filter(([y]) => y >= y0 && y <= y1).reduce((a, b) => (better(b[1], a[1]) ? b : a));
+  const lower = argExt(D.body.end_button_y + 0.02, yb, (a, b) => a > b);
+  const upper = argExt(yb + 0.1, D.neck.heel_y, (a, b) => a > b);
+  const cbout = argExt(lower[0], upper[0], (a, b) => a < b);
+  const backAt = (y) => { const w = meas.widths.find((r) => Math.abs(r[0] - y) < 0.003); return w ? w[4] : null; };
+
+  const spec = {
+    kind, version: 1, treble_side: '+x',
+    generator: 'tools/musician/instruments/build_specs.mjs',
+    mesh: D.source,
+    mesh_note: 'mesh_to_if maps the CORRECTED instrument mesh (build.mesh_fix applied: x scaled, neck narrowed; Blender axes, metres) as exported by build_instrument.py',
+    mesh_to_if: R6(mesh_to_if),
+    unreal: { static_mesh: `/Game/Musician/Instruments/SM_${kind[0].toUpperCase() + kind.slice(1)}`, mesh_to_if: null, note: 'filled in after the Unreal import' },
+    strings: S.map((s, i) => ({
+      name: s.name, midi: D.midi[i], radius: r6(radius[i]), wound: D.wound[i],
+      nut: R6(toIF(s.N)), bridge: R6(toIF(s.B)), tailpiece: R6(toIF(paths[i].T)), peg: R6(toIF(paths[i].peg)),
+      vibrating_length: r6(s.L), afterlength: r6(len(sub(paths[i].T, s.B))),
+      action_nut: D.nut.action[i], action_end: D.action_end[i],
+      path: paths[i].pts.map((p) => R6(toIF(p))), path_nut_index: paths[i].nutIndex, path_bridge_index: paths[i].bridgeIndex,
+    })),
+    fingerboard: {
+      nut_y: r6(toIF([0, yn, fbz(0, yn)])[1]), end_y: r6(toIF([0, model.end_y, fbz(0, model.end_y)])[1]),
+      width_nut: B.w_nut, width_end: B.w_end, radius_across: B.radius, relief: B.relief, length: B.length,
+      model: Object.fromEntries(Object.entries(model).map(([k, v]) => [k, typeof v === 'number' ? Number(v.toPrecision(10)) : v])),
+      surface: [],
+    },
+    nut: { thickness: D.nut.thick, spacing: D.nut.spacing },
+    bridge: {
+      spacing: D.bridge.spacing,
+      arc: arcMesh.map(([x, z]) => { const q = toIF([x, yb, z]); return [r6(q[0]), r6(q[2])]; }),
+      notches: S.map((s, i) => R6(toIF(s.B))),
+      height_centre: r6(arcZ(0) - plate0), height_bass: r6(arcZ(xb(0) - 0.008) - plateZ(xb(0) - 0.008)), height_treble: r6(arcZ(xb(n - 1) + 0.008) - plateZ(xb(n - 1) + 0.008)),
+      top_thickness: D.bridge.top_thick, feet_thickness: D.bridge.feet_thick, feet_halfspan: D.bridge.feet_halfspan,
+      projection: B.projection,
+    },
+    neck: { back_profile: back, sections, heel_y: r6(toIF([0, N.heel_y, fbz(0, N.heel_y)])[1]),
+      thumb_rest: 'back of the neck; neckPoint(spec, y, s): s = 0 the middle of the back, -1 / +1 the bass / treble board edges' },
+    body: {
+      lower_bout_y: r6(toIF([0, lower[0], 0])[1]), lower_bout_width: r6(lower[1]),
+      c_bout_y: r6(toIF([0, cbout[0], 0])[1]), c_bout_width: r6(cbout[1]),
+      upper_bout_y: r6(toIF([0, upper[0], 0])[1]), upper_bout_width: r6(upper[1]),
+      top_plate_at_bridge: R6(toIF([0, yb, plate0])),
+    },
+    build: {
+      mesh_fix: { scale_x: sx, neck_scale: neckScale, note: 'x *= scale_x * neck_scale(y) on the Meshy GLB as imported (Blender axes)' },
+      design: D,
+      mesh: {
+        nut_y: r6(yn), end_y: r6(model.end_y), bridge_y: yb, plate_z_bridge: r6(plate0), board_cut: B.cut,
+        strings: S.map((s, i) => ({ N: R6(s.N), B: R6(s.B), T: R6(paths[i].T), path: paths[i].pts.map(R6) })),
+        bridge_arc: arcMesh.map(R6), bridge_fit: fit,
+      },
+    },
+    positions_reference: {},
+  };
+  if (kind === 'cello') {
+    spec.body.endpin = R6(toIF(D.body.endpin));
+    spec.body.end_button = R6(toIF([0, D.body.end_button_y, 0]));
+    const zb = backAt(D.body.chest_y);
+    spec.body.chest_contact = R6(toIF([0, D.body.chest_y, zb ?? -0.07]));
+  }
+  // board surface samples along the centre (IF)
+  for (let k = 0; k <= 40; k++) {
+    const ym = yn + (model.end_y - yn) * k / 40;
+    const q = toIF([0, ym, fbz(0, ym)]);
+    spec.fingerboard.surface.push([r6(q[1]), r6(q[2])]);
+  }
+  // reference stops: every semitone on the board, pressed (string axis at the board contact)
+  for (let i = 0; i < n; i++) {
+    const top = maxSemisOnBoard(spec, i);
+    spec.positions_reference[D.names[i]] = Array.from({ length: top + 1 }, (_, k) => R6(stopPoint(spec, i, k).p));
+  }
+  spec.levels = [0, 0.5, 1, 1.5, 2, 2.5, 3].map((lv) => { const f = bridgeLevelFrame(spec, lv, 0.1); return { level: lv, angle_deg: Math.round(f.angle * 180 / Math.PI * 100) / 100, clearance_mm: Number.isFinite(f.clearance) ? Math.round(f.clearance * 1e5) / 100 : null }; });
+  return spec;
+}
+
+// --------------------------------------------------------------------------------------------------------------- main
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const kinds = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(DESIGNS);
+  for (const kind of kinds) {
+    const spec = buildSpec(kind);
+    const f = path.join(HERE, `${kind}.json`);
+    fs.writeFileSync(f, JSON.stringify(spec, null, 1) + '\n');
+    const s = spec.strings;
+    console.log(kind, 'written', f);
+    console.log('  vibrating lengths', s.map((t) => (t.vibrating_length * 1000).toFixed(2)).join(' '), 'mm; afterlengths', s.map((t) => (t.afterlength * 1000).toFixed(1)).join(' '));
+    console.log('  bridge heights (mm) bass/centre/treble', [spec.bridge.height_bass, spec.bridge.height_centre, spec.bridge.height_treble].map((v) => (v * 1000).toFixed(1)).join(' '));
+    console.log('  levels', spec.levels.map((l) => `${l.level}:${l.angle_deg}deg/${l.clearance_mm}mm`).join(' '));
+    console.log('  stops on board', Object.entries(spec.positions_reference).map(([k, v]) => `${k}:${v.length - 1}`).join(' '));
+  }
+}
