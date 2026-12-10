@@ -43,9 +43,48 @@ def unwind(prev, r):
     return tuple(v + 360.0 * round((q - v) / 360.0) for q, v in zip(prev, r))
 
 
+def _qmul(a, b):
+    return (a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2])
+
+
+def _ue_quat(r):
+    q = unreal.Rotator(roll=r[0], pitch=r[1], yaw=r[2]).quaternion()
+    return (q.x, q.y, q.z, q.w)
+
+
 def rot_of(q):
+    """Euler (roll, pitch, yaw) for a transform-track key such that UE's own Rotator -> Quat (what Sequencer evaluates) gives q.
+    A plain Quat.rotator() round trip is off by up to 0.14 deg in this engine build (measured: rendered prop rotations 0.06-0.11 deg
+    off the bake); two Newton steps on UE's forward conversion bring it to ~1e-4 deg."""
     r = unreal.Quat(q[0], q[1], q[2], q[3]).rotator()
-    return (r.roll, r.pitch, r.yaw)
+    r = [r.roll, r.pitch, r.yaw]
+    qt = (q[0], q[1], q[2], q[3])
+    for _ in range(3):
+        q1 = _ue_quat(r)
+        e = _qmul(qt, (-q1[0], -q1[1], -q1[2], q1[3]))          # remaining rotation (world-side): small
+        if e[3] < 0:
+            e = tuple(-v for v in e)
+        w = [2 * v for v in e[:3]]                              # its rotation vector (rad)
+        if max(abs(v) for v in w) < 1e-9:
+            break
+        J = []                                                  # d(rotation vector) / d(euler deg), numerically
+        for i in range(3):
+            rr = list(r); rr[i] += 1e-3
+            qi = _ue_quat(rr)
+            d = _qmul(qi, (-q1[0], -q1[1], -q1[2], q1[3]))
+            if d[3] < 0:
+                d = tuple(-v for v in d)
+            J.append([2 * v / 1e-3 for v in d[:3]])
+        # solve J^T x = w (3x3; columns of J^T = J rows)
+        a = [[J[c][r_] for c in range(3)] for r_ in range(3)]
+        det = (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+        if abs(det) < 1e-12:
+            break
+        inv = [[(a[(j + 1) % 3][(i + 1) % 3] * a[(j + 2) % 3][(i + 2) % 3] - a[(j + 1) % 3][(i + 2) % 3] * a[(j + 2) % 3][(i + 1) % 3]) / det for j in range(3)] for i in range(3)]
+        dx = [sum(inv[i][j] * w[j] for j in range(3)) for i in range(3)]
+        r = [r[i] + dx[i] for i in range(3)]
+    return tuple(r)
 
 
 def invisible():
@@ -204,9 +243,60 @@ def step_check(rep):
         log("perf check", p, json.dumps(r)[:400])
 
 
+def step_scene(rep):
+    """In the real scene: opens a master sequence (MH_PERF_SEQ, default SEQ_Warm_Close) in the editor's Sequencer, sets frames and reads,
+    per player, the bake's check bones (Body.get_socket_location) and the prop actors' world transforms, both expressed in the Body
+    component's frame (= the bake's component space), against the bake; plus each MetaHuman's attach parent (CoachRig)."""
+    LSE = unreal.LevelSequenceEditorBlueprintLibrary
+    LES.load_level(MAIN)
+    sp = os.environ.get("MH_PERF_SEQ", "/Game/DT/Seq/SEQ_Warm_Close")
+    LSE.open_level_sequence(unreal.load_asset(sp))
+    A = actors()
+    pr = {p: props_of(p) for p in PLAYERS}
+    frames = sorted({c["frame"] for p in PLAYERS for c in pr[p].get("checks", [])})
+    rep["sequence"] = sp
+    for p in PLAYERS:
+        mh = A[f"MH_{p}"]
+        par = mh.get_attach_parent_actor()
+        rep[p] = {"attach_parent": par.get_actor_label() if par else None, "frames": {}}
+    for f in frames:
+        LSE.set_current_time(f)
+        for fn in ("force_update", "refresh_current_level_sequence"):
+            if hasattr(LSE, fn):
+                try:
+                    getattr(LSE, fn)()
+                except Exception:
+                    pass
+        for p in PLAYERS:
+            c = next((x for x in pr[p]["checks"] if x["frame"] == f), None)
+            if c is None:
+                continue
+            body = next(x for x in A[f"MH_{p}"].get_components_by_class(unreal.SkeletalMeshComponent) if x.get_name() == "Body")
+            Tb = body.get_world_transform()
+            bones = max(math.dist(tuple((lambda v: (v.x, v.y, v.z))(Tb.inverse_transform_location(body.get_socket_location(b)))), e) for b, e in c["component"].items())
+            r = {"bones_max_cm": round(bones, 4)}
+            for k in ("instrument", "bow"):
+                a = A.get(f"MH_{p}_{k}")
+                if a is None:
+                    continue
+                Ta = a.get_actor_transform()
+                rel = Ta * Tb.inverse()                      # actor in the Body frame
+                t, q = rel.translation, rel.rotation
+                e, eq = pr[p]["props"][k]["p"][f], pr[p]["props"][k]["q"][f]
+                d = abs(q.x * eq[0] + q.y * eq[1] + q.z * eq[2] + q.w * eq[3])
+                r[k] = {"pos_cm": round(math.dist((t.x, t.y, t.z), e), 4), "rot_deg": round(math.degrees(2 * math.acos(min(1.0, d))), 4)}
+            rep[p]["frames"][f] = r
+        log("perf scene f", f, json.dumps({p: rep[p]["frames"].get(f) for p in PLAYERS})[:600])
+    LSE.close_level_sequence()
+    for p in PLAYERS:
+        fr = rep[p]["frames"].values()
+        rep[p]["summary"] = {"bones_max_cm": max((x["bones_max_cm"] for x in fr), default=None),
+                             **{f"{k}_{m}_max": max((x[k][m] for x in fr if k in x), default=None) for k in ("instrument", "bow") for m in ("pos_cm", "rot_deg")}}
+
+
 try:
     rep = {"bake": BAKE, "step": STEP, "players": PLAYERS}
-    {"backup": step_backup, "props": step_props, "check": step_check}[STEP](rep)
+    {"backup": step_backup, "props": step_props, "check": step_check, "scene": step_scene}[STEP](rep)
     json.dump(rep, open(f"{BAKE}/ue_scene_{STEP}.json", "w"), indent=1)
     log("PERF SCENE OK", STEP)
 except Exception:

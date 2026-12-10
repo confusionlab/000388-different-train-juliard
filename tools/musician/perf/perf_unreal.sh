@@ -13,12 +13,14 @@
 #   props   ue_perf_scene.py: instrument / bow (/ endpin) actors keyed from the bake, old players hidden
 #   hands   ue_hands_cam.py with targets from the bake (hand_targets.mjs, the cellist, frames HAND_FRAMES)
 #   check   ue_perf_scene.py MH_PERF_STEP=check (bones vs bake, prop keys vs bake) -> <bake>/ue_scene_check.json
+#   scenecheck  ue_perf_scene.py MH_PERF_STEP=scene: SEQ_Warm_Close in the editor Sequencer, bones + props in each Body frame vs the bake
 # The chain claims the MH project in T:/unreal/musician/PROGRESS.md as [integration], waits for other claims / open MH editors first.
-export MSYS_NO_PATHCONV=1
+export MSYS_NO_PATHCONV=1 TZ=KST-9      # PROGRESS.md times in KST like the other agents
 BAKE=${1:?bake dir}; STAGES=${2:-anim,scene,props,check}
-REPO="/c/Users/Kiha Ahn/code/000388-different-train-juliard"; M="$REPO/tools/unreal/metahuman"; W=T:/unreal/metahuman; P=T:/unreal/musician/PROGRESS.md
+REPO="/c/Users/Kiha Ahn/code/000388-different-train-juliard"; REPO_W="C:/Users/Kiha Ahn/code/000388-different-train-juliard"; M="$REPO/tools/unreal/metahuman"; W=T:/unreal/metahuman; P=T:/unreal/musician/PROGRESS.md
 PLAYERS=${PLAYERS:-cellist violin_right violin_left viola_right}
 NAME=$(basename $BAKE); HAND_FRAMES=${HAND_FRAMES:-200,1400}
+CLOTH_ROOT=${CLOTH_ROOT:-$W/cloth/motion}     # the cloth_sim_all.ps1 -Bake variant folders <root>/<p>_<bake> (-Out)
 cd "$M"
 mh() { powershell -ExecutionPolicy Bypass -File mh.ps1 "$@"; }
 st() { grep -E "$1" $W/logs/mh.log | tail -1 | cut -c1-220; }
@@ -44,14 +46,14 @@ if has anim; then
 fi
 if has cloth; then
   for p in $PLAYERS; do
-    mh ue_cloth.py -NoLock -Timeout 1800 -Set "MH_PLAYER=$p;MH_CLOTH_DIR=$W/cloth/motion/${p}_$NAME;MH_CLOTH_DST=_$NAME;MH_CLOTH_STEPS=import,materials"; st "CLOTH (OK|FAILED)"
+    mh ue_cloth.py -NoLock -Timeout 1800 -Set "MH_PLAYER=$p;MH_CLOTH_DIR=$CLOTH_ROOT/${p}_$NAME;MH_CLOTH_DST=_$NAME;MH_CLOTH_STEPS=import,materials"; st "CLOTH (OK|FAILED)"
   done
 fi
 if has scene; then
   for p in $PLAYERS; do
     mh ue_mh_scene.py -NoLock -Timeout 900 -Set "MH_PLAYER=$p;$(flags $p);DT_SRC=$W/src"; st "SCENE (OK|FAILED)"
     if [ -n "$CLOTH_TAG" ]; then
-      mh ue_cloth.py -NoLock -Timeout 900 -Set "MH_PLAYER=$p;MH_CLOTH_DIR=$W/cloth/motion/${p}_$NAME;MH_CLOTH_DST=_$NAME;MH_CLOTH_STEPS=scene"; st "CLOTH (OK|FAILED)"
+      mh ue_cloth.py -NoLock -Timeout 900 -Set "MH_PLAYER=$p;MH_CLOTH_DIR=$CLOTH_ROOT/${p}_$NAME;MH_CLOTH_DST=_$NAME;MH_CLOTH_STEPS=scene"; st "CLOTH (OK|FAILED)"
     else
       mh ue_cloth.py -NoLock -Timeout 900 -Set "MH_PLAYER=$p;MH_CLOTH_STEPS=scene"; st "CLOTH (OK|FAILED)"
     fi
@@ -61,11 +63,14 @@ if has props; then
   mh ../../musician/perf/ue_perf_scene.py -NoGpu -Timeout 1800 -Set "MH_PERF_BAKE=$BAKE;MH_PERF_STEP=props;MH_PERF_PLAYERS=${PLAYERS// /,}"; st "PERF SCENE (OK|FAILED)"
 fi
 if has hands; then
-  node "$REPO/tools/musician/perf/hand_targets.mjs" $BAKE $BAKE/hands_targets.json --label cello --frames $HAND_FRAMES
+  node "$REPO_W/tools/musician/perf/hand_targets.mjs" $BAKE $BAKE/hands_targets.json --label cello --frames $HAND_FRAMES
   mh ue_hands_cam.py -NoLock -Timeout 900 -Set "MH_HANDS=$BAKE/hands_targets.json;MH_HAND_LOOKS=Warm,Noir"; st "HAND|OK|FAILED"
 fi
 if has check; then
   mh ../../musician/perf/ue_perf_scene.py -Cmd -Timeout 900 -Set "MH_PERF_BAKE=$BAKE;MH_PERF_STEP=check;MH_PERF_PLAYERS=${PLAYERS// /,}"; st "PERF SCENE (OK|FAILED)"
+fi
+if has scenecheck; then      # the real scene: SEQ_Warm_Close evaluated by the editor's Sequencer -> <bake>/ue_scene_scene.json
+  mh ../../musician/perf/ue_perf_scene.py -NoGpu -Timeout 900 -Set "MH_PERF_BAKE=$BAKE;MH_PERF_STEP=scene;MH_PERF_PLAYERS=${PLAYERS// /,}"; st "PERF SCENE (OK|FAILED)"
 fi
 echo "- $(date '+%Y-%m-%d %H:%M') [integration] DONE MH project (perf_unreal.sh $NAME $STAGES)" >> $P
 echo "PERF UNREAL DONE $(date)"

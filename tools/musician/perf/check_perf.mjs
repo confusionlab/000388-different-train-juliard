@@ -12,7 +12,7 @@
 // bow = the hair line from the frog to the tip and the stick 1.6 cm beside it (r 0.6).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const argv = process.argv.slice(2);
 const dir = argv[0];
@@ -83,12 +83,24 @@ function bowSeg(pl, f) {
   const L = pl.bow.hair_length;
   return [[pl.W(mat(M, [0, 0, 0])), pl.W(mat(M, [L, 0, 0]))], [pl.W(mat(M, [-0.02, 0, 0.016])), pl.W(mat(M, [L + 0.01, 0, 0.012]))]];
 }
+// optional --score: the bow position u (frog 0 .. tip 1) of the touching frames, from the brain's state (to choose a player's
+// usable part of the bow at its seat: players.<p>.bowRange in the score)
+const uAt = {};
+if (opt('--score')) {
+  const { forBake } = await import(pathToFileURL(path.join(REPO, 'src/musician/tracks.js')).href);
+  for (const k of names) {
+    const kind = P[k].kind;
+    const fb = await forBake({ player: k, kind, spec: P[k].spec, bow: P[k].bow, argv: ['--score', opt('--score')] });
+    uAt[k] = (fr) => fb.stateFn(fr * 1001 / 30000).bow.u;
+  }
+}
+const pct = (v, q) => v.length ? +v.slice().sort((x, y) => x - y)[Math.floor(q * (v.length - 1))].toFixed(3) : null;
 const out = { dir, frames: n, clear_cm: CLEAR, seats: Object.fromEntries(names.map((k) => [k, placement.players[k].seat])), bows: {} };
 for (const a of names) {
   const res = {};
   for (const b of names) {
     if (b === a) continue;
-    let min = Infinity, worst = null, under = 0, touch = 0, worstPart = null;
+    let min = Infinity, worst = null, under = 0, touch = 0, worstPart = null; const uT = [];
     for (let f = 0; f < n; f++) {
       const bs = bowSeg(P[a], f);
       if (!bs) continue;
@@ -98,10 +110,10 @@ for (const a of names) {
       if (ob) caps.push(['bow', ob[0][0], ob[0][1], 0.6], ['bow_stick', ob[1][0], ob[1][1], 0.6]);
       for (const [nm, p, q, r] of caps) for (const [s0, s1] of bs) { const d = segSeg(s0, s1, p, q) - r - 0.6; if (d < dmin) { dmin = d; part = nm; } }
       if (dmin < CLEAR) under++;
-      if (dmin < 0) touch++;
+      if (dmin < 0) { touch++; if (uAt[a]) uT.push(uAt[a](f)); }
       if (dmin < min) { min = dmin; worst = f; worstPart = part; }
     }
-    res[b] = { min_cm: +min.toFixed(1), worst_frame: worst, worst_part: worstPart, frames_under_clear: under, frames_touching: touch };
+    res[b] = { min_cm: +min.toFixed(1), worst_frame: worst, worst_part: worstPart, frames_under_clear: under, frames_touching: touch, ...(uAt[a] && uT.length ? { touching_u: { min: pct(uT, 0), p10: pct(uT, 0.1), p50: pct(uT, 0.5), p90: pct(uT, 0.9), max: pct(uT, 1) } } : {}) };
   }
   out.bows[a] = res;
 }

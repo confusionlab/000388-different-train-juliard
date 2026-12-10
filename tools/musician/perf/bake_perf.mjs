@@ -20,6 +20,7 @@ import path from 'node:path';
 import { Rig, toUEPos, toUEQuat, toUEMatrix } from '../../../src/musician/motion/rig.js';
 import { loadSpec } from '../../../src/musician/motion/spec.js';
 import { Performer } from '../../../src/musician/motion/performer.js';
+import { VIOLIN_STYLE } from '../../../src/musician/motion/hold.js';
 import { BasePose } from '../../../src/musician/motion/body.js';
 import { m3, v3, quat } from '../../../src/musician/motion/math.js';
 import { Metrics } from '../../../src/musician/motion/metrics.js';
@@ -44,6 +45,10 @@ const baseAnim = JSON.parse(fs.readFileSync(basePath, 'utf8'));
 const nAll = +opt('--frames', baseAnim.frames);
 const f0 = +opt('--f0', 0), f1 = Math.min(nAll - 1, +opt('--f1', nAll - 1));
 const specs = loadSpec(kind);
+// --style "az=50,azSd=2": per-player overrides of the violin / viola hold's style priors (src/musician/motion/hold.js VIOLIN_STYLE) for
+// this process only - a player in a tight seat angles the instrument (the carriage: violin_right sits 37 cm from viola_right)
+const styleOv = Object.fromEntries((opt('--style', '') || '').split(',').filter(Boolean).map((kv) => { const [k, v] = kv.split('='); return [k, +v]; }));
+Object.assign(VIOLIN_STYLE, styleOv);
 const fb = await forBake({ player, kind, spec: specs.spec.provisional ? null : specs.spec, bow: specs.bow.provisional ? null : specs.bow, argv });
 const stateFn = (t) => fb.stateFn(t);
 
@@ -167,7 +172,7 @@ if (chinHead.length) {
   const d = chinHead.map((c) => v3.dist(c, med) * 1000).sort((a, b) => a - b);
   rep.chin_slip_vs_head_mm = { mean: +(d.reduce((a, b) => a + b, 0) / d.length).toFixed(2), p95: +d[Math.floor(0.95 * (d.length - 1))].toFixed(2), max: +d[d.length - 1].toFixed(2) };
 }
-rep.ms_per_frame = +ms.toFixed(2); rep.ref_frame = refFrame; rep.base_anim = basePath; rep.score = opt('--score');
+rep.ms_per_frame = +ms.toFixed(2); rep.ref_frame = refFrame; rep.style_overrides = styleOv; rep.base_anim = basePath; rep.score = opt('--score');
 fs.writeFileSync(path.join(outDir, `${label}_metrics.json`), JSON.stringify(rep, null, 1));
 console.log(`baked ${nF} frames (${ms.toFixed(1)} ms/frame, ref frame ${refFrame}) -> ${outDir}`);
 console.log(JSON.stringify(rep.headline, null, 1));
