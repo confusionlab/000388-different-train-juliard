@@ -2215,6 +2215,101 @@ valid window. The cello's first exact frame takes ~2.5 s (the warm-up costs 30 f
 worker per player solves one window at a time (others queue); several open devices editing the same preset
 are last-writer-wins, with the change pushed to the others.
 
+### Round 2: the r6 engine, seats apart, garments out of the instruments
+
+**Bake `carriage_r4`** (engine 72a775b = motion round 6, `198e975`; same score). The viola_right regression of the round-5 interim (stops 0.82 mm
+mean, 223 pop frames) is gone: checked first on a window (frames 370-460, 41 s), then the whole take (four players in parallel, 6 min).
+No player regressed, so all four use `carriage_r4`:
+
+| check | cellist | violin_right | violin_left | viola_right |
+|---|---|---|---|---|
+| stop error, sounding finger mean / p95 / max (mm) | 0.02 / 0.12 / 1.10 | 0.02 / 0.06 / 0.68 | 0.01 / 0.04 / 0.46 | 0.04 / 0.06 / 0.22 |
+| finger pops (frames); crossed fingers (frames, real skin) | 6; 0 | 0; 0 | 1; 0 | 0; 0 |
+| lifted fingers above the strings mean (mm) | 23.3 | 19.5 | 18.1 | 21.6 |
+| thumb contact error mean / p95 / max (mm) | 0.08 / 0.42 / 5.0 | 0.23 / 0.84 / 12.5 | 0.22 / 1.20 / 5.9 | 0.19 / 0.54 / 2.4 |
+| bow hair gap mean / max (mm); sounding point err mean (mm) | 0.01 / 0.18; 0.07 | 0.01 / 0.52; 0.07 | 0.01 / 0.65; 0.07 | 0.01 / 0.76; 0.09 |
+| bow grip worst finger mean / p95 (mm) | 1.4 / 3.2 | 0.65 / 0.99 | 0.81 / 1.25 | 0.67 / 0.99 |
+| chin cup slip vs head mean / p95 / max (mm) | - | 0.01 / 0 / 1.8 | 1.54 / 4.45 / 6.5 | 0 / 0 / 0 |
+
+Against `carriage_r2`: lifted fingers 7-12 -> 18-23 mm, violin_left's thumb p95 17.7 -> 1.2 mm, stops p95 0.07-0.22 -> 0.04-0.12 mm. Worse: cello
+pops 2 -> 6, violin_left's chin slip 0.13 / 1.3 -> 1.54 / 4.45 mm (it came with the r5 interim; reported to [motion]).
+
+**Seats.** The two side-by-side players of each pair shared one two-seat bench (96 cm, seats 44 and 37 cm apart). On the real skin
+(`seat_fit.mjs`, every 10th frame) their upper arms / forearms overlapped by up to 3 cm in every frame, the violin_right bow touched the viola
+player's right forearm on 85 frames, and the violinists' bow arms reached 149 / 156 cm in the coach's y while the window wall's inner face is at
+144 cm: 5-12 cm into the wall. There is no room on the bench: a sweep of moves (inner player towards the aisle, outer player in from the wall)
+shows the bodies clear only with 25-35 cm more between partners (cellist / violin_left: knees at +21 cm; viola / violin_right: forearms at +30).
+New seats (`T:\unreal\musician\integration\seats\placement_r4.json`; the shared `placement.json` is unchanged, the move lives in DT_Main of the
+MH project only):
+
+| player | seat y (cm) before -> after | on |
+|---|---|---|
+| violin_left | 107 -> 95 | bench (12 cm in from the wall) |
+| cellist | 63 -> 21 | chair in the aisle |
+| violin_right | 105 -> 89 | bench (16 cm in from the wall) |
+| viola_right | 68 -> 12 | chair in the aisle |
+
+Pairs 74 / 77 cm apart (chair-to-bench spacing of a tight quartet). On the skin, every 5th frame: bodies min 8.4 cm (cellist / violin_left,
+knees) and 9.7 cm (viola / violin_right, forearms), was -3 cm; no bow within 15 cm of a neighbour; capsule check (`check_perf.mjs`) min 3.3 cm
+for every pair, bows >= 13.9 cm; violinists' arms 4-6 cm inside the wall. The cellist and the viola player sit on `SM_MH_Chair`
+(`bl_chair.py`: mohair cushion 44 x 43 cm at 45 cm with a rolled front like the bench's, dark-steel frame with legs inset under the cushion so
+the cellist's calves pass them, low backrest; the coach's `MI_Mohair` / `MI_DarkSteel`), placed at the MetaHuman's transform and riding CoachRig.
+`ue_perf_seats.py` moves the old (hidden) Meshy actor, `MH_<p>` and every `MH_<p>_*` actor not attached to them (garments, hat, accessories,
+props) to the new seat (idempotent: target minus current), spawns the chairs, and moves the coach cameras that frame the players together with
+every transform key of their binding in the `SEQ_*` (the operator shake keys are absolute): Close with the cellist (-42 cm, same framing),
+Aisle with the quartet's mean (-31.5 cm), Default into the legroom between two near benches (x -13, y -40 cm) and 25 cm higher, 9 deg more
+down (from its new place the near bench's backrest, 118 cm, hid the cellist at the old 120 cm). The garments' seat contact zones use the new
+seat (bench re-extracted at the violinists' seats, the chair's surface for the cellist / viola). Not done: the main project keeps the old seats.
+
+**Garments out of the instruments.** Re-simulated on `carriage_r4` (`cloth_sim_all.ps1 -Bake ... -SkinnedFix ...`, four players at once, 40-64
+min) with [characters]' instrument push-out in `bl_cloth_fix.py` (simulated garments) and a new pass for the SKINNED pieces,
+`bl_skinned_fix.py` (shirt collars, lapels, cuffs: Armature-only, so the push-out never saw them): per sim frame the piece as exported (its
+Solidify applied), vertices inside the instrument leave it towards the body, then out of the skin (lapels to 6 mm: they lie on the jacket),
+spread over 3 neighbour rings, never deeper than raw; written as a PC2 cache that `bl_cloth_export.py --skinned-cache` plays instead of the
+Armature (both switches opt-in; defaults unchanged). Deepest cloth vertex inside (mm, `check_s1f.json`, every 50th frame; round 1 -> round 2):
+
+| garment | into the instrument | into the skin |
+|---|---|---|
+| cellist skirt | 50 (133 verts > 2 mm per frame) -> 50 (11 verts) | 0 -> 0 |
+| cellist bodice / sleeve L / cuff L | 6.2 / 4.2 / - -> 3.3 / 0 / 0 | 1.4 / - / 3.5 -> 0 / 0 / 0 |
+| violin_right shirt collar | 45.5 (21 / 34 frames) -> 15.4 (10 frames, 46 verts) | 0 -> 0 |
+| violin_right lapels | 2.9 -> 2.0 | 21.4 -> 4.3 |
+| violin_left lapels / collar | 2.8 / 3.4 -> 2.7 / 3.4 | 23 / - -> 0 / 0 |
+| viola_right bodice | 17.5 (34 verts) -> 18.2 (26 verts) | 2.4 -> 3.6 |
+| viola_right lapels | 12 -> 9.4 | - -> 0 |
+
+The residuals are where the instrument presses the cloth onto the body (the cello's lower bout on the skirt over the knee, the violin on the
+collar against the neck, the viola on the bodice over the collarbone): there is no room between, so the never-worse rule keeps them inside the
+instrument, where they are hidden. Skin <= 4.3 mm everywhere (was 23).
+
+**Unreal** (DT_Main of the MH project; backup `integration\backup\mh_pre_carriage_r4_1211_0318\`): `A_<p>_body` = `carriage_r4`, garments
+`/Game/MH/<p>/cloth_carriage_r4`, seats / chairs / cameras as above, props, hand cameras from the bake at the new seat. In-scene check (editor
+Sequencer, SEQ_Warm_Close, 13 frames): bones vs bake <= 0.007 cm (cellist, violin_right) / 0.061 / 0.078 cm (violin_left, viola_right: their
+rebuilt heads, as in round 1), props 0.0 cm / <= 0.12 deg, all on CoachRig.
+
+```
+PLACEMENT=T:/unreal/musician/integration/seats/placement_r4.json CLOTH_ROOT=T:/unreal/musician/integration/cloth \
+  bash tools/musician/perf/perf_all.sh <name> [score.json] [from-stage]        # UNTIL=<stage> stops after a stage
+node tools/musician/perf/seat_fit.mjs <bake> [--placement p.json] [--moves "iDx,iDy,oDx,oDy;..."] [--voxel 12]   # seat sweep on the skin
+STILL_Q=review RES=960x540 STILLS=200 STILL_CAMS=Warm:Default NO_CLIP=1 bash tools/musician/perf/perf_render.sh <tag>  # quick framing check
+```
+
+**Renders** (`carriage_r4`, `T:\unreal\musician\integration\renders\carriage_r4\`): path-traced stills (128 spp, 1920 x 1080) of Warm / Noir x
+Close, Default, HandBow, HandNeck and Warm Aisle / Window at frames 200, 660 and 1400 (`SEQ_*.<frame>.png`, `review_sheet.jpg`), and the whole
+take (frames 0-1699, 56.7 s) as Lumen `review` clips at 1280 x 720 from Warm Default, Aisle and Close with the real recording
+(`Warm_<Cam>_0-1699.mp4`). Framing checks before them were 960 x 540 review stills of two frames (`renders\seats_r4a`, `seats_r4b`).
+The render crash of round 1 ("array index 0 into an array of size 0" in GeometryCache.dll) came back right after the garment import: Movie
+Render Queue started the editor on DT_Main and crashed while tearing that copy down to load the job's own. Starting the render editor on an
+empty map (`START_MAP=/Engine/Maps/Entry perf_render.sh`) avoids the teardown; with it all 30 stills and the clips rendered cleanly.
+
+**Open** (round 2): skin-coloured patches on the garments in the Unreal renders (cellist's sheer sleeves, the shoulders of viola_right and
+violin_right; also in round 1): not the simulation (cloth <= 4.3 mm from the skin in the checks, the sleeves are whole in the Blender QA
+renders), so it is the Unreal side (material / mask / cache normals) -> [characters]. Garment residuals inside the instruments where the
+instrument presses the cloth onto the body (above). violin_left's chin slip and the cello's pops (bake table) -> [motion]. The chairs are seen
+only from the Aisle and Window cameras (behind the players elsewhere). The main project still has the old seats and the procplay animation;
+the seats live in placement_r4.json + DT_Main of the MH project (a port has to move the same actors and camera keys; `ue_perf_seats.py` is
+written for the MH project and not tried on the main one). violin_right's thumb contact has single-frame spikes to 12.5 mm.
+
 ## Status
 
 See `T:\unreal\musician\PROGRESS.md`.
