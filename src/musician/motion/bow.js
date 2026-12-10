@@ -15,7 +15,7 @@
 // left hand's (pads on the grip, comfortable joints, neutral wrist with the arm solved inside). Grip flexibility: at the frog the
 // fingers flex and the hand sits over the stick, towards the tip the fingers extend and the hand pronates (index pressure).
 import { v3, m3, DEG, clamp, lerp, smooth, smoother } from './math.js';
-import { Chain, solveLin } from './chain.js';
+import { Chain, solveLin, coherentStep } from './chain.js';
 
 export class BowPlacer {
   constructor(inst, bowGeo) {
@@ -196,11 +196,22 @@ export class BowHand {
           r = v3.sub(sp, tgt).map((v) => v * 3000);
         }
         for (let j = 0; j < ch.nP; j++) r.push((th[j] - pref[j]) * 0.35);
-        if (this.prev?.[name]) for (let j = 0; j < ch.nP; j++) r.push((th[j] - this.prev[name][j]) / (3 * DEG) * 0.05);
+        if (this.prev?.[name]) for (let j = 0; j < ch.nP; j++) r.push((th[j] - this.prev[name][j]) / (3 * DEG) * (this.proxW ?? 0.05));
         return r;
       };
       const th0 = this.prev?.[name] || pref;
       const sol = ch.solve(parent, th0, resid, iters);
+      // temporal coherence: no jumps between solution branches of the grip (re-solved near the previous frame if the contact
+      // with the stick / frog holds within 0.3 mm)
+      if (this.prev?.[name]) {
+        const err = (fk2) => {
+          if (!drape) return v3.dist(ch.support(fk2[k], seg, v3.neg(nw)), tgt);
+          let mn = Infinity;
+          for (const q of seg.pts) { const w = v3.add(fk2[k].p, m3.mulv(fk2[k].R, q)); const rel = v3.sub(w, a0); const al = v3.dot(rel, ad); mn = Math.min(mn, v3.len(v3.sub(rel, v3.scale(ad, al))) - st.r); }
+          return Math.abs(mn);
+        };
+        sol.th = coherentStep(ch, parent, sol.th, this.prev[name], resid, true, 10 * DEG, iters, err);
+      }
       const fk = ch.fk(parent, sol.th);
       ch.locals(sol.th).forEach((lr, j) => { out.locals[ch.c.names[j]] = lr; });
       let sp = ch.support(fk[k], seg, v3.neg(nw)), err = v3.dist(sp, tgt) * 1000;
@@ -332,14 +343,71 @@ export class BowHand {
     const K = v3.add(v3.add(ref.K, v3.scale(up, 0.004 * f)), extra.slice(0, 3));
     return { R, K, flex: f };
   }
-  solve(Tb, u, ctx) {
+  // ---------------------------------------------------------------------------------------------- grip table (no pops)
+  // The grip as a smooth function of the bow position u and the string level: solved once per bake on a canonical body by
+  // continuation (each cell warm-started from its neighbour, so neighbouring cells sit on the same solution branch), then
+  // interpolated per frame. ctxAt(u, level) -> { Tb, S, Rclav, arm, pole, poleWeight }.
+  buildTable(ctxAt, nStrings, nu = 21) {
+    const us = Array.from({ length: nu }, (_, i) => i / (nu - 1));
+    const levels = Array.from({ length: (nStrings - 1) * 2 + 1 }, (_, i) => i / 2);
+    const X = levels.map(() => new Array(nu)), TH = levels.map(() => new Array(nu));
+    const cell = (il, iu, warm) => {
+      this.prevX = warm ? warm.x.slice() : null;
+      this.prev = warm ? Object.fromEntries(Object.entries(warm.th).map(([k, v]) => [k, v.slice()])) : (this.ref?.fin ? Object.fromEntries(this.ref.fin.report.map((q) => [q.name, q.th.slice()])) : null);
+      const c = ctxAt(us[iu], levels[il]);
+      this.proxW = warm ? 0.6 : 0.05;            // neighbouring cells stay on the same drape branch
+      const r = this.solve(c.Tb, us[iu], c, 12, true);
+      this.proxW = 0.05;
+      X[il][iu] = r.x.slice(); TH[il][iu] = Object.fromEntries(r.report.map((q) => [q.name, q.th.slice()]));
+      return { x: X[il][iu], th: TH[il][iu] };
+    };
+    const il0 = Math.floor((levels.length - 1) / 2), iu0 = Math.round((nu - 1) / 2);
+    const start = cell(il0, iu0, null);
+    let w = start; for (let iu = iu0 + 1; iu < nu; iu++) w = cell(il0, iu, w);
+    w = start; for (let iu = iu0 - 1; iu >= 0; iu--) w = cell(il0, iu, w);
+    for (const dir of [1, -1]) for (let il = il0 + dir; il >= 0 && il < levels.length; il += dir) for (let iu = 0; iu < nu; iu++) cell(il, iu, { x: X[il - dir][iu], th: TH[il - dir][iu] });
+    this.table = { us, levels, X, TH };
+    this.prevX = null; this.prev = null;
+    return this.table;
+  }
+  // bilinear lookup of the grip table
+  lookup(u, level) {
+    const T = this.table, nu = T.us.length, nl = T.levels.length;
+    const fu = clamp(u, 0, 1) * (nu - 1), fl = clamp(level, 0, T.levels[nl - 1]) * 2;
+    const u0 = Math.min(nu - 2, Math.floor(fu)), l0 = Math.min(nl - 2, Math.floor(fl)), a = fu - u0, b = fl - l0;
+    const mix = (A, B, C, D) => A.map((v, i) => (1 - a) * (1 - b) * v + a * (1 - b) * B[i] + (1 - a) * b * C[i] + a * b * D[i]);
+    const x = mix(T.X[l0][u0], T.X[l0][u0 + 1], T.X[l0 + 1][u0], T.X[l0 + 1][u0 + 1]);
+    const th = Object.fromEntries(NAMES.map((n) => [n, mix(T.TH[l0][u0][n], T.TH[l0][u0 + 1][n], T.TH[l0 + 1][u0][n], T.TH[l0 + 1][u0 + 1][n])]));
+    return { x, th };
+  }
+  // per frame from the table: hand in BF and finger postures interpolated (smooth in u and level), the arm by IK, the fingers
+  // refined a few iterations towards the stick with a strong pull to the table's posture (keeps them on one branch).
+  // mod: { flex (extra finger flex share), dx: [6] extra hand-in-BF offset } for the bow-change give etc.
+  solveTable(Tb, u, level, ctx, mod = {}) {
+    const { x: x0, th } = this.lookup(u, level);
+    const x = mod.dx ? x0.map((v, i) => v + mod.dx[i]) : x0;
+    const a = this.adapt(u, x);
+    const hb = this._handBF(a.R, a.K);
+    const Rh = m3.mul(Tb.R, hb.R), W = v3.add(m3.mulv(Tb.R, hb.p), Tb.p);
+    const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, range: 80 * DEG });
+    const handW = { R: Rh, p: sol.W };
+    // where the arm falls short the fingers keep the table's grip shape (continuously: the pull to it grows with the shortfall)
+    this.prev = th; this.proxW = 4 + 60 * smooth(sol.short / 0.012);
+    const fin = this.solveFingers(Tb, handW, 4, false, a.flex + (mod.flex || 0));
+    this.proxW = 0.05;
+    const K = v3.add(m3.mulv(Tb.R, a.K), Tb.p);
+    return { locals: { ...ctx.arm.locals(ctx.Rclav, sol, Rh), ...fin.locals }, report: fin.report, sol, K, x };
+  }
+
+  // virtual: the fingers are solved at the hand's intended place on the bow even where the arm falls short (grip table)
+  solve(Tb, u, ctx, itersMax = null, virtual = false) {
     this.reference();
     const evalX = (x, iters, commit) => {
       const a = this.adapt(u, x);
       const hb = this._handBF(a.R, a.K);
       const Rh = m3.mul(Tb.R, hb.R), W = v3.add(m3.mulv(Tb.R, hb.p), Tb.p);
       const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, coarse: !commit, range: 80 * DEG });
-      const handW = { R: Rh, p: sol.W };
+      const handW = { R: Rh, p: virtual ? W : sol.W };
       const fin = this.solveFingers(Tb, handW, iters, commit, a.flex);
       const r = [];
       for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' || f.name === 'middle' ? 0.5 : 1.0)); r.push(f.dev / 15); }
@@ -351,7 +419,7 @@ export class BowHand {
     };
     let x = this.prevX ? this.prevX.slice() : [0, 0, 0, 0, 0, 0];
     let cur = evalX(x, 10, false), e = cur.r.reduce((a2, b2) => a2 + b2 * b2, 0);
-    for (let it = 0; it < (this.prevX ? 5 : 20); it++) {
+    for (let it = 0; it < (itersMax ?? (this.prevX ? 5 : 20)); it++) {
       const J = [];
       for (let j = 0; j < 6; j++) { const hh = j < 3 ? 0.0004 : 0.006; const x2 = x.slice(); x2[j] += hh; J.push(evalX(x2, 6, false).r.map((v, i) => (v - cur.r[i]) / hh)); }
       const A = J.map((a2) => J.map((b2) => a2.reduce((s2, v, i) => s2 + v * b2[i], 0)));

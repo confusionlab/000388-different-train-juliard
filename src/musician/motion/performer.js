@@ -125,6 +125,16 @@ export class Performer {
       const Tc = { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) };
       this.bowHand.reference({ Tb: Tc, arm: this.armR, S: shR, pole: poleFor(0.5), poleWeight: 0.6 });
     }
+    if (!this.bowHand.table) {
+      // the grip table over bow position x string level on the body at t = 0 (bow.js buildTable)
+      const T0 = Date.now();
+      const S0 = pose.p.get('upperarm_r'), Rc0 = pose.R.get('clavicle_r');
+      this.bowHand.buildTable((u, level) => {
+        const bc = this.placer.place({ u, level, sound_point: 0.1, contact: 1, lift: 0, tilt: 0.1, skew: 0 }, tipSign);
+        return { Tb: { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) }, S: S0, Rclav: Rc0, arm: this.armR, pole: poleFor(level / (this.inst.n - 1)), poleWeight: 0.6 };
+      }, this.inst.n);
+      this.tableMs = Date.now() - T0;
+    }
     const wristEst = () => { const a2 = this.bowHand.adapt(B.u); const hb = this.bowHand._handBF(a2.R, a2.K); return v3.add(m3.mulv(Tb.R, hb.p), Tb.p); };   // uses the current Tb
     // ---------------- trunk takes part in the reach: when the bow hand is far (towards the tip, far strings) the upper body turns
     // the bow shoulder forward and leans a little more over the instrument (smooth in the distance, before both arms are solved)
@@ -213,7 +223,7 @@ export class Performer {
       if (rc.deg > 0) { locals.clavicle_r = rc.lR; pose = rig.fk(locals, localP); shR = pose.p.get('upperarm_r'); }
       report.clavR_deg = rc.deg;
     }
-    const rr = this.bowHand.solve(Tb, B.u, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleR, poleWeight: 0.6 });
+    const rr = this.bowHand.solveTable(Tb, B.u, B.level, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleR, poleWeight: 0.6 });
     Object.assign(locals, rr.locals);
     const solR = rr.sol;
     report.right = { short_mm: solR.short * 1000, wrist_deg: { flex: solR.wrist.flex / DEG, dev: solR.wrist.dev / DEG, twist: solR.wrist.twist / DEG },

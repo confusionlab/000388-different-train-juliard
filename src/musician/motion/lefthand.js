@@ -13,7 +13,7 @@
 // 5. Vibrato. The stop rolls by the pitch deviation; the hand and forearm swing along the string about the fingertip
 //    (1.6 x the stop's travel), the finger joints absorb the roll.
 import { v3, m3, DEG, clamp, lerp, smooth } from './math.js';
-import { Chain, solveLin } from './chain.js';
+import { Chain, solveLin, coherentStep } from './chain.js';
 
 export const CELLO_LH = {
   semis: [0, 1, 2, 3],          // fingers 1..4 above finger 1's place (no extension)
@@ -287,11 +287,19 @@ export class LeftHand {
         r.push(((an.dipFlex - 0.55 * an.pipFlex) * DEG) * 0.6 * tg.down);
         r.push(th[1] * 0.4);
         for (const j of [0, 2, 3]) r.push((th[j] - hov[j]) * 0.25 * (1 - tg.down) + (th[j] - hov[j]) * 0.03);
-        if (prevF?.[k]) { const wt = tg.down > 0.45 ? 0 : 1 / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
+        if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
         return r;
       };
       const th0 = prevF?.[k] || hov;
       const sol = ch.solve(parent, th0, resid, iters);
+      // temporal coherence (no pops): a step over the limit is re-solved near the previous frame (pressing: kept only if the
+      // contact holds within 0.3 mm) or velocity-limited (lifted / hovering fingers lag a frame rather than jump). A finger
+      // dropping onto / lifting off the string within the frame (down changes by > 0.25) may move faster.
+      if (prevF?.[k]) {
+        const drop = this.prevDown ? Math.abs(fs.down - this.prevDown[k]) > 0.25 : false;
+        sol.th = coherentStep(ch, parent, sol.th, prevF[k], resid, tg.down > 0.45, (drop ? 40 : 12) * DEG, iters,
+          (fk2) => v3.dist(ch.support(fk2[2], ch.seg3, v3.neg(tg.n)), tg.target));
+      }
       const fk = ch.fk(parent, sol.th);
       const lr = ch.locals(sol.th);
       ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
@@ -313,12 +321,14 @@ export class LeftHand {
     };
     const prevT = this.prev?.t;
     const sol = ch.solve(handW, prevT || pref, resid, iters);
+    if (prevT) sol.th = coherentStep(ch, handW, sol.th, prevT, resid, tw > 0.9 && (L.thumb?.down ?? 0) > 0.45, 12 * DEG, iters,
+      (fk2) => v3.dist(ch.support(fk2[2], ch.seg3, v3.neg(thumbT.n)), thumbT.target));
     const lr = ch.locals(sol.th);
     ch.c.names.forEach((nm, j) => { out.locals[nm] = lr[j]; });
     const fk = ch.fk(handW, sol.th);
     const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
     out.report.push({ finger: 0, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
-    if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this._trial = null; }
+    if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = L.fingers.map((f) => f.down); this._trial = null; }
     else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
     return out;
   }

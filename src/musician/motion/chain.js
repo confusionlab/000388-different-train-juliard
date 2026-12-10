@@ -114,6 +114,26 @@ export class Chain {
   }
 }
 
+// Temporal coherence for a chain's solution th against the previous frame's prev: if any joint moves more than `lim` (rad) in
+// one frame, a contact-bearing chain is re-solved from prev with a strong proximal term (kept if its contact error stays within
+// 0.3 mm, else the target itself jumped and the jump stands), a free chain is velocity-limited per joint.
+export function coherentStep(ch, parent, th, prev, resid, contact, lim, iters, contactErr) {
+  const dd = th.map((v, i) => v - prev[i]);
+  const dmax = Math.max(ch.thumb ? Math.hypot(dd[0], dd[1], dd[4]) : Math.hypot(dd[0], dd[1]), ...dd.slice(2, 4).map(Math.abs));
+  if (dmax <= lim) return th;
+  if (contact) {
+    const prox = (fk, t2) => { const r = resid(fk, t2); for (let i = 0; i < t2.length; i++) r.push((t2[i] - prev[i]) / lim * 0.6); return r; };
+    const s2 = ch.solve(parent, prev, prox, iters);
+    return contactErr(ch.fk(parent, s2.th)) < 0.0003 ? s2.th : th;
+  }
+  // velocity limit: the whole step scaled so no joint (the thumb's CMC: its three parameters together) turns more than lim
+  const d = th.map((v, i) => v - prev[i]);
+  const cmc = ch.thumb ? Math.hypot(d[0], d[1], d[4]) : Math.hypot(d[0], d[1]);
+  const big = Math.max(cmc, ...d.slice(2, 4).map(Math.abs));
+  const k = big > lim ? lim / big : 1;
+  return ch.clampP(prev.map((v, i) => v + d[i] * k));
+}
+
 export function solveLin(A, b) {
   const n = b.length, M = A.map((row, i) => [...row, b[i]]);
   for (let c = 0; c < n; c++) {

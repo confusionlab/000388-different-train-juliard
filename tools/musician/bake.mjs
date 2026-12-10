@@ -33,17 +33,13 @@ fs.mkdirSync(outDir, { recursive: true });
 const rig = new Rig(JSON.parse(fs.readFileSync(rigPath, 'utf8')));
 const baseAnim = JSON.parse(fs.readFileSync(basePath, 'utf8'));
 const specs = loadSpec(kind);
-let stateFn, duration;
+let stateFn, duration, audio = null, scorePlayer = null;
 if (!has('--demo')) {
-  // the brain: score -> plan -> tracks (src/musician/plan, src/musician/tracks.js)
-  const { planPlayer } = await import('../../src/musician/plan/index.js');
-  const { createTracks } = await import('../../src/musician/tracks.js');
-  const score = JSON.parse(fs.readFileSync(opt('--score', 'tools/musician/scores/cello_demo.json'), 'utf8'));
-  const scorePlayer = opt('--score-player', Object.keys(score.players).find((k) => score.players[k].instrument === kind));
-  const plan = planPlayer(score, scorePlayer, { spec: specs.spec.provisional ? undefined : specs.spec, bowSpec: specs.bow.provisional ? undefined : specs.bow });
-  const tr = createTracks(plan);
-  stateFn = (t) => tr.state(t);
-  duration = tr.duration;
+  // the brain: score -> plan -> tracks (src/musician/tracks.js forBake: --score, --score-player; audio of the same score if rendered)
+  const { forBake } = await import('../../src/musician/tracks.js');
+  const fb = await forBake({ player, kind, spec: specs.spec.provisional ? null : specs.spec, bow: specs.bow.provisional ? null : specs.bow, argv });
+  stateFn = (t) => fb.stateFn(t);
+  duration = fb.duration; audio = fb.audio; scorePlayer = fb.scorePlayer;
 } else {
   stateFn = makeDemoState(kind, { hairLength: specs.bowGeo.L });
   duration = stateFn(0)._duration;
@@ -141,7 +137,7 @@ const anim = { fps, frames: nF, first_frame: 0, player, scale: 1.0, source: 'mus
 fs.writeFileSync(path.join(outDir, `${kind}_anim.json`), JSON.stringify(anim));
 const propsOut = { fps, frames: nF, units: 'cm, Unreal component space of the MetaHuman (actor at the origin)', instrument_spec: specs.spec.provisional ? 'provisional' : `tools/musician/instruments/${kind}.json`,
   note: 'if_to_component / bf_to_component: column-major 4x4 taking IF / BF metres to component cm (includes the y mirror). Actor transforms p/q need the spec unreal.mesh_to_if.',
-  props, checks, hold: holdInfo, markers: { instrument: { bridge_top_if: [0, 0, 0] }, bow: { hair_start_bf: [0, 0, 0], hair_end_bf: [specs.bowGeo.L, 0, 0] } } };
+  player, score_player: scorePlayer, audio, audio_t0: t0, props, checks, hold: holdInfo, markers: { instrument: { bridge_top_if: [0, 0, 0] }, bow: { hair_start_bf: [0, 0, 0], hair_end_bf: [specs.bowGeo.L, 0, 0] } } };
 fs.writeFileSync(path.join(outDir, `${kind}_props.json`), JSON.stringify(propsOut));
 fs.writeFileSync(path.join(outDir, `${kind}_qa.json`), JSON.stringify(qa));
 const rep = metrics.summary();

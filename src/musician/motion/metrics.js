@@ -17,6 +17,8 @@ export class Metrics {
       fingerVel: [], fingerJerk: [], thumbErr: [], bowGap: [], bowSP: [], bowSkew: [], bowSlip: [], bowTilt: [], wristFlexR: [], wristDevR: [], gripErr: [] };
     this.prev = [];
     this.worst = [];
+    this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
+    this.prevDown = null;
   }
   add(i, t, S, fr) {
     const L = fr.report.left;
@@ -54,8 +56,27 @@ export class Metrics {
         if (this.prev.length > 1) { const p0 = this.prev[this.prev.length - 2]; const v0 = m3.angle(p0[n], p1[n]) / DEG; mxj = Math.max(mxj, Math.abs(v - v0)); }
       }
       this.d.fingerVel.push(mx); this.d.fingerJerk.push(mxj);
-      if (mx > 15) this.worst.push({ frame: i, t: +t.toFixed(3), finger_pop_deg: +mx.toFixed(1), bone: mxn });
+      // pops per hand: a left finger dropping onto / lifting off the string within the frame (down changes by > 0.25, a fast
+      // musical drop) is allowed; everything else over 15 deg/frame counts
+      const FI = { thumb: 0, index: 1, middle: 2, ring: 3, pinky: 4 };
+      let popL = false, popR = false, musical = false;
+      for (const n of Object.keys(cur)) {
+        if (!p1[n]) continue;
+        const v = m3.angle(p1[n], cur[n]) / DEG;
+        if (v <= 15) continue;
+        const m = /^(\w+?)_0\d_([lr])$/.exec(n);
+        if (m[2] === 'l') {
+          const k = FI[m[1]];
+          const dd = k > 0 && this.prevDown ? Math.abs(S.left.fingers[k - 1].down - this.prevDown[k - 1]) : 0;
+          if (dd > 0.25) musical = true; else popL = true;
+        } else popR = true;
+        if (!(m[2] === 'l' && musical && !popL)) this.pops.bones[n] = (this.pops.bones[n] || 0) + 1;
+      }
+      if (popL) this.pops.left++; else if (musical) this.pops.leftMusical++;
+      if (popR) this.pops.right++;
+      if (popL || popR) this.worst.push({ frame: i, t: +t.toFixed(3), finger_pop_deg: +mx.toFixed(1), bone: mxn, hand: popL && popR ? 'both' : popL ? 'l' : 'r' });
     }
+    this.prevDown = S.left ? S.left.fingers.map((f) => f.down) : null;
     this.prev.push(cur);
     if (this.prev.length > 2) this.prev.shift();
     if (fr.report.pen) { this.d.penString.push(fr.report.pen.string_mm); this.d.penBoard.push(fr.report.pen.board_mm); }
@@ -67,9 +88,10 @@ export class Metrics {
       skin_into_strings_mm: s.penString, skin_into_board_mm: s.penBoard,
       wrist_left_deg: { flex: s.wristFlex, dev: s.wristDev, twist: s.wristTwist }, reach_short_left_mm: s.shortL,
       finger_deg_per_frame: s.fingerVel, finger_jerk: s.fingerJerk, frames_with_finger_pops: this.worst.filter((w) => w.finger_pop_deg).length,
+      pops: { left: this.pops.left, right: this.pops.right, left_musical_drops: this.pops.leftMusical, by_bone: Object.fromEntries(Object.entries(this.pops.bones).sort((a, b) => b[1] - a[1]).slice(0, 12)) },
       bow_gap_mm: s.bowGap, bow_sounding_point_err_mm: s.bowSP, bow_skew_deg: s.bowSkew, bow_slip_mps: s.bowSlip,
       wrist_right_deg: { flex: s.wristFlexR, dev: s.wristDevR }, reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
     };
-    return { headline, worst: this.worst.slice(0, 60) };
+    return { headline, worst: this.worst.slice(0, 400) };
   }
 }
