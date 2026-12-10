@@ -425,6 +425,19 @@ red-black -> 0.80/0.08. viola_right headband: `bl_accessory.py -- viola_right he
 starts just behind the fringe and ends above / behind the ears. At 9 / 6 mm lift (round 2) it stood off the groom; at 3.5 / 3 mm the hair
 buried it.
 
+**Results** (SFace of the path-traced studio portraits vs the source renders, y 0/30/60/90; 0.363 = same-identity threshold of the
+metric), round 2 -> round 3: violin_left 0.25/0.22/0.21/0.49 -> 0.43/0.38/0.34/0.50; violin_right 0.30/0.43/0.34/0.40 -> 0.30/0.41/0.35/0.45;
+viola_right 0.37/0.45/0.39/0.65 -> 0.43/0.47/0.40/0.63. Landmark RMS stays 1.3-1.6 % IOD front, 2.4-2.7 % at 30 deg. The cellist on body E is
+unchanged against sheet 05. Carriage: path-traced stills `T:\unreal\musician\characters\renders\r3_all\`, Lumen clips (Warm Default / Aisle,
+frames 150-449, hair bound, accessories) `renders\r3_clip\Warm_<camera>_r3.mp4`; all four ported to the main project (`port_main.py`,
+`dt.ps1 build -Stages metahuman`).
+
+Open: violin_left's hair parts and bares the temples where the source fringe covers the forehead (no stock groom fits; a custom groom like
+violin_right's is the next step); viola_right's lower face is still heavier than the source and her long groom stands off behind the shoulder in
+the seated pose (no strand simulation); an orange ring with a gold rim shows on viola_right's bodice in the carriage stills since the
+accessories (acc1 and round 3, not round 1b), probably the necklace where it comes through the neckline; the cellist's garment caches are
+still the old-arm sims (her sheer sleeve tears on the body-E arms).
+
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
 One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
