@@ -85,6 +85,17 @@ try:
             g = c.get_editor_property("groom_asset") if c else None
             if not g:
                 continue
+            if c.get_editor_property("binding_asset") is None:
+                # first builds (MH_STEPS with dup) left the groom components without their binding: the groom then stays in the
+                # reference pose in animated renders (floating hair). The build made the bindings: assign <groom>_Binding.
+                bpath = f"{BASE}/Grooms/{g.get_name()}_Binding"
+                bnd = unreal.load_asset(bpath) if EAL.does_asset_exist(bpath) else None
+                if bnd is None:
+                    skm = unreal.load_asset(f"{BASE}/Face/SKM_MHC_{PV}_FaceMesh")
+                    bnd = unreal.GroomLibrary.create_new_groom_binding_asset_with_path(f"{DST}/GB_{PV}_{cname}", g, skm, 100, None, 0)
+                    EAL.save_asset(bnd.get_path_name(), only_if_is_dirty=False)
+                c.set_editor_property("binding_asset", bnd)
+                log(bpn, cname, "binding assigned", bnd.get_path_name())
             ov = []
             rec = {"groom": g.get_path_name(), "binding": (c.get_editor_property("binding_asset").get_path_name() if c.get_editor_property("binding_asset") else None), "slots": []}
             for i, hm in enumerate(g.get_editor_property("hair_groups_materials")):

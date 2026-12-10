@@ -13,7 +13,7 @@ from mathutils.bvhtree import BVHTree
 a = sys.argv[sys.argv.index("--") + 1:]
 P = a[0]
 def opt(n, d): return float(a[a.index(n) + 1]) if n in a else d
-W, Hh, R, WIRE, DY = opt("--w", 0.026), opt("--h", 0.019), opt("--r", 0.008), opt("--wire", 0.0013), opt("--lens-dy", 0.024)
+W, Hh, R, WIRE, DY = opt("--w", 0.024), opt("--h", 0.019), opt("--r", 0.008), opt("--wire", 0.0013), opt("--lens-dy", 0.024)
 WORK = "T:/unreal/metahuman"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=f"{WORK}/body/{P}_built_face.fbx", automatic_bone_orientation=False)
@@ -43,8 +43,9 @@ curves = []
 rimL = rrect(eL, W, Hh, R); rimR = rrect(eR, W, Hh, R)
 curves.append(rimL + [rimL[0]]); curves.append(rimR + [rimR[0]])
 # bridge: from the inner top of each rim, a shallow arc over the nose
-iL = min(rimL, key=lambda p: abs(p[0] - (eL[0] - np.sign(eL[0] - eR[0]) * W)) + abs(p[2] - (eL[2] + Hh * 0.45)))
-iR = min(rimR, key=lambda p: abs(p[0] - (eR[0] + np.sign(eL[0] - eR[0]) * W)) + abs(p[2] - (eR[2] + Hh * 0.45)))
+mid = (eL + eR) / 2                                 # inner top corner of each rim = the rim point nearest the nose bridge, upper half
+iL = min((p for p in rimL if p[2] > eL[2]), key=lambda p: abs(p[0] - mid[0]))
+iR = min((p for p in rimR if p[2] > eR[2]), key=lambda p: abs(p[0] - mid[0]))
 br = [iL + (iR - iL) * t + np.array([0, -0.002 * math.sin(math.pi * t), 0.0015 * math.sin(math.pi * t)]) for t in np.linspace(0, 1, 12)]
 curves.append(br)
 info = {"eyes": [eL.tolist(), eR.tolist()], "lens_plane_y": float(front)}
