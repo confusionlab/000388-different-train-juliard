@@ -340,7 +340,10 @@ def spawn_actors(mh_actor, info, label_prefix=None):
         c.set_editor_property("geometry_cache", gc)
         apply_slot_materials(c, gc, info)
         c.set_editor_property("looping", False)
-        c.set_editor_property("running", False)
+        # MUST be running: Sequencer drives a geometry cache through TickAtThisTime(), which UE 5.8 ignores while bRunning is false -
+        # with running=False every cache stayed at elapsed time 0 (Alembic frame 0) for the whole take while the body animated
+        # (round 3: the "body / garment drift"). The track still owns the time (manual tick); it does not free-run in renders.
+        c.set_editor_property("running", True)
         for k, v in (("visible_in_ray_tracing", True), ("bounds_scale", 2.0), ("cast_shadow", True)):
             try: c.set_editor_property(k, v)
             except Exception: pass

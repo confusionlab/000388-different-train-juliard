@@ -4,7 +4,8 @@
 #   calls need Slate (notifications) and a GPU (texture synthesis, bakes), so the commandlet crashes on them.
 # -Cmd: the commandlet (UnrealEditor-Cmd -run=pythonscript -nullrhi), for quick scripts that only touch assets. -NoGpu: editor with -nullrhi.
 # -Set: environment variables for the script. Logs: T:/unreal/metahuman/logs/<script>.log (engine) and mh.log (our own lines).
-param([Parameter(Position = 0)][string]$Script, [switch]$Cmd, [switch]$NoGpu, [switch]$Detach, [string]$Set = "", [string]$Extra = "")
+# Every run goes through ue_watch.py: -Timeout seconds (default 1800) and a log cap -MaxLogMB (default 200) kill the process tree.
+param([Parameter(Position = 0)][string]$Script, [switch]$Cmd, [switch]$NoGpu, [switch]$Detach, [string]$Set = "", [string]$Extra = "", [int]$Timeout = 1800, [int]$MaxLogMB = 200)
 $ErrorActionPreference = "Stop"
 $here = (Split-Path -Parent $MyInvocation.MyCommand.Path).Replace([char]92, [char]47)
 $cfg = Get-Content "$here/mh_config.json" -Raw | ConvertFrom-Json
@@ -22,8 +23,10 @@ if ($Cmd) {
   if ($NoGpu) { $a += "-nullrhi" }
 }
 if ($Extra) { $a += $Extra }
-$exe = $ue
-if (-not $Cmd -and -not $NoGpu) { $exe = $cfg.python; $a = @("`"$here/../gpu_run.py`"", "`"$($cfg.gpu_lock)`"", "`"$ue`"") + $a }
+$exe = $cfg.python
+$lock = if (-not $Cmd -and -not $NoGpu) { @("--lock", "`"$($cfg.gpu_lock)`"") } else { @() }
+if (Test-Path $log) { Remove-Item $log -Force -ErrorAction SilentlyContinue }
+$a = @("`"$here/ue_watch.py`"", "--log", "`"$log`"", "--timeout", $Timeout, "--max-mb", $MaxLogMB) + $lock + @("--", "`"$ue`"") + $a
 if ($Detach) { Start-Process -FilePath $exe -ArgumentList ($a -join ' ') -WindowStyle Hidden; "detached; log $log"; exit 0 }
 $p = Start-Process -FilePath $exe -ArgumentList ($a -join ' ') -WindowStyle Hidden -PassThru
 $p.WaitForExit()

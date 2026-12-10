@@ -590,8 +590,9 @@ def build_sleeve(side, loop):
     set_corner_uv(ob, np.array(CUV).reshape(-1, 2))
     # groups: goal / shrink by ring
     ring = np.repeat(np.arange(nring), M); sv = s[ring]
-    goal = np.where(ring <= 1, 1.0, np.where(ring == 2, 0.6, 0.08))
-    goal = np.where((sv > 0.55) & (sv < 0.96), 0.03, goal)
+    # round 3: 0.08 / 0.03 -> 0.12 / 0.20 (the string-arm sleeve slid up over the bent elbow and stayed bunched; bl_sleeve_goal.py)
+    goal = np.where(ring <= 1, 1.0, np.where(ring == 2, 0.6, 0.12))
+    goal = np.where((sv > 0.55) & (sv < 0.96), 0.20, goal)
     goal = np.where(ring >= nring - 2, 1.0, goal); goal = np.where(ring == nring - 3, 0.5, goal)
     set_group(ob, "goal", goal)
     set_group(ob, "shrink", smoothstep(0.45, 0.7, sv) * (1 - smoothstep(0.93, 0.98, sv)))

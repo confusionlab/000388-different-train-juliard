@@ -27,7 +27,19 @@ try:
         else:
             a, b = what.split("-"); fr = (int(a), int(b) + 1)
             d = ("stills" + tag) if int(a) == int(b) else f"frames_{cam}{tag}"
-        jobs.append({"name": f"{look}_{cam}_{what}", "sequence": seq, "map": "/Game/DT/Maps/DT_Main", "out": f"{WORK}/renders/{look}/{d}", "frames": fr})
+        job = {"name": f"{look}_{cam}_{what}", "sequence": seq, "map": "/Game/DT/Maps/DT_Main", "out": f"{WORK}/renders/{look}/{d}", "frames": fr}
+        # round 3: MH_STEP (every n-th frame), MH_TEMPORAL (temporal samples), MH_WARMUP, MH_UNLIT=1 (unlit pass, for the skin mask),
+        # MH_OUTROOT (output root instead of <work>/renders), MH_CVARS="k=v,k=v"
+        for env, key in (("MH_STEP", "step"), ("MH_TEMPORAL", "temporal"), ("MH_WARMUP", "warmup")):
+            if os.environ.get(env):
+                job[key] = int(os.environ[env])
+        if os.environ.get("MH_UNLIT") == "1":
+            job["unlit"] = True
+        if os.environ.get("MH_OUTROOT"):
+            job["out"] = f"{os.environ['MH_OUTROOT']}/{look}/{d}"
+        if os.environ.get("MH_CVARS"):
+            job["cvars"] = {kv.split("=")[0]: float(kv.split("=")[1]) for kv in os.environ["MH_CVARS"].split(",")}
+        jobs.append(job)
     q = mh_render.write_queue(jobs, quality, res, spatial=int(os.environ.get("MH_SPP", "128")) if quality == "pathtraced" else None)
     log("QUEUE OK", q, len(jobs))
 except Exception:

@@ -42,7 +42,11 @@ def write_queue(jobs, quality="review", res=(1920, 1080), spatial=None, warmup=6
         if j.get("frames"):
             out.use_custom_playback_range = True
             out.custom_start_frame, out.custom_end_frame = j["frames"]
-        if quality == "pathtraced":
+        if j.get("step"):
+            out.output_frame_step = int(j["step"])
+        if j.get("unlit"):
+            cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPass_Unlit)
+        elif quality == "pathtraced":
             pt = cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPass_PathTracer)
             pt.reference_motion_blur = True
         else:
@@ -53,8 +57,8 @@ def write_queue(jobs, quality="review", res=(1920, 1080), spatial=None, warmup=6
         aa.temporal_sample_count = int(j.get("temporal", TEMPORAL[quality]))
         aa.override_anti_aliasing = False
         aa.render_warm_up_frames = True
-        aa.render_warm_up_count = warmup
-        aa.engine_warm_up_count = warmup
+        aa.render_warm_up_count = int(j.get("warmup", warmup))
+        aa.engine_warm_up_count = int(j.get("warmup", warmup))
         aa.use_camera_cut_for_warm_up = False
         cv = cfg.find_or_add_setting_by_class(unreal.MoviePipelineConsoleVariableSetting)
         for k, v in {**CVARS[quality], **HAIR, **j.get("cvars", {})}.items():

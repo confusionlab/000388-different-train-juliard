@@ -26,7 +26,7 @@ SETTINGS = {
     "g_bodice": dict(quality=10, mass=0.18, air_damping=1.0, tension_stiffness=15, compression_stiffness=15, shear_stiffness=5,
                      bending_stiffness=0.6, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
                      pin_stiffness=1.0, colliders=["c_skin", "c_cello", "c_skirt"], dist=0.0035, self=False),
-    "g_sleeve_l": dict(quality=12, mass=0.06, air_damping=2.0, tension_stiffness=8, compression_stiffness=2, shear_stiffness=2,
+    "g_sleeve_l": dict(quality=12, mass=0.06, air_damping=2.0, tension_stiffness=12, compression_stiffness=2, shear_stiffness=2,   # r3: tension 8 -> 12
                        bending_stiffness=0.25, tension_damping=5, compression_damping=2, shear_damping=2, bending_damping=0.3,
                        pin_stiffness=0.6, colliders=["c_skin", "c_cello", "c_skirt", "c_bodice"], dist=0.003, self=True, shrink=-0.10),
 }
@@ -37,6 +37,11 @@ for kv in A:
         for it in kv[6:].split(","):
             k, v = it.split(":"); cfg[k] = type(cfg.get(k, 1.0))(float(v)) if not isinstance(cfg.get(k), bool) else v == "1"
 
+for kv in A:
+    if kv.startswith("--drop-coll="):               # r3: e.g. --drop-coll=c_cello for the string-arm sleeve: the solved left hand / forearm
+        drop = kv.split("=", 1)[1].split(",")       # reach into the cello's upper bout, the cello then scraped the tulle up the arm
+        cfg["colliders"] = [c for c in cfg["colliders"] if c not in drop]
+print("SIM colliders", cfg["colliders"], flush=True)
 sc = bpy.context.scene
 sc.render.fps = FPS; sc.frame_start = 0; sc.frame_end = END
 sc.use_gravity = True; sc.gravity = (0, 0, -9.81)
@@ -61,8 +66,9 @@ for nm in cfg["colliders"]:
     cs.damping = 0.2
     cs.use_culling = True
 # the cello collides only once the body is seated (it overlaps the standing rest pose)
-cello_c.collision.use = False; cello_c.collision.keyframe_insert("use", frame=T_POSE + 3)
-cello_c.collision.use = True; cello_c.collision.keyframe_insert("use", frame=T_POSE + 4)
+if "c_cello" in cfg["colliders"]:
+    cello_c.collision.use = False; cello_c.collision.keyframe_insert("use", frame=T_POSE + 3)
+    cello_c.collision.use = True; cello_c.collision.keyframe_insert("use", frame=T_POSE + 4)
 
 # ---- cloth
 cm = ob.modifiers.new("Cloth", "CLOTH")
