@@ -553,7 +553,7 @@ violin_left 0.394/0.388/0.355/0.419 -> 0.355/0.385/0.373/0.414.
 Two of the three (violin_right and viola_right) gained at most angles; violin_left's front fell slightly, as his face still reads wider and
 shorter and his brows heavier than the source's.
 
-**Milestone.** Carriage stills (Warm Default / Aisle / Close at frame 200, path traced) are in `renders5_all` (`compare\carriage_r5_all.jpg`).
+**Milestone.** Carriage stills (Warm Default / Aisle / Close at frame 200, path traced) are in `renders\r5_all` (`compare\carriage_r5_all.jpg`).
 Frame 660 and the Lumen windows 170-230 and 600-690 crash in `GeometryCache.dll` (an index assert from the garment caches); 1300-1360 renders.
 The main project was re-ported (`port_main.py --exclude` anim, `_T`, `_D` and `*preDNA*`; 8/8 scene and garment steps OK). violin_left's final
 hair colour came after the port and reaches the main project with the next port.
