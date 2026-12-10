@@ -37,8 +37,17 @@ export const CELLO_LH = {
   // start and target (pull pc x the temporal weights), the temporal terms x 1 / ts; it iterations. th: preferred-thumb weight (1/rad).
   // heelR: heel-clearance search radius (m). Set hf: null for the round-7 behaviour.
   // pcT: the thumb's pull x pc; thH: the thumb's velocity hinge scale (deg; 0.5 before). Measured: docs round 8.
-  hf: { seed: 'table', cit: 14, th: 1.5, K: 12, pc: 1, pcT: 3, ts: 2, it: 10, thH: 0.2 },
+  // start: where the frame solve starts - 'prev' (the previous frame's pose) or 'mean' (round 8 as committed). Jitter fix (after round 8):
+  // the mean of canonical solutions for different states is not a valid pose, so starting there with pc 1 / pcT 3 the solve ended 4 deg
+  // (p95 13) from it, somewhere else every frame: the fingers reversed direction on 15-60 % of frames (cello barre, viola high
+  // positions worst). Warm start + pc 0.25 / pcT 0.75 + full temporal weight (ts 1): r7-level smoothness, the mean still pulls.
+  // alt: also solve from the mean, keep that when its energy < alt x the warm-started one (0 = off).
+  hf: { seed: 'table', cit: 14, th: 1.5, K: 12, pc: 0.25, pcT: 0.75, ts: 1, it: 10, thH: 0.2, start: 'prev', alt: 0.7 },
   forget: 0,                    // round 7 (experimental, off): pull towards history-free targets (solveJoint FORGET; forgetMode posture | canon) - did not make the hand path-independent, see docs
+  // round 9: the cello thumb's per-joint speed (deg per frame): 8, and at most 9 while it travels into / out of thumb position (was 12,
+  // growing to 40 with the change of the thumb-position weight: the thumb swung 35-43 deg in single frames at 6.0, 9.8, 28 and 32 s;
+  // four windows: thumb pop frames 20 -> 3, stops unchanged)
+  thumbVLim: 8, tpThumbLim: 9,
   thumbPhi: 12,                 // deg: around the neck from the back centre towards the treble side
   thumbAtFinger: 1.6,           // thumb opposite this finger's place (between 1 and 2, nearer 2)
   vibHand: 1.6,                 // hand travel / stop travel in vibrato
@@ -155,13 +164,43 @@ export class LeftHand {
     // round 8: a heel point deep inside the body (> 30 mm from every surface point) was dropped (nearest() -> null), so a hand seeded
     // inside the upper bout had no way out (canonical solves stuck at the cello barre 48-50 s); hf.heelR widens the search
     const HR = this.hfCfg()?.heelR ?? 0.03;
-    const add = (w) => { const q = m3.tmulv(T.R, v3.sub(w, T.p)); const r = cloud.nearest(q, HR); if (r) ds.push(r.d); };
+    // round 9 (style.heelDeep, m): a point with no surface point within HR that lies inside the cloud's box is looked up again within
+    // heelDeep and counted if it is inside (signed distance < 0) - the hand no longer counts as clear when it is deep in the upper bout
+    const HD = this.style.heelDeep ?? 0;
+    if (HD > HR && !cloud._bb) { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const p of cloud.P) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); } cloud._bb = { lo, hi }; }
+    const inBB = (q) => q[0] > cloud._bb.lo[0] && q[0] < cloud._bb.hi[0] && q[1] > cloud._bb.lo[1] && q[1] < cloud._bb.hi[1] && q[2] > cloud._bb.lo[2] && q[2] < cloud._bb.hi[2];
+    const add = (w) => { const q = m3.tmulv(T.R, v3.sub(w, T.p)); let r = cloud.nearest(q, HR); if (!r && HD > HR && inBB(q)) { r = cloud.nearest(q, HD); if (r && r.d > 0) r = null; } if (r) ds.push(r.d); };
     for (const q of this.heelPts.hand) add(v3.add(handW.p, m3.mulv(handW.R, q)));
     for (const q of this.heelPts.fore) add(v3.add(sol.E, m3.mulv(sol.Rl, q)));
     if (!ds.length) return 0.03;
     if (process.env.HEELDBG) { const nh = this.heelPts.hand.length; const mh = Math.min(...ds.slice(0, nh)), mf = Math.min(...ds.slice(nh)); this._heelDbg = [+(mh * 1000).toFixed(1), +(mf * 1000).toFixed(1)]; }
     const mn = Math.min(...ds); let a = 0; for (const d of ds) a += Math.exp(-(d - mn) / 0.002);
     return mn - 0.002 * Math.log(a);
+  }
+  // round 9 (cello, style.heelTop): the heel / palm / wrist skin in front of the instrument's TOP PLATE - per skin point its depth below
+  // the plate's height field (IF z of the body's upward-facing surface points on a 5 mm grid, bilinear; + clearance), one residual per
+  // point. The nearest-point clearance above measured a heel deep in the upper bout against the rib (its normal sideways, blocked by
+  // the stops), so at the barred fifths (48-53 s) the solve stayed with the heel 18 mm inside and the wrist bent back 40-46 deg.
+  heelTopVec(T, handW, sol, cloud, clear) {
+    if (!this._topHF) {
+      const c = 0.005, G = new Map();
+      for (let i = 0; i < cloud.P.length; i++) { const p = cloud.P[i], n = cloud.N[i]; if (n[2] < 0.35) continue; const k = `${Math.floor(p[0] / c)},${Math.floor(p[1] / c)}`; if (!(G.get(k) >= p[2])) G.set(k, p[2]); }
+      // one ring of dilation (cells without a point inside the outline)
+      const D = new Map(G);
+      for (const k of G.keys()) { const [i, j] = k.split(',').map(Number); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const kk = `${i + a},${j + b}`; if (!D.has(kk)) { const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, y]) => G.get(`${i + a + x},${j + b + y}`)).filter((v) => v !== undefined); if (nb.length >= 3) D.set(kk, nb.reduce((s, v) => s + v, 0) / nb.length); } } }
+      this._topHF = { c, G: D };
+    }
+    const { c, G } = this._topHF;
+    const top = (x, y) => {
+      const fx = x / c - 0.5, fy = y / c - 0.5, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, w = fy - j;
+      const z = [G.get(`${i},${j}`), G.get(`${i + 1},${j}`), G.get(`${i},${j + 1}`), G.get(`${i + 1},${j + 1}`)];
+      if (z.some((v) => v === undefined)) return null;
+      return (z[0] * (1 - u) + z[1] * u) * (1 - w) + (z[2] * (1 - u) + z[3] * u) * w;
+    };
+    const out = [], one = (w) => { const q = m3.tmulv(T.R, v3.sub(w, T.p)), z = top(q[0], q[1]); out.push(z !== null && q[2] > z - 0.06 ? Math.max(0, z + clear - q[2]) : 0); };
+    for (let i = 0; i < this.heelPts.hand.length; i += 2) one(v3.add(handW.p, m3.mulv(handW.R, this.heelPts.hand[i])));
+    for (let i = 0; i < this.heelPts.fore.length; i += 2) one(v3.add(sol.E, m3.mulv(sol.Rl, this.heelPts.fore[i])));
+    return out;
   }
 
   // deepest penetration (m) of the palm / web skin (the hand and metacarpal vertices) into the fingerboard's slab (round 5: up
@@ -987,7 +1026,7 @@ export class LeftHand {
     // stay), history-free targets for the weakly pinned directions (elbow swivel from the technique frame, finger postures incl.
     // abduction, the thumb's preferred posture) - see docs/MUSICIAN.md round 8
     const HFS = this.hfCfg(), HF = this._hfBuilding ? null : HFS;     // HFS: the static (history-free) terms, also in the table build
-    const TW = CANON || (HF?.noT && HF.seed === "table" && this._hfTab && !this._settle) ? 0 : 1;     // round 8: the canonical solve (and with hf.noT the frame solve) has exactly no temporal terms (history-free)
+    let TW = CANON || (HF?.noT && HF.seed === "table" && this._hfTab && !this._settle) ? 0 : 1;     // round 8: the canonical solve (and with hf.noT the frame solve) has exactly no temporal terms (history-free)
     const TS = HF?.ts ?? 1;
     const PROX_P = (+(process.env.LH_PROXP ?? 30)) * DEG * ST * TS, PROX_L = (+(process.env.LH_PROXL ?? 20)) * DEG * ST * TS;
     // round 7 (coordinator / [speed]: the left hand was path-dependent - 1 of 64 two-second windows matched the whole take within
@@ -1009,24 +1048,45 @@ export class LeftHand {
       const Cs = this.solveJoint(L, T, ctx, { ...P, canon: true, seedX: this.hfSeed(L, LF, ctx) });
       if (process.env.LH_CDBG) console.error('CANON ' + JSON.stringify({ x6: Cs.x6, th: Cs.th, tt: Cs.tt, e: Cs.e, it: Cs.it, R: Cs.R }));
       const v = [...Cs.x6, ...Cs.th.flat(), ...Cs.tt], K = HF.K ?? 1;
+      this._dbg9 = process.env['LH_DUMP9'] ? { cs: v, e: Cs.e } : null;     // debug (round 9): canonical / mean / output per frame -> LH_DUMP9 (jsonl)
       // each entry keeps the state it was solved for: a finger's mean only takes entries where that finger had nearly the same down /
       // stop (so it drops and lifts with the brain, not K/3 frames late), the frame / thumb entries with the same thumb-position weight
       const ent = { v, d: LF.map((f) => f.down), q: LF.map((f) => f.string * 100 + f.semis), tw: thumbT.w || 0 };
       this._hfBuf = [ent, ...(this._hfBuf || [])].slice(0, K);
       const B = this._hfBuf, gd = HF.gateD ?? 0.12, gq = HF.gateQ ?? 0.6, gt = HF.gateT ?? 0.1;
-      const mean = (j0, j1, ok) => { let W = 0; const out = new Array(j1 - j0).fill(0); B.forEach((e, i) => { if (i && !ok(e)) return; const w = K - i; W += w; for (let j = j0; j < j1; j++) out[j - j0] += w * e.v[j]; }); return out.map((x) => x / W); };
-      const okT = HF.gate ? (e) => Math.abs(e.tw - ent.tw) <= gt : () => true;
-      const m = [...mean(0, 7, okT)];
-      for (let k = 0; k < 4; k++) m.push(...mean(7 + 4 * k, 11 + 4 * k, HF.gate ? (e) => okT(e) && Math.abs(e.d[k] - ent.d[k]) <= gd && Math.abs(e.q[k] - ent.q[k]) <= gq : okT));
-      m.push(...mean(23, 28, okT));
+      // round 9: hf.soft = { d, q, t } soft gates (Gaussian weights on the difference of down / stop / thumb-position weight, instead of
+      // the hard thresholds of hf.gate); hf.lin (0..1): the entries' weighted linear trend evaluated at this frame instead of their mean
+      // (a mean of the last 12 lags ~3.7 frames behind a moving hand; the trend does not lag for steady motion)
+      const SG = HF.soft, LIN = HF.lin ?? 0;
+      const mean = (j0, j1, ok, gw) => {
+        const g = B.map((e, i) => { if (i && ok && !ok(e)) return 0; return (K - i) * (gw && i ? gw(e) : 1); });
+        let S0 = 0, S1 = 0, S2 = 0; g.forEach((w, i) => { S0 += w; S1 -= w * i; S2 += w * i * i; });
+        const den = S0 * S2 - S1 * S1, a = g.map((w, i) => (1 - LIN) * w / S0 + (LIN && den > 1e-9 * S0 * S0 ? LIN * w * (S2 + S1 * i) / den : LIN * w / S0));
+        const out = new Array(j1 - j0).fill(0); B.forEach((e, i) => { if (!a[i]) return; for (let j = j0; j < j1; j++) out[j - j0] += a[i] * e.v[j]; }); return out;
+      };
+      const okT = HF.gate ? (e) => Math.abs(e.tw - ent.tw) <= gt : null;
+      const gwT = SG ? (e) => Math.exp(-(((e.tw - ent.tw) / (SG.t ?? 0.1)) ** 2)) : null;
+      const m = [...mean(0, 7, okT, gwT)];
+      for (let k = 0; k < 4; k++) m.push(...mean(7 + 4 * k, 11 + 4 * k, HF.gate ? (e) => okT(e) && Math.abs(e.d[k] - ent.d[k]) <= gd && Math.abs(e.q[k] - ent.q[k]) <= gq : okT,
+        SG ? (e) => gwT(e) * Math.exp(-(((e.d[k] - ent.d[k]) / (SG.d ?? 0.15)) ** 2) - (((e.q[k] - ent.q[k]) / (SG.q ?? 0.5)) ** 2)) : null));
+      m.push(...mean(23, 28, okT, gwT));
       C = { x6: m.slice(0, 7), th: [0, 1, 2, 3].map((k) => m.slice(7 + 4 * k, 11 + 4 * k)), tt: m.slice(23, 28), mean: m };
       FORGET = HF.pc ?? 1;
       // per group (hf.pcF frame + swivel, pcP pressing fingers, pcL lifted fingers, pcT thumb; default pc): the stops pin the frame and the
       // pressing fingers, so they are pulled less; the free directions (lifted fingers, thumb) more
       PCG = { F: HF.pcF ?? FORGET, P: HF.pcP ?? FORGET, L: HF.pcL ?? FORGET, T: HF.pcT ?? FORGET };
     }
+    // round 9 (hf.anc = { F, P, L, T }): the canonical solve is anchored to its own seed (the table's, a continuous function of the state),
+    // with these multiples of the pull scales above (frame + swivel, pressing fingers, lifted fingers, thumb) - so neighbouring states
+    // land in the same minimum and the canonical solution stops jumping 10-50 deg from frame to frame (round 8: the mean of the last K
+    // then lagged and the frame solve chased it: jitter, crossed lifted fingers at 7th-position entries)
+    if (CANON && P.seedX && HFS?.anc && !this._hfBuilding) {
+      const s0 = P.seedX, A = HFS.anc;
+      C = { x6: s0.slice(0, 7), th: [0, 1, 2, 3].map((k) => this.fingers[k].clampP(s0.slice(7 + 4 * k, 11 + 4 * k))), tt: this.thumb.clampP(s0.slice(23, 28)), anchor: true };
+      PCG = { F: A.F ?? 0, P: A.P ?? 0, L: A.L ?? 0, T: A.T ?? 0 };
+    }
     this._canon = C;
-    if (C && !C.mean && process.env.LH_CDBG) console.error("CANON " + JSON.stringify({ x6: C.x6.map((v) => +v.toFixed(4)), th: C.th.map((a) => a.map((v) => +v.toFixed(3))), tt: C.tt.map((v) => +v.toFixed(3)), e: +C.e.toFixed(3) }));
+    if (C && !C.mean && !C.anchor && process.env.LH_CDBG) console.error("CANON " + JSON.stringify({ x6: C.x6.map((v) => +v.toFixed(4)), th: C.th.map((a) => a.map((v) => +v.toFixed(3))), tt: C.tt.map((v) => +v.toFixed(3)), e: +C.e.toFixed(3) }));
     const sty = LF.map((fs, k) => this._styleTarget(k, fs, targets[k], T, base));
     this._sty = sty;
     const hov = this.fingers.map((ch) => ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 }));
@@ -1091,6 +1151,7 @@ export class LeftHand {
       // reached -51 deg deviation with the knuckles low beside the board)
       r.push(hinge(w.dev, (+(process.env.LH_DEVMAX ?? 15)) * DEG, 2 * DEG), hinge(w.flex, (+(process.env.LH_FLEXMAX ?? st.flexMax ?? 45)) * DEG, 2 * DEG));
       if (ctx.bodyCloud && st.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = st.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || st.heelSd || 0.0005) : 0); }
+      if (ctx.bodyCloud && st.heelTop) for (const p of this.heelTopVec(T, handW, sol, ctx.bodyCloud, st.heelTop.clear)) r.push(p / st.heelTop.sd);
       r.push(...x6.slice(0, 3).map((v) => v / regK), ...x6.slice(3, 6).map((v) => v / regR));
       r.push(...x6.slice(0, 3).map((v, i) => TW * (v - this.prevX[i]) / (0.004 * ST * TS)), ...x6.slice(3, 6).map((v, i) => TW * (v - this.prevX[i + 3]) / (4 * DEG * ST * TS)));
       r.push(Math.sqrt(ctx.poleWeight ?? 1.2) * x6[6] / (40 * DEG), TW * (x6[6] - phi0) / ((+(process.env.LH_PHIPROX ?? 6)) * DEG * ST * TS));
@@ -1146,14 +1207,19 @@ export class LeftHand {
     // the thumb's place on the spec's neck section can lie inside the BUILT neck (viola: ~8 mm): moved out along the neck normal
     // onto the real surface (smooth SDF of the built mesh)
     const thTarget = (() => { if (!this.instCloud || tw > 0.05 || process.env.LH_THPROJ === "0") return thumbT.target; const q = m3.tmulv(T.R, v3.sub(thumbT.target, T.p)), d = this.instCloud.sdf(q, 0.012); return d !== null && d < 0 ? v3.madd(thumbT.target, thumbT.n, -d) : thumbT.target; })();
+    // round 9 (cello thumb into / out of thumb position, hf.tpPath / hf.tpPlace): a planned path - mid-way (sin(pi tpw)) the thumb follows
+    // the seed's joint-space blend of its neck and thumb-position postures (the canonical solve's anchor, then the mean) x (1 + tpPath),
+    // and its place target (an arc round the board's edge that it reached by flipping between branches: 35-40 deg pops) counts
+    // x (1 - tpPlace)
+    const tpS = tw > 0 && tw < 1 ? Math.sin(Math.PI * tw) : 0, TPB = 1 + (HFS?.tpPath ?? 0) * tpS, TPP = 1 - (HFS?.tpPlace ?? 0) * tpS;
     const thumbEval = (fc, th) => {
       const ch = this.thumb, fk = ch.fk(fc.handW, th);
       const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
       // round 7: from 5th position up the thumb's place (0.5 mm scale) gives way to its resting contact on the built surface (below):
       // the viola's place lies 7-12 mm off what the hand can reach there, and pulling to it pressed the thumb 4 mm into the neck
-      const r = v3.sub(sp, thTarget).map((v) => v * lerp(st.thumbW ?? 2000, st.thumbHighSoft ?? 2000, thHigh) * ab('thumb'));
+      const r = v3.sub(sp, thTarget).map((v) => v * lerp(st.thumbW ?? 2000, st.thumbHighSoft ?? 2000, thHigh) * ab('thumb') * TPP);
       r.push(tw > 0 && thumbT.es ? v3.dot(ch.axis3(fk[2]), thumbT.es) * 3 * tw : 0);
-      for (let j = 0; j < 5; j++) r.push((th[j] - thPref[j]) * Math.max(st.thumbPrefW ?? 0.08, FP * 0.05 / (3 * DEG), HFS?.th ?? 0), C ? (th[j] - C.tt[j]) * (PCG ? PCG.T : FORGET) * 0.05 / (3 * DEG) : 0, TW * (th[j] - prevT[j]) / (3 * DEG * (HF ? ST * TS : 1)) * 0.05, TW * hinge(th[j] - prevT[j], thLim * ST, (HFS?.thH ?? 0.5) * DEG));
+      for (let j = 0; j < 5; j++) r.push((th[j] - thPref[j]) * Math.max(st.thumbPrefW ?? 0.08, FP * 0.05 / (3 * DEG), HFS?.th ?? 0), C ? (th[j] - C.tt[j]) * (PCG ? PCG.T : FORGET) * TPB * 0.05 / (3 * DEG) : 0, TW * (th[j] - prevT[j]) / (3 * DEG * (HF ? ST * TS : 1)) * 0.05, TW * hinge(th[j] - prevT[j], thLim * ST, (HFS?.thH ?? 0.5) * DEG));
       r.push(this._boardPen(T, ch.skinPoints(fk)) / 0.0015);
       r.push(tw > 0.05 ? this._edgeHookT(T, fk, ch) * tw / 0.0015 : 0);
       // high positions (violin / viola, user feedback): the thumb's side RESTS against the instrument at the neck heel / body
@@ -1183,12 +1249,18 @@ export class LeftHand {
     const phiHF = HFS?.phi ? phiBase : null;
     const phiArm = PHI_ARM > 0 ? phiBase : null;
     // round 8 (hf.seed = "canon"): the solve starts from the canonical solution of this frame (history-free) instead of the previous frame
-    if (HF?.seed === 'table' && !CANON && C?.mean) x = C.mean.slice();
+    if (HF?.seed === 'table' && !CANON && C?.mean && (HF.start ?? 'mean') === 'mean') x = C.mean.slice();
+    // round 9 (hf.start 'pred'): the previous frame's pose moved by the change of the target (mean / trend) since the previous frame
+    else if (HF?.seed === 'table' && !CANON && C?.mean && HF.start === 'pred' && this._prevMean && this._prevMean.length === C.mean.length) x = x.map((v, i) => v + C.mean[i] - this._prevMean[i]);
     else if (HF?.seed === "canon" && !CANON) { const Cs = this.solveJoint(L, T, ctx, { ...P, canon: true }); if (process.env.LH_CDBG) console.error("CANON " + JSON.stringify({ x6: Cs.x6, th: Cs.th, tt: Cs.tt, e: Cs.e, it: Cs.it })); this._canonS = Cs; x = [...Cs.x6, ...Cs.th.flat(), ...Cs.tt]; }
+    if (!CANON && C?.mean) this._prevMean = C.mean.slice();
     x = (() => { const s = split(x); return [...s.x6, ...s.th.flat(), ...s.tt]; })();
-    let E = evalAll(x, false), r = flat(E), e = ssq(r), lam = 1e-3;
-    const nX = x.length, m = r.length;
     const iters = CANON ? +(process.env.LH_CIT ?? HF?.cit ?? st.canonIt ?? 14) : (HF?.seed === 'canon' || (HF?.seed === 'table' && this._hfTab)) && HF.it !== undefined ? HF.it : +(process.env.LH_JIT ?? st.jit ?? 8);
+    const nX = x.length;
+    // Levenberg-Marquardt from a start x (also run a second time from the canonical mean, see hf.alt below)
+    const lmSolve = (x) => {
+    let E = evalAll(x, false), r = flat(E), e = ssq(r), lam = 1e-3;
+    const m = r.length;
     let nIt = 0;
     for (let it = 0; it < iters; it++) {
       nIt++;
@@ -1238,7 +1310,36 @@ export class LeftHand {
       }
       if (!ok) break;
     }
+    return { x, E, e, nIt, lam };
+    };
+    let { E, e, nIt, lam } = (() => { const R = lmSolve(x); x = R.x; return R; })();
+    // jitter fix (after round 8): with the warm start (hf.start 'prev') the solve can stay in a poor minimum the weak pull cannot leave
+    // (cello 34-37 s: energy 170-260, wrist bent back 46-51 deg, oscillating). So it is also solved from the canonical mean and that
+    // result taken when its STATIC energy (no temporal terms, no pull to the mean: those would favour whichever branch the mean is in)
+    // is clearly lower (< hf.alt x): the margin keeps it from flipping between near-equal minima (the jitter).
+    if (HF?.seed === 'table' && !CANON && C?.mean && HF.start === 'prev' && (HF.alt ?? 0) > 0) {
+      const R2 = lmSolve((() => { const sp = split(C.mean); return [...sp.x6, ...sp.th.flat(), ...sp.tt]; })());
+      const eStatic = (xx) => { const tw0 = TW, c0 = C; TW = 0; C = null; const v = ssq(flat(evalAll(xx, false))); TW = tw0; C = c0; return v; };
+      if (eStatic(R2.x) < HF.alt * eStatic(x)) { x = R2.x; E = R2.E; e = R2.e; lam = R2.lam; this._hfAlt = (this._hfAlt || 0) + 1; }
+      nIt += R2.nIt;
+    }
     if (CANON) { const sp = split(x); const R = process.env.LH_CDBG ? { fr: E.fc.r.map((v, i) => [i, +v.toFixed(1)]).filter((q) => Math.abs(q[1]) > 2), F: E.F.map((f) => f.r.map((v, i) => [i, +v.toFixed(1)]).filter((q) => Math.abs(q[1]) > 2)), P: E.Pp.map((p) => +ssq(p).toFixed(1)), Th: E.Th.r.map((v, i) => [i, +v.toFixed(1)]).filter((q) => Math.abs(q[1]) > 2) } : null; return { x6: sp.x6, th: sp.th, tt: sp.tt, e, it: nIt, R }; }
+    // round 9 (hf.ema = { a, aP }): the solved pose blended towards the previous frame's by a (frame, swivel, lifted fingers, thumb) / aP
+    // (pressing fingers), not for a finger dropping onto / lifting off the string this frame. Started from the history-free target the
+    // solve ends a few degrees off it on alternating sides (jitter, median 4-13 deg frame-to-frame change of velocity); the blend takes
+    // that out, and its memory decays as a^n (0.5^30 ~ 1e-9 after a second), so windows still match whole takes.
+    if (!CANON && HF?.ema && this.prevX && Number.isFinite(this.prevPhi)) {
+      const EM = HF.ema, xp = [...this.prevX.slice(0, 6), this.prevPhi, ...prevF.flat(), ...prevT];
+      // aF: the frame (x6, swivel; blending it moved the pressing pads 0.5-3.8 mm off their stops), d (deg): the blend fades out for
+      // larger changes (exp(-(change / d)^2)) so shifts and drops pass unfiltered (a lagging lifted finger crossed the dropping one)
+      const xe = x.map((v, i) => {
+        let a = i < 7 ? (EM.aF ?? 0) : EM.a ?? 0.5;
+        if (i >= 7 && i < 23) { const k = (i - 7) >> 2; a = drop[k] ? 0 : targets[k].down > 0.45 ? (EM.aP ?? a) : a; }
+        if (EM.d && i >= 7) a *= Math.exp(-(((xp[i] - v) / (EM.d * DEG)) ** 2));
+        return v + a * (xp[i] - v);
+      });
+      const sp = split(xe); x = [...sp.x6, ...sp.th.flat(), ...sp.tt];
+    }
     // the committed pose (the arm solved finely)
     E = evalAll(x, true);
     const sol = E.fc.sol, handW = E.fc.handW;
@@ -1271,6 +1372,7 @@ export class LeftHand {
     this.prevDown = LF.map((f) => f.down);
     this._prevTw = tw;
     this._jstat = { it: nIt, e };
+    if (process.env['LH_DUMP9'] && this._dbg9) process.getBuiltinModule('node:fs').appendFileSync(process.env['LH_DUMP9'], JSON.stringify({ ...this._dbg9, mean: C?.mean, out: [...E.x6, ...E.th.flat(), ...E.tt], eo: e, ito: nIt }) + '\n');
     if (process.env.LH_JDBG) {
       const blk = (a) => +ssq(a).toFixed(2);
       console.error(JSON.stringify({ x6: E.x6.map((v, i) => +(i < 3 ? v * 1000 : v / DEG).toFixed(1)), wr: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG].map((v) => +v.toFixed(0)), fing: E.th.map((th, k) => { const a = this.fingers[k].anat(th); return [targets[k].down.toFixed(2), +(v3.dist(E.F[k].sp, targets[k].target) * 1000).toFixed(2), +a.mcpFlex.toFixed(0), +a.mcpAbd.toFixed(0), +a.pipFlex.toFixed(0), +a.dipFlex.toFixed(0), LF[k].string.toFixed(2), LF[k].semis.toFixed(2)]; }), it: nIt, e: +e.toFixed(2), lam, frame: blk(E.fc.r), fr: E.fc.r.map((v) => +v.toFixed(2)), F: E.F.map((f) => blk(f.r)), Fr: E.F.map((f) => f.r.map((v) => +v.toFixed(1))), P: E.Pp.map(blk), Th: blk(E.Th.r), Thr: E.Th.r.map((v) => +v.toFixed(1)) }));

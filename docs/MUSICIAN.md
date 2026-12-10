@@ -1789,6 +1789,91 @@ field from the focal length and the 20.25 mm filmback), never shorter than the c
 (violin_right 255-315): boom x1.97 (p50). Lab m11a / m11 (lab project, review, 960x540): the whole hand with the lifted fingers in frame;
 strips `look\ue_ba_<player>_LeftHand.jpg` (m10 vs m11a).
 
+### Round 9: smooth again (the jitter fix), the cello thumb speed, and why history-free + smooth is not reached yet
+
+Two sessions worked on `lefthand.js` this round: the jitter session (`T:\unreal\musician\motion\work\jitter`, bake `musicians_r11k`; the user had
+reported "the whole fingering jitters massively, even with vibrato off") and motion round 9 (`work\dev9`, bake `musicians_r12`). The working
+default is the jitter session's; round 9 adds the cello thumb speed and several opt-in switches.
+
+**The round-8 jitter (measured).** A jitter metric was added to the acceptance (jitter session's `work\jitter\jitter.mjs`: per left-hand bone
+the frame-to-frame change of the local angular velocity, deg/frame², and the share of frames where it reverses; gate: fingers' acc p50 <= ~0.45,
+reversals <= ~9 %). Round 8 failed it on every take (acc p50 0.60-0.92, reversals 17-20 %; round 7 0.17-0.37 / 5-8 %). Cause: the 12-frame mean
+of the per-frame canonical solutions is smooth, but it is not a pose that satisfies the constraints; each 10-iteration frame solve from it ends
+3.8 deg (p95 13) away, somewhere else every frame. The per-frame canonical solutions themselves jump 10-50 deg between neighbouring minima
+(dump `LH_DUMP9`, `dev9\scripts\dj.mjs`). The same mechanism produced round 8's regressions: one crossed lifted frame per violin take
+(middle / ring at the 7th-position landing, 8.97 s, while the solve chased the lagging mean), the extra pops and the violin stop p95 0.20 mm.
+
+**The default (jitter session): warm start + a second solve from the mean.** `hf.start 'prev'` (the previous frame's pose), weak pulls to
+the mean (`pc` 0.25, `pcT` 0.75), full temporal weights (`ts` 1), and `hf.alt` 0.7: the frame is also solved from the canonical mean
+(`lmSolve`), and that result is taken when its STATIC energy (no temporal terms, no pull) is below 0.7 x the warm-started one's.
+
+**Round 9: the cello thumb.** The thumb's per-joint limit was 12 deg/frame, growing by 300 x the change of the thumb-position weight up to
+40 (`thLim`), so it swung 35-43 deg in single frames at 6.0, 9.8, 28 and 32 s. Now `CELLO_LH.thumbVLim` 8, `tpThumbLim` 9 (deg/frame per
+joint; the combined bone rotation stays under the 15 deg pop threshold): four transition windows 20 -> 3 thumb pop frames, stops unchanged.
+A planned joint-space path (`hf.tpPath` / `hf.tpPlace`: the thumb pulled to the seed table's blend of its neck and thumb-position postures,
+its place target weakened mid-way) and a longer anticipation (`TP_ANT` 0.45) did not help: the brain's move into thumb position at 6 s is a
+6 -> 14 shift with slide 0 -> 1 in six frames. Lab quick round `T:\unreal\musician\renders\q_r9_cello_tp\` (5.6-6.6 s): the LeftHand camera
+loses the hand once it is down in thumb position (f17-22) - a camera target issue for hl_cams.
+
+**Results, whole takes** (`musicians_r12` = default + cello thumb; round 8 `musicians_r11`, round 7 `musicians_r10f`, jitter session alone
+`musicians_r11k`):
+
+| metric | violin_right | violin_left | viola_right | cello |
+|---|---|---|---|---|
+| stop error sounding mean / p95 / max (mm), r12 | 0.03 / 0.10 / 1.7 | 0.03 / 0.11 / 2.4 | 0.02 / 0.09 / 0.5 | 0.03 / 0.12 / 1.8 |
+| (r8 / r7 p95) | (0.22 / 0.11) | (0.20 / 0.12) | (0.34 / 0.41) | (0.16 / 0.15) |
+| crossed frames r12 (r8 / r7) | 0 (1 / 0) | 0 (1 / 0) | 0 (0 / 0) | 0 (0 / 0) |
+| left pop frames r12 (r11k / r8 / r7) | 2 (2 / 8 / 5) | 2 (2 / 8 / 4) | 5 (5 / 27 / 9) | 7 (23 / 42 / 22) |
+| jitter: fingers acc p50 / reversals, r12 (r8 / r7) | 0.22 / 6.0 % (0.76 / 17 %; 0.23 / 6.0 %) | 0.24 / 5.8 % (0.92 / 20 %; 0.23 / 5.7 %) | 0.20 / 5.0 % (0.70 / 18 %; 0.17 / 5.0 %) | 0.41 / 8.8 % (0.60 / 17 %; 0.37 / 7.7 %) |
+| thumb to the built instrument from 5th position, mean (mm) | -1.3 (r8 -2.3) | -1.5 (-2.1) | +0.2 (-3.5) | - |
+| high positions: knuckles above / beyond edge (mm); lifted / pressing PIP (deg) | 28 / 48; 74 / 84 | 29 / 46; 71 / 86 | 11 / 45; 58 / 86 | - |
+| left wrist flexion mean / p95 (deg) | 11.7 / 19 | 13.2 / 22 | 16.6 / 28 | 11.1 / 45 (r11k 6.8 / 14) |
+
+Pizz: pizz_violin / pizz_cello stops <= 0.03 mm, 0 pops, 0 crossed. The violin pops left (11.9 s, all three violins) are a 7-semitone
+downward shift in three frames with the pinky landing at its end (brain timing).
+
+**Not reached: history-freedom.** With the warm start the hand depends on the take's history again: window_check (2 s windows after 1 s
+warm-up) 4 / 0 / 1 / 3 exact of 15 / 17 / 17 / 17 windows (cello / violin_right / violin_left / viola_right; median worst 13-25 deg; round 8:
+52 of 66 within 1 deg). Round 9 tried to keep the history-free start and remove the jitter instead (all opt-in, default off):
+* `hf.anc` {F, P, L, T}: the canonical solve anchored to its table seed - canonical jumps 16 -> 11 deg mean, jitter unchanged;
+* `hf.soft` {d, q, t} (Gaussian gates on down / stop / thumb-position weight) and `hf.lin` (the entries' weighted linear trend at this
+  frame instead of their mean: no lag for steady motion);
+* group pulls pcF / pcP / pcL / pcT up to 12 / 6 / 20 / 30, `hf.ema` {aF, a, aP, d} (a light blend of the solved pose towards the previous
+  frame, memory a^n), `hf.start 'pred'` (previous pose moved by the change of the target).
+Measured on windows (vr 255-315, va 250-300, cello barre 1490-1540) plus pair tests on six hard windows: start 'mean' + anchor + soft + trend
++ strong pulls keeps the pair differences <= 0.4 deg (history-free) with 0 pops / 0 crossed on the violin / viola windows and the viola stops
+p95 0.03 mm, but the jitter gate fails: reversals 12-19 %, cello barre acc p50 1.2-1.6. Any warm start ('prev', 'pred', even with pulls of
+6 / 10) brings the history back (7-21 deg on the same windows). Blending the frame towards the previous frame moved the pressing pads
+0.5-3.8 mm off their stops. So smooth and path-independent are, with this formulation, a trade-off; the user decides (asked by the jitter
+session). What would remove it: canonical solutions that do not jump (one solution per state - fewer free directions in the thumb and the
+hand frame), or a centred target (frames ahead).
+
+**Cello barred fifths (48-55 s).** In `musicians_r11k` the wrist was straight (6.8 / 14 deg), in `musicians_r12` it is bent back again
+(49-60 deg over 1449-1655): the only change before 48 s was the thumb speed, so the straight barre was history luck. The bent branch is where
+the objective settles with the barre: the heel of the hand sits 18 mm inside the upper bout (nearest-point clearance, at 125 of the frame's
+energy 202) and the hand frame is 29 mm / 31 deg off the technique frame, while the seed table's 4th-position cells are near it (10 mm / 14 deg).
+Tried on whole takes and windows, none fixes it: the nearest-point query extended deeper (`style.heelDeep`; the heel was within 30 mm, so the
+old query was not blind here), a clearance against the top plate's height field (`style.heelTop` {clear, sd}, `heelTopVec`; window wrist
+26 -> 13-15 deg mean with the history-free start, no change with the default), a firmer rotation prior (`regR` 8), the swivel prior for
+the cello (`phiArm` 8-15: elbow 2-4 cm higher, wrist worse), the anchor. Round 7's straight barre had the elbow out at shoulder height and the
+forearm level (`dev9\look\barre_cmp.jpg`); the hold needs an explicit cello elbow / forearm target, not a clearance.
+
+**7th position (not changed).** Stronger open lifted fingers (`highOpen.w` 2, clear 22 mm) and the knuckles further over the board
+(`highHand.out` 25-32 mm, `highPole`) moved the knuckles 52 -> 40-44 mm out but flipped the warm-started solve into a bent wrist (25-29 deg)
+in one window or another; left at round 7 / 8 values.
+
+Work dir `T:\unreal\musician\motion\work\dev9`: `full.sh` (whole takes of the working tree), `win.sh` / `var.sh` (windows with an hf variant,
+dumps, jitter gate), `pair.sh` / `rep.sh` (history pairs), `scripts\summ.mjs`, `jg.sh` (jitter gate), `dj.mjs` (canonical / mean / output
+jumps from `LH_DUMP9`), `st.mjs` (brain state per frame), `mont.py`; results `*.txt`, strips `look\ba_{vr,ce_tp,va}.jpg`, `barre_cmp.jpg`.
+
+### Open problems (after round 9)
+
+* Smooth vs history-free (above): default smooth, windows no longer replicate whole takes (judge fixes on whole takes again).
+* Cello barred fifths: wrist bent back 49-60 deg in `musicians_r12` (history-dependent; needs an elbow / forearm target).
+* Cello thumb into thumb position at 6 s still 2-3 pop frames (the brain's 6-frame move).
+* 7th position: ring / pinky lifted PIP 71-74 deg, knuckles 45-48 mm beyond the edge (unchanged).
+* Lab LeftHand camera loses the cello hand in thumb position.
+
 ### Open problems (after round 8)
 
 * History: 14 of 66 windows still differ by 2-59 deg (above). The fully history-free variant (`hf.noT`) is exact but its causal mean lags
