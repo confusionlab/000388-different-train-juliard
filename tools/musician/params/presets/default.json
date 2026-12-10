@@ -1,0 +1,7 @@
+{
+ "version": 1,
+ "name": "default",
+ "note": "No overrides: the engine's code constants as they are (bake.mjs without --params gives the same bytes). Read-only in the studio; tuned sets are other presets in this folder.",
+ "global": { "values": {}, "layers": {}, "env": {} },
+ "players": {}
+}

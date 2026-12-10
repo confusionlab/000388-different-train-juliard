@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-if (isMainThread) {
+if (isMainThread || !workerData?.__metricsPipe) {     // (the role flag: the module can also be imported inside another worker, e.g. the fingering studio's solver)
   // nothing at import: start() below
 } else {
   const { Rig } = await import('../../../src/musician/motion/rig.js');
@@ -38,7 +38,7 @@ if (isMainThread) {
 
 export async function start({ rigPath, kind, skinPath, ptsPath }) {
   const { Metrics } = await import('../../../src/musician/motion/metrics.js');
-  const w = new Worker(new URL(import.meta.url), { workerData: { rigPath, kind, skinPath, ptsPath } });
+  const w = new Worker(new URL(import.meta.url), { workerData: { rigPath, kind, skinPath, ptsPath, __metricsPipe: true } });
   let failed = null;
   const waiting = new Map();
   w.on('message', (m) => {

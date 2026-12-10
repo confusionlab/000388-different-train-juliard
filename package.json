@@ -12,7 +12,8 @@
     "dev:vr": "vite --mode https --host 0.0.0.0 --port 3881",
     "preview:vr": "vite build --mode https && vite preview --mode https --host 0.0.0.0 --port 3881",
     "build:site": "vite build --mode site",
-    "deploy:site": "vercel deploy --prod --scope confusionlab"
+    "deploy:site": "vercel deploy --prod --scope confusionlab",
+    "studio": "node tools/musician/studio/server.mjs"
   },
   "dependencies": {
     "three": "0.186.1"

@@ -2011,6 +2011,92 @@ re-imported (each can still be set). Its clip labels are window frames (0 = the 
 identity to the JSON's 6 decimals), position and props differences on the take frames both bakes share (aligned by `audio_t0`).
 `fast/window_check.mjs`: the window-vs-whole-take survey above.
 
+## Fingering studio (`tools/musician/studio/`, `tools/musician/params/`)
+
+A local web app for tuning the procedural playing by hand. Every engine parameter is on a slider, a change is re-solved by a warm
+engine and streamed into a three.js viewport in seconds, and a note with the exact state goes to the agents in one click. User
+guide: `tools/musician/studio/README.md`.
+
+```
+npm run studio      ->  http://localhost:3895   ·   tailnet: http://pc:3895  (http://100.66.221.35:3895)
+```
+
+**Parameters** (`tools/musician/params/schema.mjs`). One schema covers the engine's exported config objects: brain `TIMING`, `COST`,
+`SHIFT`, `FRAMES`, `BOW`, `SPLIT`, `BOW_U_HINT`, `PIZZ`, `CONTACT`, `POSTURE`, `DYN`, the measured vibrato (`PP_MEASURED.<kind>.vib`);
+motion `CELLO_LH` / `VIOLIN_LH` / `VIOLA_LH`, `CELLO_STYLE`, `VIOLIN_STYLE` (+`_BY_BODY`), `GRIP`, `LIMITS`; and the call-time
+engine switches (`MOTION_NOLEAD`, `NOTILT`, `MOTION_NOTPANT`, `NOREFINE`, `MOTION_CELLO_STATIC`, `SEP_JOINT`, `CELLO_PINKY_DRAPE`,
+`MOTION_NOPIZZ`). That is 875 numeric fields. About 200 of them are curated into 13 layers (Left hand frame, Fingers / lifted
+fingers, Keep fingers down, Finger contact, Thumb, Vibrato, Shifts, Bow, Pizzicato, Bow hold, Instrument hold, Posture, Musical
+choices) with labels, display units, slider ranges and meanings. Five layers can be switched off as a whole; each off-switch is a
+set of values, e.g. vibrato off = `PP_MEASURED.<kind>.vib.cents` 0, contact style off = every per-note contact weight 0. The other
+fields are listed per object under "Advanced", with the code comment as their meaning. Exported primitives (`SPIC_IOI`, `DMU`, ...)
+cannot be patched without an engine edit and are not in the schema.
+
+**Params files and the engine.** A preset `tools/musician/params/presets/<name>.json` holds overrides only:
+`{ global: { values, layers, env }, players: { <player>: { values, layers } } }`. Values are keyed by object and path
+(`VIOLIN_LH.wristFlexSd`, `TIMING.hover.violin`, `GRIP.violin.index.x`) in engine units. `default.json` has no overrides (= the
+code); it is read-only in the studio. `tools/musician/params/apply.mjs` patches the exported objects in place before planning:
+copy-on-write along the path, so nested objects shared between instruments (`VIOLIN_LH.flatPad` is `CELLO_LH.flatPad`) are replaced,
+never edited. `GRIP.viola` stays the same object as `GRIP.violin`. `reset()` restores everything, so a warm process can apply one
+set after another. The engine sources are not edited. `bake.mjs --params <file | preset name | active>` applies global + the player's
+overrides (its `--cache` key includes the params file); metrics.json then records `params`. Checked: `--params default` gives
+byte-identical anim / props / qa / metrics (minus timing) to no `--params` (violin window 270-300). Integration (carriage chain):
+`await (await import('tools/musician/params/apply.mjs')).applyParamsFile(spec, { player, kind })` before building the Performer.
+
+**Fast loop.** The server keeps one solver worker per player warm (plus one per player for drafts). Each holds the engine
+modules, rig, skin, instrument points, specs, base anim, a metrics worker, the brain's tracks per brain-params key (re-planned only
+when a brain value or the score changes) and the once-per-take solves. Those are cached on disk by `fast/once_cache.mjs` under the
+studio's own key: the motion sources except `lefthand.js` / `metrics.js` / `contacts.js`, the player, the score and the `GRIP`,
+`LIMITS`, hold and `POSTURE` values. A left-hand or brain change therefore never re-solves the grip table and holds (r6+ cello
+~1-3 min). The left hand's own once-per-take table (`_hfTab`, motion round 8, opt-in) is cached separately, keyed by `lefthand.js` and the
+left-hand values. A solve is the `bake.mjs` window loop exactly (frame 0 primed, 1 s warm-up, same Performer options), streamed
+frame by frame. A new change cancels the running solve within one frame (shared generation counter). With *Fast preview* a draft
+(0.3 s warm-up, every 2nd frame) runs in parallel in the draft worker and shows until the exact frames arrive. A file watcher
+restarts the workers when `src/musician`, `tools/musician/params`, `tools/musician/fast` or `procplay_rigs.js` change (content hash,
+not mtime). A solve in flight is re-run on the new code, so an agent's engine edit shows up in the open studio a few seconds later.
+
+Exactness: studio frames vs `bake.mjs --params` for the same values and window (violin_right 9-12 s): 11 bones over 91 frames,
+mean 0.002 mm, max 0.007 mm (`test/compare_bake.mjs`; JSON rounding). The browser's conversion of a bake's anim JSON (UE locals) back to
+the rig frame, on 59 keyed bones over 46 frames: max 0.0045 mm, rotation elements 2e-5. The MetaHuman helper bones are not in the anim JSON (Unreal's rig logic drives them),
+so a bake loaded for comparison shows them at their rest offsets.
+
+Latency (3 s window, 9-12 s, one motion value changed, warm engine, `test/latency.mjs`; client-side, change sent -> frame received):
+
+| player | first frame | draft first frame | window complete | ms / frame |
+|---|---|---|---|---|
+| violin_right | 1.24-1.75 s | 0.43-0.81 s | 3.9-4.6 s (draft 1.8-2.3 s) | 32-36 |
+| cellist | 2.5-3.2 s | - | 7.9-8.9 s | 65-73 |
+
+These were measured while other agents' jobs were running (normal for this machine). Under full load (CPU at 100 %, 115 node
+processes, two Unreal editors) the same violin window took 5.5 s to the first frame and 18 s to finish. The first exact frame waits for
+the 1 s warm-up (30 frames). A brain change adds the re-plan (~1-3 s). A change to a ⏱ value (grip / hold) re-solves the
+once-per-take state the first time: ~15 s (violin) and ~1-3 min (cello) when the machine is idle, cached afterwards.
+
+**Viewport.** `bl_export_assets.py` exports once per character / instrument: the body + face (face LOD0 thinned by vertex
+clustering to <= 30k vertices, face joints mapped to their nearest body-rig ancestor) skinned to the rig's bone indices, the built
+instrument with its strings (per material) and the bow. All are in the engine's own frames: rig frame, IF, BF. The stream sends per
+frame each bone's world 3x3 + position in the rig frame and T(IF -> rig), T(BF -> rig), so no axis conversion happens on the
+browser side. Export checks: rest bones vs the FBX armature 8e-7 m; the string meshes lie on the spec's nut / bridge lines (nearest
+vertex = the string radius). The camera presets follow `tools/musician/unreal/handslab.json` (targets `stops_l`, `thumb_l`,
+`board_stops`, `contact`, `frog`, `body`, `chest`; player / IF offsets; `anchor_if`; focal lengths on a 36 mm filmback;
+critically damped forward-backward smoothing). The lab's visibility search (`auto`) is not implemented, so a preset can be off by
+the lab's chosen rotation. Checked side by side against the hands lab (m10, violin_right LeftHand, frame 285 of musicians_r10f):
+same pose (index lifted over the board, middle and ring pressing), slightly different framing.
+
+**Notes for agents.** *Note for agents* / *Copy prompt* write `T:\unreal\musician\studio\notes\<time>_<player>\` (note.json:
+state, frame state, params diff, metrics, clicked point, comment; shot.png; params.json; prompt.md) and append a pointer line to
+`T:\unreal\musician\studio\NOTES_INBOX.md`. [motion] / [brain]: read the inbox; when you act on a note, append a DONE line there.
+
+**Tailnet.** The server listens on 0.0.0.0:3895 and answers localhost and the Tailscale range only (tested: 200 via 100.66.221.35
+and `pc`, 403 via the LAN address 192.168.1.24). Presets and the active preset live on the server, and open pages get changes over
+server-sent events: a change saved on the iPad appears on the PC without a reload, and the next `bake.mjs --params active` uses it.
+Touch devices get larger rows and knobs; under 900 px wide the layout is one column.
+
+**Open problems.** Windows are not frame-exact replicas of whole takes (left-hand path dependence, above); the studio shows a
+valid window. The cello's first exact frame takes ~2.5 s (the warm-up costs 30 frames x ~65 ms); the draft is the instant view. Only one
+studio solve per player runs at a time (a new change cancels the old one); several open devices editing the same preset
+are last-writer-wins, with the change pushed to the others.
+
 ## Status
 
 See `T:\unreal\musician\PROGRESS.md`.

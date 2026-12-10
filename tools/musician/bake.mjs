@@ -33,6 +33,9 @@ const outDir = opt('--out', `T:/unreal/musician/motion/bake/${name}`);
 const rigPath = opt('--rig', `tools/musician/rigs/${player}.json`);
 const basePath = opt('--base', `T:/unreal/metahuman/anim/${player}_body_anim.json`);
 fs.mkdirSync(outDir, { recursive: true });
+// --params <file | preset name | active>: tuned parameters (tools/musician/params, the fingering studio) patched into the engine's
+// config objects before planning; without it the code's constants (byte-identical output)
+const paramsInfo = opt('--params') ? await (await import('./params/apply.mjs')).applyParamsFile(opt('--params'), { player, kind }) : null;
 
 const rig = new Rig(JSON.parse(fs.readFileSync(rigPath, 'utf8')));
 const baseAnim = JSON.parse(fs.readFileSync(basePath, 'utf8'));
@@ -105,7 +108,7 @@ const blenderBones = new Set();
 const blender = {};
 const T0 = Date.now();
 let prevQ = {};
-const once = has('--cache') ? await (await import('./fast/once_cache.mjs')).attach(P, { repo: process.cwd(), argv, files: [rigPath, skinPath, ptsPath, basePath, `tools/musician/instruments/${kind}.json`, `tools/musician/instruments/${kind}_bow.json`], ...(opt('--cache-dir') ? { dir: opt('--cache-dir') } : {}) }) : null;
+const once = has('--cache') ? await (await import('./fast/once_cache.mjs')).attach(P, { repo: process.cwd(), argv, files: [rigPath, skinPath, ptsPath, basePath, `tools/musician/instruments/${kind}.json`, `tools/musician/instruments/${kind}_bow.json`, ...(paramsInfo ? [paramsInfo.file] : [])], ...(opt('--cache-dir') ? { dir: opt('--cache-dir') } : {}) }) : null;
 if (kW > 0 && !has('--no-prime')) { P.frame(stateFn(t0), t0, stateFn); once?.save(); }
 const warmMetrics = kM > kW ? (MW ? MW.create() : new Metrics(rig, specs, P)) : null;     // the two frames before kM prime the per-frame velocity / pop metrics
 for (let k = kW; k <= k1; k++) {
@@ -184,6 +187,7 @@ fs.writeFileSync(path.join(outDir, `${kind}_qa.json`), JSON.stringify(qa));
 const rep = metrics.summary();
 rep.ms_per_frame = +ms.toFixed(2);
 if (once) rep.once_cache = { hit: once.hit, saved: once.saved, key: once.key };
+if (paramsInfo) rep.params = { file: paramsInfo.file, overrides: Object.keys(paramsInfo.values).length, env: paramsInfo.env, unknown: paramsInfo.bad };
 fs.writeFileSync(path.join(outDir, `${kind}_metrics.json`), JSON.stringify(rep, null, 1));
 if (has('--raw-metrics')) fs.writeFileSync(path.join(outDir, `${kind}_metrics_raw.json`), JSON.stringify({ k0, k1, warm_from: kW, metrics_from: kM, d: metrics.d, crossFrames: metrics.crossFrames, crossLifted: metrics.crossLifted, crossPressed: metrics.crossPressed, pops: metrics.pops, worst: metrics.worst }, (k, v) => (typeof v === 'number' && !Number.isFinite(v) ? `#${v}` : v)));     // Infinity / NaN kept as '#Infinity' ...
 console.log(`baked ${nOut} frames (${ms.toFixed(1)} ms/frame) -> ${outDir}`);

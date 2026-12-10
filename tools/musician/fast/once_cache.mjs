@@ -76,8 +76,9 @@ const FIELDS = ['_hold', '_legs', '_vh', '_vrest', '_fwd', '_tipSign'];
 const BOW_FIELDS = ['ref', 'table'];
 const BOW_AFTER_TABLE = ['lastDx', 'proxW'];        // the bow hand's scratch state as buildTable leaves it (frame 0 starts from it)
 
-export async function attach(P, { repo, argv, files, dir = 'T:/unreal/musician/speed/cache' }) {
-  const key = cacheKey({ repo, argv, files });
+export async function attach(P, { repo, argv, files, dir = 'T:/unreal/musician/speed/cache', key: ownKey = null }) {
+  // ownKey: a caller that knows exactly what its once-per-take solves depend on (the fingering studio) passes its own key
+  const key = ownKey || cacheKey({ repo, argv, files });
   const file = path.join(dir, `${key}.v8`);
   const st = { key, file, hit: false, saved: false };
   if (fs.existsSync(file)) {

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f5f2e9" />
+    <title>Fingering Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" />
+    <link rel="stylesheet" href="/web/style.css" />
+    <script type="importmap">{ "imports": { "three": "/three/build/three.module.js", "three/addons/": "/three/examples/jsm/" } }</script>
+  </head>
+  <body class="workshop">
+    <div class="ws-app editor-app" id="app">
+      <main class="editor-main">
+        <div class="stage-toolbar" id="toolbar">
+          <select id="player" class="pick" aria-label="Player"></select>
+          <select id="score" class="pick" aria-label="Score"></select>
+          <label class="win">t <input id="t0" type="number" step="0.1" inputmode="decimal" /> – <input id="t1" type="number" step="0.1" inputmode="decimal" /> s</label>
+          <button class="btn small" id="draft" aria-pressed="false" title="Draft: 0.3 s warm-up and every 2nd frame, then the full solve">Draft</button>
+          <button class="btn primary small" id="solve" title="Solve the window (also automatic after every change)">Solve</button>
+          <span class="spacer"></span>
+          <span class="seg" id="ab" role="group" aria-label="Compare">
+            <button data-ab="A" aria-pressed="true" title="Current result">Now</button>
+            <button data-ab="B" aria-pressed="false" title="Previous result">Before</button>
+            <button data-ab="split" aria-pressed="false" title="Before | Now side by side">Split</button>
+            <button data-ab="ghost" aria-pressed="false" title="Before as a ghost over Now">Ghost</button>
+          </span>
+          <button class="btn small" id="noteBtn" title="Note for agents: save this exact state with a screenshot and your comment">Note for agents</button>
+          <button class="btn small" id="promptBtn" title="Copy a ready-to-paste agent prompt (also saves the note)">Copy prompt</button>
+        </div>
+        <div class="stage" id="stage">
+          <canvas id="view"></canvas>
+          <div class="cams seg" id="cams" role="group" aria-label="Camera"></div>
+          <div class="hud" id="hud"></div>
+          <div class="status-line" id="status"></div>
+          <div class="ab-label" id="abLabel" hidden></div>
+        </div>
+        <div class="timeline" id="timeline">
+          <button class="icon-button" id="play" aria-label="Play">▶</button>
+          <button class="icon-button" id="stepB" aria-label="Previous frame">‹</button>
+          <button class="icon-button" id="stepF" aria-label="Next frame">›</button>
+          <div class="scrub" id="scrub"><canvas id="lanes"></canvas><div class="playhead" id="playhead"></div></div>
+          <span class="tcode" id="tcode">–</span>
+          <select id="speed" class="pick small" aria-label="Speed"><option value="1">1×</option><option value="0.5">½×</option><option value="0.25">¼×</option><option value="0.1">0.1×</option></select>
+          <button class="btn small" id="loop" aria-pressed="true">Loop</button>
+          <button class="btn small" id="sound" aria-pressed="true" title="The brain's audio for the window">Sound</button>
+        </div>
+      </main>
+      <div class="editor-split editor-split-cols" id="split" tabindex="0" aria-label="Resize panel"></div>
+      <aside class="editor-props" id="props">
+        <div class="prop-tabs" role="tablist">
+          <button class="prop-tab" role="tab" data-tab="params" aria-selected="true">Params</button>
+          <button class="prop-tab" role="tab" data-tab="metrics" aria-selected="false">Metrics</button>
+          <button class="prop-tab" role="tab" data-tab="agents" aria-selected="false">Agents</button>
+          <button class="prop-tab" role="tab" data-tab="view" aria-selected="false">View</button>
+        </div>
+        <div class="prop-panel" id="tab-params"></div>
+        <div class="prop-panel" id="tab-metrics" hidden></div>
+        <div class="prop-panel" id="tab-agents" hidden></div>
+        <div class="prop-panel" id="tab-view" hidden></div>
+      </aside>
+    </div>
+    <dialog id="noteDlg" class="modal"></dialog>
+    <div class="toast" id="toast" role="status"></div>
+    <script type="module" src="/web/app.js"></script>
+  </body>
+</html>
