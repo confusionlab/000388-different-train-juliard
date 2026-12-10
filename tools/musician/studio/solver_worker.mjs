@@ -13,7 +13,7 @@ import v8 from 'node:v8';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
 
-const { player, kind, repo, cacheDir, gen } = workerData;
+const { player, kind, repo, cacheDir, cancel } = workerData;
 const R = (p) => pathToFileURL(path.join(repo, p)).href;
 const T_START = Date.now();
 const { Rig } = await import(R('src/musician/motion/rig.js'));
@@ -60,7 +60,7 @@ parentPort.postMessage({ type: 'ready', player, kind, ms: Date.now() - T_START, 
 let busy = Promise.resolve();
 parentPort.on('message', (m) => { if (m.type === 'solve') busy = busy.then(() => solve(m)).catch((e) => parentPort.postMessage({ type: 'error', job: m.job, message: e.stack || String(e) })); });
 
-const cancelled = (m) => Atomics.load(gen, 0) !== m.gen;
+const cancelled = (m) => Atomics.load(cancel, m.slot) !== 0;      // the server cancels a job through its slot
 
 async function solve(m) {
   const T0 = Date.now();
@@ -73,6 +73,7 @@ async function solve(m) {
   const brainKey = sha(JSON.stringify([m.brainValues, scoreAbs, fs.statSync(scoreAbs).mtimeMs]));
   let fb = tracksCache.get(brainKey), planned = false;
   if (!fb) {
+    parentPort.postMessage({ type: 'phase', job: m.job, phase: 'plan' });
     fb = await forBake({ player, kind, spec: specs.spec.provisional ? null : specs.spec, bow: specs.bow.provisional ? null : specs.bow, argv: ['--score', scoreAbs] });
     tracksCache.set(brainKey, fb); planned = true;
     if (tracksCache.size > 4) tracksCache.delete(tracksCache.keys().next().value);
@@ -84,20 +85,36 @@ async function solve(m) {
   const stride = m.draft ? 2 : 1;
   const kW = Math.max(0, k0 - Math.round((m.draft ? Math.min(m.warm, 0.3) : m.warm) * fps));
   // 3. engine instance + once-per-take solves
-  const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: 200, skin, cloud, basePose: null, carryHold: false });
+  const mkP = () => new Performer(rig, kind, specs, baseAnim, { baseFrame: 200, skin, cloud, basePose: null, carryHold: false });
+  let P = mkP();
   const onceKey = sha(JSON.stringify(['studio-once-1', SRC_ONCE, player, kind, scoreAbs, fs.statSync(scoreAbs).mtimeMs, m.onceValues, m.env]));
-  const once = await onceCache.attach(P, { repo, argv: [], files: [], dir: cacheDir, key: onceKey });
+  let once = await onceCache.attach(P, { repo, argv: [], files: [], dir: cacheDir, key: onceKey });
+  if (!once.hit && m.draft) {
+    // the exact solve (the other worker) is computing the same once-per-take state: wait for its cache file instead of doubling the work
+    parentPort.postMessage({ type: 'phase', job: m.job, phase: 'once-wait' });
+    const T1 = Date.now();
+    while (!fs.existsSync(once.file) && Date.now() - T1 < 15 * 60e3) { if (cancelled(m)) return parentPort.postMessage({ type: 'cancelled', job: m.job }); await new Promise((r) => setTimeout(r, 400)); }
+    P = mkP(); once = await onceCache.attach(P, { repo, argv: [], files: [], dir: cacheDir, key: onceKey });
+  }
   // the left hand's once-per-take table (lefthand.js hfBuild, motion round 8, stored by once_cache in snap.lh) depends on the left
   // hand's style and source, which the once key above leaves out on purpose: keep it under its own key, else let the engine rebuild it
   const lhKey = sha(JSON.stringify(['studio-lh-1', onceKey, LH_SRC(), m.lhValues]));
+  // drafts may use the latest table built for this player / engine source when the exact one is not there yet (a left-hand value
+  // changed: the exact solve rebuilds it, the draft shows at once - approximate seeds, still a valid solve)
+  const lhLatest = (f) => path.join(cacheDir, `lh_${f}_latest_${sha(JSON.stringify([onceKey, LH_SRC()]))}.v8`);
+  let lhStale = false;
   for (const f of LH_ONCE) {
     const file = path.join(cacheDir, `lh_${f}_${lhKey}.v8`);
     if (fs.existsSync(file)) { try { P.lh[f] = v8.deserialize(fs.readFileSync(file)); continue; } catch {} }
+    if (m.draft && fs.existsSync(lhLatest(f))) { try { P.lh[f] = v8.deserialize(fs.readFileSync(lhLatest(f))); lhStale = true; continue; } catch {} }
     delete P.lh[f];
   }
-  const saveLh = () => { for (const f of LH_ONCE) { const file = path.join(cacheDir, `lh_${f}_${lhKey}.v8`); if (P.lh[f] && !fs.existsSync(file)) { try { fs.writeFileSync(file, v8.serialize(P.lh[f])); } catch {} } } };
+  const saveLh = () => { if (lhStale) return; for (const f of LH_ONCE) { const file = path.join(cacheDir, `lh_${f}_${lhKey}.v8`); if (P.lh[f] && !fs.existsSync(file)) { try { const b = v8.serialize(P.lh[f]); fs.writeFileSync(file, b); fs.writeFileSync(lhLatest(f), b); } catch {} } } };
+  const lhBuild = !!(P.lh.hfCfg?.()?.seed === 'table' && !P.lh._hfTab);
   parentPort.postMessage({ type: 'start', job: m.job, k0, k1, kW, stride, nF, duration: fb.duration, audio: fb.audio, scorePlayer: fb.scorePlayer, planned, plan_ms: tPlan - T0, once_hit: once.hit, unknown: bad });
   const tOnce0 = Date.now();
+  if (!once.hit) parentPort.postMessage({ type: 'phase', job: m.job, phase: 'once', why: m.onceWhy || null });
+  else if (lhBuild) parentPort.postMessage({ type: 'phase', job: m.job, phase: 'lhtable' });
   if (kW > 0) { P.frame(stateFn(0), 0, stateFn); once.save(); }
   const metrics = m.draft ? null : MW.create(), warmMetrics = m.draft ? null : MW.create();
   let first = null, nOut = 0;
@@ -111,7 +128,7 @@ async function solve(m) {
       if (k < k0) { if (k >= k0 - 2) warmMetrics.add(k, t, S, fr); if (k === k0 - 1) { metrics.prev = warmMetrics.prev; metrics.prevDown = warmMetrics.prevDown; } }
       else metrics.add(k, t, S, fr);
     }
-    if (k < k0) continue;
+    if (k < k0) { if ((k - kW) % 3 === 0) parentPort.postMessage({ type: 'progress', job: m.job, k, kW, k0, k1 }); continue; }
     // pose: per bone column-major 3x3 + position (rig frame, metres); props: IF / BF -> rig
     const buf = new Float32Array(NB * 12 + 24);
     for (let i = 0; i < NB; i++) {
@@ -138,9 +155,10 @@ async function solve(m) {
     if (first === null) first = Date.now() - T0;
   }
   saveLh();
+  const lhTable = { built: lhBuild, ms: lhBuild ? P.lh._hfTab?.ms ?? null : null, stale: lhStale };
   let summary = null;
   if (metrics) { await MW.finish(metrics); summary = metrics.summary(); }
   const total = Date.now() - T0;
   parentPort.postMessage({ type: 'done', job: m.job, frames: nOut, first_ms: first, total_ms: total, solve_ms: Date.now() - tOnce0,
-    ms_per_frame: +((Date.now() - tOnce0) / Math.max(1, (k1 - kW) / stride + 1)).toFixed(1), metrics: summary, planned, once_hit: once.hit, once_saved: once.saved, draft: !!m.draft });
+    ms_per_frame: +((Date.now() - tOnce0) / Math.max(1, (k1 - kW) / stride + 1)).toFixed(1), metrics: summary, planned, once_hit: once.hit, lh_table: lhTable, once_saved: once.saved, draft: !!m.draft });
 }

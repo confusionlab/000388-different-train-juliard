@@ -63,25 +63,31 @@ function broadcast(type, data) { const s = `event: ${type}\ndata: ${JSON.stringi
 
 // ------------------------------------------------------------------------------------------------ solver workers
 const ENV_NAMES = new Set(ENV.map((e) => e.name).concat(['MOTION_NOPIZZ']));
-const workers = new Map();          // player -> { w, envKey, ready, gen, jobs: Map(job -> handler), started }
-let jobSeq = 0, engineRev = 0;
+const workers = new Map();          // player -> { w, envKey, ready, cancel, jobs: Map(job -> handler), msgs: Map(job -> msg), byClient }
+// cancellation: one shared slot per job (job % 1024); a new solve cancels only the same client's previous job on that worker (and the
+// startup prime) - other clients' solves queue behind it instead of being thrown away
+const SLOTS = 1024;
+const slotOf = (job) => job % SLOTS;
+function cancelJob(rec, job) { if (rec && job != null && rec.msgs.has(job)) Atomics.store(rec.cancel, slotOf(job), 1); }
+function postJob(rec, msg) { msg.slot = slotOf(msg.job); Atomics.store(rec.cancel, msg.slot, 0); rec.msgs.set(msg.job, msg); rec.w.postMessage(msg); }
+let jobSeq = 0, engineRev = 0, lastChange = null;     // lastChange: the engine files of the last reload (why once-solves run)
 function baseEnv() { const e = { ...process.env }; for (const n of ENV_NAMES) delete e[n]; return e; }
 function spawnWorker(player, env = {}) {
   const old = workers.get(player);
-  const gen = new Int32Array(new SharedArrayBuffer(4));
-  const rec = { envKey: JSON.stringify(env), gen, jobs: new Map(), msgs: new Map(), started: Date.now(), ready: null, rev: engineRev, status: 'loading' };
+  const cancel = new Int32Array(new SharedArrayBuffer(4 * SLOTS));
+  const rec = { envKey: JSON.stringify(env), cancel, jobs: new Map(), msgs: new Map(), byClient: new Map(), started: Date.now(), ready: null, rev: engineRev, status: 'loading' };
   if (old) {
-    // the solve in flight moves to the new worker (an agent saved an engine file mid-solve): its stream restarts with a 'start'
-    Atomics.add(old.gen, 0, 1); old.w.terminate();
-    const last = [...old.msgs.keys()].pop();
-    if (last !== undefined && old.jobs.has(last) && JSON.stringify(env) === old.envKey) {
-      const h = old.jobs.get(last), msg = old.msgs.get(last);
-      h({ type: 'restart', job: last, message: 'engine reloaded: re-solving with the new code' });
-      rec.jobs.set(last, h); rec.msgs.set(last, msg);
-      rec.pending = () => { msg.gen = Atomics.add(rec.gen, 0, 1) + 1; rec.w.postMessage(msg); };
+    // the solves in flight move to the new worker (an agent saved an engine file mid-solve): their streams restart with a 'start'
+    old.w.terminate();
+    const pending = [...old.msgs.keys()].filter((j) => old.jobs.has(j));
+    if (JSON.stringify(env) === old.envKey) {
+      for (const j of pending) { const h = old.jobs.get(j); h({ type: 'restart', job: j, message: 'engine reloaded: re-solving with the new code' }); rec.jobs.set(j, h); }
+      rec.byClient = old.byClient;
+      const msgs = pending.map((j) => old.msgs.get(j));
+      rec.pending = () => { for (const m of msgs) if (rec.jobs.has(m.job)) postJob(rec, m); };
     } else for (const h of old.jobs.values()) h({ type: 'error', message: 'engine reloaded' });
   }
-  rec.w = new Worker(path.join(HERE, 'solver_worker.mjs'), { workerData: { player: player.split('#')[0], kind: KIND_OF[player.split('#')[0]], repo: REPO, cacheDir: CACHE, gen }, env: { ...baseEnv(), ...env } });
+  rec.w = new Worker(path.join(HERE, 'solver_worker.mjs'), { workerData: { player: player.split('#')[0], kind: KIND_OF[player.split('#')[0]], repo: REPO, cacheDir: CACHE, cancel }, env: { ...baseEnv(), ...env } });
   rec.ready = new Promise((res, rej) => {
     rec.w.on('message', (m) => {
       if (m.type === 'ready') { rec.status = 'ready'; log(`[worker] ${player} ready in ${m.ms} ms`); broadcast('worker', { player, status: 'ready', ms: m.ms }); res(); rec.pending?.(); rec.pending = null; return; }
@@ -121,6 +127,7 @@ for (const dir of ['src/musician', 'tools/musician/params', 'tools/musician/fast
       reloadTimer = setTimeout(() => {
         engineRev++;
         const files = [...changed]; changed = new Set();
+        lastChange = { files, at: new Date().toISOString() };
         log(`[watch] engine changed (${files.join(', ')}) -> rev ${engineRev}, restarting workers`);
         for (const [p, rec] of workers) spawnWorker(p, JSON.parse(rec.envKey));
         broadcast('engine', { rev: engineRev, files });
@@ -146,12 +153,15 @@ async function solve(req, res, body) {
   const job = ++jobSeq;
   const T0 = Date.now();
   res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-  const myGen = Atomics.add(rec.gen, 0, 1) + 1;      // cancels whatever this player was solving
-  const msg = { type: 'solve', job, gen: myGen, score, t0: +t0, t1: +t1, warm: +warm, draft: !!draft, values: eff.values, brainValues: pick(BRAIN_ROOTS), onceValues: pick(ONCE_ROOTS), lhValues: pick(['CELLO_LH', 'VIOLIN_LH', 'VIOLA_LH']), env: eff.env };
+  const client = String(body.client || req.socket.remoteAddress);
+  cancelJob(rec, rec.byClient.get(client));          // this client's previous solve on this worker (not other clients')
+  cancelJob(rec, rec.byClient.get('__prime'));
+  rec.byClient.set(client, job);
+  const msg = { type: 'solve', job, score, t0: +t0, t1: +t1, warm: +warm, draft: !!draft, values: eff.values, brainValues: pick(BRAIN_ROOTS), onceValues: pick(ONCE_ROOTS), lhValues: pick(['CELLO_LH', 'VIOLIN_LH', 'VIOLA_LH']), env: eff.env, onceWhy: lastChange?.files || null };
   const cur = () => workers.get(draft ? `${player}#draft` : player);   // (the worker may be replaced while this solve runs: engine reload)
   const drop = () => { for (const r of new Set([rec, cur()])) { r?.jobs.delete(job); r?.msgs.delete(job); } };
   let closed = false;
-  res.on('close', () => { if (!closed) { closed = true; const r = cur(); if (r && r.msgs.has(job) && Atomics.load(r.gen, 0) === r.msgs.get(job).gen) Atomics.add(r.gen, 0, 1); drop(); } });
+  res.on('close', () => { if (!closed) { closed = true; cancelJob(cur(), job); drop(); } });
   res.write(record(1, { type: 'queued', job, player, worker: rec.status, engineRev }));
   const finish = () => { if (closed) return; closed = true; drop(); res.end(); };
   let nFrames = 0, firstAt = null;
@@ -163,10 +173,10 @@ async function solve(req, res, body) {
     res.write(record(1, m));
     if (m.type === 'done' || m.type === 'error' || m.type === 'cancelled') finish();
   });
-  rec.msgs.set(job, msg);
   try { await rec.ready; } catch (e) { res.write(record(1, { type: 'error', job, message: rec.error || e.message })); return finish(); }
-  if (closed || cur() !== rec) return;                // (a replacement worker posts it itself)
-  rec.w.postMessage(msg);
+  if (closed) return;
+  if (cur() !== rec) { const r = cur(); if (r && !r.msgs.has(job)) { r.jobs.set(job, rec.jobs.get(job)); r.ready.then(() => postJob(r, msg)); } return; }
+  postJob(rec, msg);
 }
 
 // ------------------------------------------------------------------------------------------------ background runs (Unreal / Blender quick)
@@ -294,7 +304,7 @@ const server = http.createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/rig\/(\w+)$/)) && KIND_OF[m[1]]) return send(res, 200, compactRig(m[1]));
     if ((m = p.match(/^\/api\/spec\/(cello|violin|viola)$/))) {
       const s = JSON.parse(fs.readFileSync(path.join(REPO, `tools/musician/instruments/${m[1]}.json`), 'utf8')), b = JSON.parse(fs.readFileSync(path.join(REPO, `tools/musician/instruments/${m[1]}_bow.json`), 'utf8'));
-      return send(res, 200, { strings: s.strings, fingerboard: s.fingerboard, treble_side: s.treble_side, bow: { hair_length: b.hair_length } });
+      return send(res, 200, { strings: s.strings, fingerboard: s.fingerboard, treble_side: s.treble_side, neck: { heel_y: s.neck?.heel_y ?? null }, body: s.body ? { end_button: s.body.end_button } : null, bow: { hair_length: b.hair_length } });
     }
     if (p === '/api/presets' && req.method === 'GET') return send(res, 200, { presets: listPresets(), active: activeName() });
     if ((m = p.match(/^\/api\/presets\/([\w-]+)$/))) {
@@ -368,8 +378,9 @@ function prime(key, doc) {
   const eff = effective(doc, player);
   const rec = workerFor(key, eff.env), job = ++jobSeq;
   const pick = (roots) => Object.fromEntries(Object.entries(eff.values).filter(([k]) => roots.includes(k.split('.')[0])).sort());
-  const msg = { type: 'solve', job, score: `tools/musician/scores/${KIND_OF[player]}_demo.json`, t0: 0, t1: 0, warm: 0, draft: true, values: eff.values, brainValues: pick(BRAIN_ROOTS), onceValues: pick(ONCE_ROOTS), lhValues: pick(['CELLO_LH', 'VIOLIN_LH', 'VIOLA_LH']), env: eff.env };
+  const msg = { type: 'solve', job, score: `tools/musician/scores/${KIND_OF[player]}_demo.json`, t0: 0, t1: 0, warm: 0, draft: true, values: eff.values, brainValues: pick(BRAIN_ROOTS), onceValues: pick(ONCE_ROOTS), lhValues: pick(['CELLO_LH', 'VIOLIN_LH', 'VIOLA_LH']), env: eff.env, onceWhy: lastChange?.files || null };
   const T0 = Date.now();
   rec.jobs.set(job, (m) => { if (m.type === 'done' || m.type === 'error') { rec.jobs.delete(job); rec.msgs.delete(job); if (!key.includes('#')) prime(`${player}#draft`, doc); log(`[prime] ${key} ${m.type} in ${Date.now() - T0} ms${m.once_hit === false ? ' (once-solves computed)' : ''}${m.message ? ': ' + m.message.split('\n')[0] : ''}`); } });
-  rec.ready.then(() => { msg.gen = Atomics.load(rec.gen, 0); rec.msgs.set(job, msg); rec.w.postMessage(msg); }).catch(() => {});
+  rec.byClient.set('__prime', job);
+  rec.ready.then(() => postJob(rec, msg)).catch(() => {});
 }

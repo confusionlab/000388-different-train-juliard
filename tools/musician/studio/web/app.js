@@ -47,6 +47,8 @@ const api = async (url, opts = {}) => { const r = await fetch(url, { ...opts, he
 
 // ------------------------------------------------------------------------------------------------ boot
 const vp = new Viewport($('view'), $('stage'));
+vp.clipNear = localStorage.getItem('studio:clip') !== '0';
+vp.hideRightArm = localStorage.getItem('studio:hideArm') === '1';
 window.studio = { S, vp };            // for scripted checks and agents (tools/musician/studio/README.md)
 vp.onCamChange = (c) => { S.cam = c; renderCams(); writeHash(); };
 
@@ -137,7 +139,8 @@ async function solve() {
   else if (S.cur?.player !== S.player) S.prev = null;
   S.cur = res;
   if (S.k == null || S.k < K0() || S.k > K1()) S.k = K0();
-  setStatus(`solving ${S.player} ${S.t0}–${S.t1} s…`, true);
+  setStatus('');
+  progress(res, 'queued');
   updateDiffChips();
   if (S.preview) { res.preview = newRes(true); stream(res.preview, res, true); }
   await stream(res, res, false);
@@ -146,7 +149,7 @@ async function stream(target, res, draft) {
   const ctl = new AbortController(); abortCtls.push(ctl);
   let reader;
   try {
-    const r = await fetch('/api/solve', { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player: S.player, score: S.score, t0: S.t0, t1: S.t1, warm: 1, draft, params: S.doc }) });
+    const r = await fetch('/api/solve', { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ player: S.player, score: S.score, t0: S.t0, t1: S.t1, warm: 1, draft, params: S.doc, client: CLIENT }) });
     reader = r.body.getReader();
   } catch (e) { if (e.name !== 'AbortError') setStatus(`solve failed: ${e.message}`, false, true); return; }
   let buf = new Uint8Array(0);
@@ -169,6 +172,8 @@ async function stream(target, res, draft) {
           target.byK.set(j.k, target.frames.length); target.frames.push({ info: j, data });
           if (target.first === null) { target.first = performance.now() - res.T0; if (!res.firstAny) { res.firstAny = target.first; onFirstFrame(); } }
           if (target.frames.length % 6 === 0) drawLanes();
+          maybeCams(res);
+          if (!target.draft) progress(res, 'frames');
           if (!S.playing && Math.abs(j.k - S.k) <= 1) showFrame();
         } else onMsg(target, j, res);
         off += 9 + jl + bl;
@@ -179,7 +184,9 @@ async function stream(target, res, draft) {
   if (S.cur === res && target.done) (draft ? onDraftDone(res) : onDone(res));
 }
 function onMsg(target, m, res) {
-  if (m.type === 'start') { target.info = m; if (m.audio) setAudio(m.audio); if (!target.draft) setStatus(`solving… ${m.planned ? 're-planned · ' : ''}${m.once_hit ? '' : 'once-per-take solves (grip table / hold: up to ~1-3 min for the cello) · '}`, true); }
+  if (m.type === 'start') { target.info = m; if (m.audio) setAudio(m.audio); if (!target.draft) progress(res, 'start'); }
+  else if (m.type === 'phase') { if (!target.draft) { res.phase = m; progress(res, m.phase); } else if (m.phase === 'once-wait') res.draftWait = true; }
+  else if (m.type === 'progress') { if (!target.draft) { res.warmK = m; progress(res, 'warm'); } }
   else if (m.type === 'restart') { target.frames = []; target.byK = new Map(); target.first = null; if (!target.draft) toast('engine changed: re-solving with the new code'); }
   else if (m.type === 'done') target.done = m;
   else if (m.type === 'error') { setStatus(`engine error: ${m.message.split('\n').slice(0, 3).join('\n')}`, false, true); console.error(m.message); }
@@ -197,13 +204,45 @@ function onFirstFrame() {
   if (S.wantFrame != null) S.k = Math.max(K0(), Math.min(K1(), S.wantFrame));
   showFrame();
 }
-function onDraftDone(res) { if (!res.done) { vp.prepareCams(res.preview.frames); showFrame(); } }
+function onDraftDone(res) { if (!res.done) { vp.prepareCams(res.preview.frames, false); res.camN = res.preview.frames.length; showFrame(); } }
+// cameras from the frames so far (the draft's while it leads), refreshed as frames arrive; final ones when the window is complete
+function maybeCams(res) {
+  if (res.done) return;
+  const fr = res.frames.length * 2 >= (res.preview?.frames.length || 0) ? res.frames : res.preview.frames;
+  const n = fr.length;
+  if (n && (res.camN == null || n >= res.camN + 15 || (res.camN < 4 && n > res.camN))) { res.camN = n; vp.prepareCams(fr, false); showFrame(); }
+}
+// the stage's progress bar: what the solver is doing, how far, how long
+let progTimer = null;
+function progress(res, what) {
+  const box = $('progress'), bar = box.querySelector('.bar'), txt = box.querySelector('span');
+  if (S.cur !== res) return;
+  const el = () => ((performance.now() - res.T0) / 1000).toFixed(0);
+  const total = (res.info ? Math.floor((res.info.k1 - res.info.k0) / (res.info.stride || 1)) + 1 : Math.round((S.t1 - S.t0) * 30) + 1);
+  let frac = 0, label = '';
+  const ph = res.phase?.phase;
+  if (what === 'done') { box.hidden = true; clearInterval(progTimer); progTimer = null; return; }
+  if (res.frames.length) { frac = 0.35 + 0.65 * res.frames.length / total; label = `frames ${res.frames.length} / ${total}`; }
+  else if (res.warmK) { const w = res.warmK; frac = 0.15 + 0.2 * (w.k - w.kW) / Math.max(1, w.k0 - w.kW); label = `warm-up ${w.k - w.kW} / ${w.k0 - w.kW} frames`; }
+  else if (ph === 'once') { frac = 0.1; label = `once-per-take solves (bow grip table, hold)${res.phase.why ? ' — engine changed: ' + res.phase.why.map((f) => f.split('/').pop()).join(', ') : ''}: ~15 s violin, 1-3 min cello`; }
+  else if (ph === 'lhtable') { frac = 0.12; label = 'left-hand seed table (motion r8: rebuilt after a left-hand change or a lefthand.js edit; the draft shows meanwhile)'; }
+  else if (ph === 'plan') { frac = 0.05; label = 'planning (brain)'; }
+  else if (res.info) { frac = 0.08; label = 'starting the window'; }
+  else { frac = 0.02; label = 'waiting for the solver'; }
+  const draftN = res.preview?.frames.length || 0;
+  txt.textContent = `${label}${draftN && !res.frames.length ? ` · draft ${draftN} frames` : ''} · ${el()} s`;
+  bar.style.width = `${Math.round(Math.min(1, frac) * 100)}%`;
+  box.hidden = false;
+  if (!progTimer) progTimer = setInterval(() => { if (!S.cur || S.cur.done) { clearInterval(progTimer); progTimer = null; $('progress').hidden = true; return; } progress(S.cur, 'tick'); }, 1000);
+}
 function onDone(res) {
   const t = (performance.now() - res.T0) / 1000;
-  setStatus(`${res.frames.length} frames · first ${((res.firstAny ?? res.first) / 1000).toFixed(2)} s${res.preview?.first != null ? ' (draft)' : ''} · exact ${(res.first / 1000).toFixed(2)} s · all ${t.toFixed(2)} s`);
+  const lt = res.done?.lh_table;
+  setStatus(`${lt?.built ? `left-hand table ${lt.ms ? (lt.ms / 1000).toFixed(1) + ' s' : 'built'} · ` : ''}${res.frames.length} frames · first ${((res.firstAny ?? res.first) / 1000).toFixed(2)} s${res.preview?.first != null ? ' (draft)' : ''} · exact ${(res.first / 1000).toFixed(2)} s · all ${t.toFixed(2)} s`);
   setTimeout(() => { if (S.cur === res) setStatus(''); }, 6000);
   res.preview = null;                                   // exact frames everywhere now
-  vp.prepareCams(res.frames);
+  progress(res, 'done');
+  vp.prepareCams(res.frames, true); renderCamInfo();
   S.wantFrame = null;
   showFrame(); drawLanes(); renderMetrics(); updateDiffChips();
 }
@@ -372,6 +411,7 @@ function setupKeys() {
     else if (/^[1-8]$/.test(e.key)) setCam(CAMS[+e.key - 1]);
     else if (e.key === 'b') setAB(S.ab === 'A' ? 'B' : 'A');
     else if (e.key === 's') setAB(S.ab === 'split' ? 'A' : 'split');
+    else if (e.key === 'h') { vp.setHideRightArm(!vp.hideRightArm); renderView(); }
     else if (e.key === 'Enter') solve();
   });
 }
@@ -624,13 +664,22 @@ function renderView() {
   wrap.append(el('section', { class: 'panel' }, el('h3', {}, 'Viewport'),
     tog('Overlays: finger contacts (dots, bright = pressing), planned stops (rings), pressed strings, bow contact', () => vp.showOverlays, (v) => { vp.showOverlays = v; showFrame(); }),
     tog('Re-solve automatically when an agent changes the engine code', () => S.autoReload !== false, (v) => { S.autoReload = v; }),
-    el('p', {}, 'Cameras follow the hands-lab presets (tools/musician/unreal/handslab.json: targets, offsets, focal lengths, smoothing) without the lab’s automatic visibility search. Drag to orbit (switches to Free). Keys: space play, ← → frame, 1–8 cameras, b before/now, s split, Enter solve.')));
+    tog('Clip in front of the target (close-up cameras: anything nearer the camera than 15 cm before the target is cut away)', () => vp.clipNear, (v) => { vp.clipNear = v; localStorage.setItem('studio:clip', v ? '1' : '0'); showFrame(); }),
+    tog('Hide the right arm and the bow (key h): a clear view of the left hand', () => vp.hideRightArm, (v) => { vp.setHideRightArm(v); localStorage.setItem('studio:hideArm', v ? '1' : '0'); }),
+    el('div', { class: 'small muted', id: 'camInfo' }),
+    el('p', {}, 'Cameras follow the hands-lab presets (tools/musician/unreal/handslab.json: targets, offsets, focal lengths, smoothing) and, like the lab, choose each close-up’s direction per window so the target stays visible past the arms, the bow and the neck. Drag to orbit (switches to Free). Keys: space play, ← → frame, 1–8 cameras, b before/now, s split, h hide right arm, Enter solve.')));
+  setTimeout(renderCamInfo);
   const dir = el('input', { class: 'pick', style: 'max-width:100%;width:100%', placeholder: 'T:/unreal/musician/motion/bake/musicians_r10f', value: localStorage.getItem('studio:bakeDir') || 'T:/unreal/musician/motion/bake/musicians_r10f' });
   const lab = el('input', { class: 'pick', style: 'width:140px', value: S.player === 'cellist' ? 'cello' : S.player });
   wrap.append(el('section', { class: 'panel' }, el('h3', {}, 'Compare with a bake'),
     el('p', {}, 'Load an existing bake (e.g. the whole take of the current round) as “Before”, at the same take frames as this window. Uses the bake’s anim JSON (Unreal local transforms) converted back to the rig frame.'),
     el('div', { class: 'row' }, dir), el('div', { class: 'row' }, el('span', { class: 'small muted' }, 'label'), lab, el('button', { class: 'btn small', onclick: () => { localStorage.setItem('studio:bakeDir', dir.value); loadBakeAsB(dir.value, lab.value); } }, 'Load as Before'))));
   tab.append(wrap);
+}
+// which offset rotation each preset chose and how often it sees its target (hl_cams-style visibility search)
+function renderCamInfo() {
+  const box = $('camInfo'); if (!box || !vp.camReport) return;
+  box.textContent = 'Camera choice for this window: ' + Object.entries(vp.camReport).filter(([, r]) => r.visible != null).map(([n, r]) => `${n} ${r.yaw || r.pitch ? `turned ${r.yaw}° / ${r.pitch}°` : 'as configured'}, target visible ${Math.round(r.visible * 100)} %`).join(' · ');
 }
 // a bake's anim JSON (UE locals, cm, quat xyzw) -> rig-frame world matrices per frame (rig.js: UE = (x,-y,z) x 100, quat (-x,y,-z,w))
 async function loadBakeAsB(dir, label) {
@@ -687,3 +736,18 @@ async function boot() {
   requestAnimationFrame(loop);
 }
 boot().catch((e) => { console.error(e); setStatus(`start failed: ${e.message}`, false, true); });
+
+// window.studio.sheet(['LeftHand', ...]) -> a PNG data URL with the given cameras at the current frame, 2 x 2 (checks, agents)
+window.studio.sheet = async (cams = ['LeftHand', 'Fingerboard', 'LeftHandThumb', 'Wide'], W = 480, H = 300) => {
+  const c = document.createElement('canvas'); c.width = W * 2; c.height = H * Math.ceil(cams.length / 2);
+  const g = c.getContext('2d'); const was = S.cam;
+  for (let i = 0; i < cams.length; i++) {
+    setCam(cams[i]); await new Promise((r) => setTimeout(r, 60));
+    const img = new Image(); img.src = vp.screenshot(); await img.decode();
+    const x = (i % 2) * W, y = Math.floor(i / 2) * H, s = Math.max(W / img.width, H / img.height);
+    g.save(); g.beginPath(); g.rect(x, y, W, H); g.clip(); g.drawImage(img, x + (W - img.width * s) / 2, y + (H - img.height * s) / 2, img.width * s, img.height * s); g.restore();
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(x, y, 250, 22); g.fillStyle = '#333'; g.font = '14px sans-serif'; g.fillText(`${S.player} ${cams[i]} f${S.k}`, x + 6, y + 16);
+  }
+  setCam(was);
+  return c.toDataURL('image/png');
+};

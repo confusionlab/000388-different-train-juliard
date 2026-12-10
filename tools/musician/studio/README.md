@@ -22,7 +22,10 @@ the very first time, seconds afterwards). `STUDIO_NO_PREWARM=1` skips that; `STU
 * **Toolbar**: player, score, window (t0 – t1 seconds of the take), *Fast preview*, *Solve*, the A/B mode (Now / Before / Split /
   Ghost), *Note for agents*, *Copy prompt*.
 * **Viewport**: the MetaHuman body and face, the instrument (real strings) and bow, posed by the engine frame by frame. Cameras:
-  the hands-lab presets (LeftHand, Fingerboard, Thumb, BowContact, BowHand, Wide, Side) and Free (drag to orbit). Overlays:
+  the hands-lab presets (LeftHand, Fingerboard, Thumb, BowContact, BowHand, Wide, Side) and Free (drag to orbit). Each close-up picks
+  its direction per window so the target stays visible past the arms, bow and instrument (like the lab's `auto`); the View tab shows the
+  choice, a near clip in front of the target (default on) and "Hide the right arm and the bow" (key h). A progress bar on the stage says
+  what the solver is doing (planning, once-per-take solves and why, left-hand seed table, warm-up, frames). Overlays:
   finger contact points (bright = pressing), planned stops (rings), pressed strings, the bow's contact point.
 * **Timeline**: play / frame step / scrub / loop / speed, the brain's audio in sync (muted below ½×). The lanes show fingers 1-4
   down, bow on the string and vibrato; the previous result faint underneath.

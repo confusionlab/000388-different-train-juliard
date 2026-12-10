@@ -2178,8 +2178,19 @@ frame each bone's world 3x3 + position in the rig frame and T(IF -> rig), T(BF -
 browser side. Export checks: rest bones vs the FBX armature 8e-7 m; the string meshes lie on the spec's nut / bridge lines (nearest
 vertex = the string radius). The camera presets follow `tools/musician/unreal/handslab.json` (targets `stops_l`, `thumb_l`,
 `board_stops`, `contact`, `frog`, `body`, `chest`; player / IF offsets; `anchor_if`; focal lengths on a 36 mm filmback;
-critically damped forward-backward smoothing). The lab's visibility search (`auto`) is not implemented, so a preset can be off by
-the lab's chosen rotation. Checked side by side against the hands lab (m10, violin_right LeftHand, frame 285 of musicians_r10f):
+critically damped forward-backward smoothing; `hand_l_frame` + `fit` from motion round 8: a box around the whole left hand - wrist,
+base knuckles, fingertips extrapolated 2.2 cm (thumb 2.5 cm), active stops - its centre the target, the boom set per frame so the box fills
+the frame). Like the lab's `auto`, each close-up chooses its direction once per window among 35 rotations of the configured offset (yaw
+0..±60, pitch 0..±40; Fingerboard: its anchor about the neck) by the share of sampled frames whose line of sight to the target clears the
+occluders: capsules of the body, both arms, the right hand, the bow stick, the instrument neck, the left palm (Thumb only), and the
+instrument body as a box in IF (mesh bounds, end button to heel). The camera itself must clear all of them (a preset's `exclude` only
+relaxes the line of sight); inside the body, the boom shortens (to 40 %), as in the lab. Fallbacks in the View tab: a near clip 15 cm in
+front of the target (on by default for close-ups), "Hide the right arm and the bow" (key h; a shader discard by skin weight on upperarm_r
+and below). Unknown targets fall back to the stops (left-hand cameras), never to the bow hand. Before any frame, the camera frames the
+upper body and left arm from the rest pose; the presets are computed from the first streamed frames (draft or exact) and refined as frames
+arrive. Default views checked on all four players (violin_demo / viola_demo / cello_demo 9-12 s, frame 300): LeftHand, Fingerboard and
+Thumb show the left hand and the stops (the View tab lists each preset's chosen turn and visibility; `window.studio.sheet()` returns a
+contact sheet). Checked side by side against the hands lab (m10, violin_right LeftHand, frame 285 of musicians_r10f):
 same pose (index lifted over the board, middle and ring pressing), slightly different framing.
 
 **Notes for agents.** *Note for agents* / *Copy prompt* write `T:\unreal\musician\studio\notes\<time>_<player>\` (note.json:
@@ -2191,9 +2202,17 @@ and `pc`, 403 via the LAN address 192.168.1.24). Presets and the active preset l
 server-sent events: a change saved on the iPad appears on the PC without a reload, and the next `bake.mjs --params active` uses it.
 Touch devices get larger rows and knobs; under 900 px wide the layout is one column.
 
+**Progress and slow phases.** The stage shows what the solver is doing: waiting for the solver, planning (brain), once-per-take solves (with
+the engine files whose edit invalidated them), the left-hand seed table, warm-up n / 30, frames n / 91, elapsed seconds. Since motion round 8
+the left hand has a once-per-take seed table (`VIOLIN_LH.hf`, `lefthand.js` hfBuild). It is built from the full left-hand solve, so it
+depends on every left-hand value and is rebuilt (the exact solve) after any left-hand change or `lefthand.js` edit. Drafts reuse the
+latest table for that player and engine source, so the draft still shows at once (approximate seeds, a valid solve). The draft worker waits
+for the exact worker's once-per-take solves instead of doubling them. Several clients (devices, agents) can solve the same player: a new
+solve cancels only the same client's previous one; others' queue (cancel slot per job).
+
 **Open problems.** Windows are not frame-exact replicas of whole takes (left-hand path dependence, above); the studio shows a
-valid window. The cello's first exact frame takes ~2.5 s (the warm-up costs 30 frames x ~65 ms); the draft is the instant view. Only one
-studio solve per player runs at a time (a new change cancels the old one); several open devices editing the same preset
+valid window. The cello's first exact frame takes ~2.5 s (the warm-up costs 30 frames x ~65 ms); the draft is the instant view. One
+worker per player solves one window at a time (others queue); several open devices editing the same preset
 are last-writer-wins, with the change pushed to the others.
 
 ## Status

@@ -32,7 +32,7 @@ export class Viewport {
     this.rigRoot = new THREE.Group(); this.rigRoot.rotation.x = -Math.PI / 2; this.scene.add(this.rigRoot);
     this.rigRoot.updateMatrixWorld(true);
     this.overlay = new THREE.Group(); this.rigRoot.add(this.overlay);
-    this.camMode = 'Wide'; this.abMode = 'A'; this.showOverlays = true;
+    this.camMode = 'Wide'; this.abMode = 'A'; this.showOverlays = true; this.clipNear = true; this.hideRightArm = false;
     this.sets = {};      // A (current), B (previous): { root, mesh, bones, inst, bow, strings }
     this.player = null;
     new ResizeObserver(() => this.resize()).observe(stage);
@@ -73,6 +73,18 @@ export class Viewport {
     this.NB = rig.bones.length;
     this.restM = rig.bones.map((b) => new THREE.Matrix4().set(b.R[0][0], b.R[0][1], b.R[0][2], b.t[0], b.R[1][0], b.R[1][1], b.R[1][2], b.t[1], b.R[2][0], b.R[2][1], b.R[2][2], b.t[2], 0, 0, 0, 1));
     const bodyGeoms = body.meta.parts.map((p) => ({ p, g: this.geom(p, body.bin, true) }));
+    for (const { p, g } of bodyGeoms) if (p.name !== 'body') g.computeVertexNormals();     // the thinned face's exported normals are averaged across folds
+    // the instrument body (for the cameras' occluders): its box in IF from the body material's vertices
+    { const part = inst.meta.parts.find((q) => /_Body$/i.test(q.name)); const g = part && this.geom(part, inst.bin, false);
+      this.instBody = g ? (g.computeBoundingBox(), g.boundingBox.clone()) : null; }
+    // per vertex: its skin weight on the right arm (upperarm_r and everything below it) -> "Hide right arm"
+    const kids = new Map(); rig.bones.forEach((b, i) => { if (b.p != null) { const pi = rig.index[b.p]; if (!kids.has(pi)) kids.set(pi, []); kids.get(pi).push(i); } });
+    const arm = new Set(); const walk = (i) => { arm.add(i); for (const c of kids.get(i) || []) walk(c); }; walk(rig.index.upperarm_r);
+    for (const { g } of bodyGeoms) {
+      const si = g.attributes.skinIndex, sw = g.attributes.skinWeight, a = new Float32Array(si.count);
+      for (let v = 0; v < si.count; v++) for (let j = 0; j < 4; j++) if (arm.has(si.getComponent(v, j))) a[v] += sw.getComponent(v, j);
+      g.setAttribute('armR', new THREE.BufferAttribute(a, 1));
+    }
     const instGeoms = inst.meta.parts.map((p) => ({ p, g: this.geom(p, inst.bin, false) }));
     const bowGeoms = bow.meta.parts.map((p) => ({ p, g: this.geom(p, bow.bin, false) }));
     for (const id of ['A', 'B']) {
@@ -82,7 +94,13 @@ export class Viewport {
       root.updateMatrixWorld(true);
       const skel = new THREE.Skeleton(bones);
       const meshes = bodyGeoms.map(({ p, g }) => {
-        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...p.color), roughness: 0.75, metalness: 0, transparent: ghost, opacity: 1 });
+        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...p.color), roughness: 0.75, metalness: 0, transparent: ghost, opacity: 1, side: THREE.DoubleSide });
+        const hideArm = { value: this.hideRightArm ? 1 : 0 }; mat.userData.hideArm = hideArm;
+        mat.onBeforeCompile = (sh) => {
+          sh.uniforms.hideArm = hideArm;
+          sh.vertexShader = 'attribute float armR;\nvarying float vArmR;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvArmR = armR;');
+          sh.fragmentShader = 'uniform float hideArm;\nvarying float vArmR;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (hideArm > 0.5 && vArmR > 0.5) discard;');
+        };
         const m = new THREE.SkinnedMesh(g, mat); m.frustumCulled = false; root.add(m); return m;
       });
       root.updateMatrixWorld(true);
@@ -91,7 +109,7 @@ export class Viewport {
         const grp = new THREE.Group(); grp.matrixAutoUpdate = false; root.add(grp);
         const byName = {};
         for (const { p, g } of gs) {
-          const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...p.color), roughness: /string|metal|brass/i.test(p.name) ? 0.35 : 0.6, metalness: /string|metal|brass/i.test(p.name) ? 0.5 : 0, transparent: ghost });
+          const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...p.color), roughness: /string|metal|brass/i.test(p.name) ? 0.35 : 0.6, metalness: /string|metal|brass/i.test(p.name) ? 0.5 : 0, transparent: ghost, side: THREE.DoubleSide });
           const m = new THREE.Mesh(g, mat); m.frustumCulled = false; grp.add(m); byName[p.name] = m;
         }
         return { grp, byName };
@@ -103,6 +121,7 @@ export class Viewport {
     }
     this.setAB(this.abMode);
     this.buildOverlay();
+    this.restView();
   }
 
   buildOverlay() {
@@ -134,7 +153,9 @@ export class Viewport {
       else b.matrix.set(d[i * 12], d[i * 12 + 3], d[i * 12 + 6], d[i * 12 + 9], d[i * 12 + 1], d[i * 12 + 4], d[i * 12 + 7], d[i * 12 + 10], d[i * 12 + 2], d[i * 12 + 5], d[i * 12 + 8], d[i * 12 + 11], 0, 0, 0, 1);
     }
     set.inst.matrix.copy(this.m4(d, NB * 12));
-    if (!Number.isNaN(d[NB * 12 + 12])) { set.bow.visible = true; set.bow.matrix.copy(this.m4(d, NB * 12 + 12)); } else set.bow.visible = false;
+    set.bowShown = !Number.isNaN(d[NB * 12 + 12]);
+    if (set.bowShown) set.bow.matrix.copy(this.m4(d, NB * 12 + 12));
+    set.bow.visible = set.bowShown && !this.hideRightArm;
     set.root.updateMatrixWorld(true);
   }
   // show frame A (and the previous result's frame B at the same take frame)
@@ -183,10 +204,61 @@ export class Viewport {
 
   // ---------------------------------------------------------------------------------------------- cameras (hands lab presets)
   // Per window: targets and positions for every frame, smoothed forward + backward (critically damped, hl_cams.py damp()).
-  // Simplified from hl_cams.py: no automatic visibility search ('auto'), offsets as configured.
+  // Like hl_cams.py `auto`: the offset direction is chosen once per window among rotations of the configured one (yaw 0..±60,
+  // pitch 0..±40 in the offset's own frame; Fingerboard: its anchor rotated about the neck) by how many frames see the target past
+  // the occluders (capsules of the body and arms, the right hand, the bow stick, the instrument neck); per frame the camera moves in
+  // along its line when it would sit inside the body. Called again as frames stream in (partial windows), final when complete.
   setCams(cfg) { this.camCfg = cfg; }
   setCamMode(name) { this.camMode = name; this.controls.enabled = true; this.updateCamera(); this.render(); }
-  prepareCams(frames) {
+  // before any frame: the upper body and left arm from the rest pose (front-left, a little above)
+  restView() {
+    if (!this.rig) return;
+    const P = (n) => { const b = this.rig.bones[this.rig.index[n]]; return new THREE.Vector3(...b.t); };
+    const chest = P('spine_05'), hand = P('hand_l'), head = P('head');
+    const look = chest.clone().lerp(hand, 0.35);
+    const pos = look.clone().add(new THREE.Vector3(0.45, -1.15, 0.25));        // rig frame: +x her left, -y forward, +z up
+    const w = this.rigRoot.matrixWorld;
+    this.camera.position.copy(pos.applyMatrix4(w)); this.controls.target.copy(look.applyMatrix4(w));
+    this.camera.up.set(0, 1, 0); this.camera.lookAt(this.controls.target); this.camera.fov = 30; this.camera.near = 0.01; this.camera.updateProjectionMatrix();
+    void head;
+    this.camPaths = {};
+    this.render();
+  }
+  occluders(fr, exclude) {
+    const b = (n) => this.boneW(fr, n);
+    const caps = [];
+    const add = (name, a, c, r) => { if (!exclude.includes(name)) caps.push([a, c, r]); };
+    // hl_cams.py CAPSULES (cm radii) + the right hand + the bow stick + the instrument neck
+    add('head', b('head'), b('head').add(new THREE.Vector3(0, 0, 0.09)), 0.11);
+    add('neck_01', b('neck_01'), b('head'), 0.06);
+    add('spine_03', b('spine_03'), b('neck_01'), 0.14);
+    add('pelvis', b('pelvis'), b('spine_03'), 0.14);
+    for (const sd of ['l', 'r']) {
+      add(`upperarm_${sd}`, b(`upperarm_${sd}`), b(`lowerarm_${sd}`), 0.055);
+      add(`lowerarm_${sd}`, b(`lowerarm_${sd}`), b(`hand_${sd}`), 0.045);
+      add(`thigh_${sd}`, b(`thigh_${sd}`), b(`calf_${sd}`), 0.085);
+      add(`calf_${sd}`, b(`calf_${sd}`), b(`foot_${sd}`), 0.06);
+    }
+    add('hand_r', b('hand_r'), b('middle_02_r'), 0.045);
+    add('palm_l', b('hand_l'), b('middle_01_l'), 0.028);         // only the Thumb camera keeps this one (the others look at the hand)
+    const d = fr.data, NB = this.NB;
+    if (!Number.isNaN(d[NB * 12 + 12])) {
+      const T = this.m4(d, NB * 12 + 12), L = this.spec.bow?.hair_length || 0.65;
+      add('bow', new THREE.Vector3(-0.05, 0, 0.015).applyMatrix4(T), new THREE.Vector3(L, 0, 0.015).applyMatrix4(T), 0.012);
+    }
+    const fb = this.spec.fingerboard, I = this.ifM(fr);
+    if (fb) add('neck', new THREE.Vector3(0, fb.end_y + 0.03, -0.015).applyMatrix4(I), new THREE.Vector3(0, fb.nut_y, -0.015).applyMatrix4(I), 0.014);
+    // the instrument's body as a box in IF (its mesh bounds from the end button to the neck heel; flat, so not a capsule):
+    // returned as caps.box = { inv: rig -> IF, min, max } and tested by inside()
+    if (this.instBody && !exclude.includes('instrument')) {
+      const b = this.instBody;
+      const min = new THREE.Vector3(b.min.x, Math.max(b.min.y, this.spec.body?.end_button?.[1] ?? b.min.y), b.min.z);
+      const max = new THREE.Vector3(b.max.x, Math.min(b.max.y, this.spec.neck?.heel_y ?? b.max.y), b.max.z);
+      caps.box = { inv: I.clone().invert(), min, max };
+    }
+    return caps;
+  }
+  prepareCams(frames, final = true) {
     this.camPaths = {};
     if (!frames.length || !this.camCfg) return;
     const cfgs = this.camCfg[this.kind === 'cello' ? 'cello' : 'violin'];
@@ -201,11 +273,12 @@ export class Viewport {
     const fb = spec.fingerboard;
     const toIF = (fr, p) => p.clone().applyMatrix4(this.ifM(fr).invert());
     const fromIF = (fr, p) => p.clone().applyMatrix4(this.ifM(fr));
-    const pressing = (fr) => (fr.info.contacts || []).slice(0, 4).map((c, i) => (c && (fr.info.fingers[i]?.d ?? 0) > 0.5 ? new THREE.Vector3(...c) : null)).filter(Boolean);
+    const pressing = (fr) => (fr.info.contacts || []).slice(0, 4).map((c, i) => (c && (fr.info.fingers?.[i]?.d ?? 0) > 0.5 ? new THREE.Vector3(...c) : null)).filter(Boolean);
     const target = (kind, cs) => {
       if (kind === 'body') { const m = mean(frames.map((f) => this.boneW(f, 'pelvis').add(this.boneW(f, 'head')).multiplyScalar(0.5))); return frames.map(() => m.clone()); }
       if (kind === 'chest') { const m = mean(frames.map((f) => this.boneW(f, 'spine_05'))); return frames.map(() => m.clone()); }
-      if (kind === 'thumb_l') return frames.map((f) => this.boneW(f, 'thumb_03_l').multiplyScalar(0.6).add(this.boneW(f, 'middle_01_l').multiplyScalar(0.4)));
+      // hl_cams.py: the thumb's contact (stop track) 25 % towards the middle finger's base; else the thumb tip / middle base mix
+      if (kind === 'thumb_l') return frames.map((f) => { const c = f.info.contacts?.[4]; return c ? new THREE.Vector3(...c).lerp(this.boneW(f, 'middle_01_l'), 0.25) : this.boneW(f, 'thumb_03_l').multiplyScalar(0.6).add(this.boneW(f, 'middle_01_l').multiplyScalar(0.4)); });
       if (kind === 'stops_l') return frames.map((f) => {
         const hand = mean(['hand_l', 'middle_01_l', 'index_01_l'].map((n) => this.boneW(f, n)));
         const ps = pressing(f); const tips = ps.length ? mean(ps) : mean(['index_03_l', 'middle_03_l', 'ring_03_l', 'pinky_03_l'].map((n) => this.boneW(f, n)));
@@ -230,45 +303,120 @@ export class Viewport {
           return on || !held ? p : fromIF(f, held);
         });
       }
-      return frames.map((f) => this.boneW(f, 'hand_r'));
+      if (kind === 'hand_l_frame') {
+        // motion round 8 (hl_cams.py): a box around the whole left hand - wrist, base knuckles, every fingertip (2.2 cm past the end
+        // joint along the middle phalanx, the thumb 2.5 cm) and the active stops; target = its centre, extent = its half-diagonal ("fit")
+        const ext = [];
+        const out = frames.map((f) => {
+          const pts = ['hand_l', 'index_01_l', 'pinky_01_l'].map((n) => this.boneW(f, n));
+          for (const n of ['index', 'middle', 'ring', 'pinky', 'thumb']) { const p3 = this.boneW(f, `${n}_03_l`), p2 = this.boneW(f, `${n}_02_l`); pts.push(p3.clone().addScaledVector(p3.clone().sub(p2).normalize(), n === 'thumb' ? 0.025 : 0.022)); }
+          pts.push(...pressing(f));
+          const box = new THREE.Box3().setFromPoints(pts);
+          ext.push(box.getSize(new THREE.Vector3()).length() / 2);
+          return box.getCenter(new THREE.Vector3());
+        });
+        extents[kind] = ext;
+        return out;
+      }
+      if (kind === 'hand_r') return frames.map((f) => this.boneW(f, 'hand_r'));
+      // a target this viewer does not know (handslab.json changed): left-hand cameras fall back to the stops, never to the bow hand
+      console.warn(`camera target "${kind}" unknown: using ${/_l|_l_|left|board|thumb/i.test(kind + (cs?.name || '')) ? 'stops_l' : 'hand_r'}`);
+      return /_l|_l_|left|board|thumb/i.test(kind) ? target('stops_l', cs) : frames.map((f) => this.boneW(f, 'hand_r'));
     };
+    const extents = {};
     const damp = (vals, follow) => {
       if (!follow || vals.length < 2) return vals;
       const w = 1 / follow, dt = 1 / 30 / 4;
       const one = (seq) => { const x = seq[0].clone(), v = new THREE.Vector3(), out = []; for (const u of seq) { for (let s = 0; s < 4; s++) { const a = u.clone().sub(x).multiplyScalar(w * w).sub(v.clone().multiplyScalar(2 * w)); v.addScaledVector(a, dt); x.addScaledVector(v, dt); } out.push(x.clone()); } return out; };
       return one(one(vals).reverse()).reverse();
     };
+    const segDist = (p, a, c) => { const ac = c.clone().sub(a), t = Math.min(1, Math.max(0, p.clone().sub(a).dot(ac) / Math.max(1e-12, ac.lengthSq()))); return p.distanceTo(a.clone().addScaledVector(ac, t)); };
+    // line of sight camera -> target (the last 3 cm before the target skipped), clearance of the camera itself
+    const inBox = (p, box, m) => { if (!box) return false; const q = p.clone().applyMatrix4(box.inv); return q.x > box.min.x - m && q.x < box.max.x + m && q.y > box.min.y - m && q.y < box.max.y + m && q.z > box.min.z - m && q.z < box.max.z + m; };
+    const clear = (p, all, m = 0.03) => all.every(([a, c, r]) => segDist(p, a, c) >= r + m) && !inBox(p, all.box, m / 3);
+    // the camera itself clear of every capsule (all of them: a preset's "exclude" only relaxes the line of sight)
+    const sees = (cam, tg, caps, all) => {
+      if (!clear(cam, all)) return false;
+      const d = tg.clone().sub(cam), Ln = d.length(); if (Ln < 0.03) return false;
+      for (let i = 1; i <= 24; i++) { const t = i / 24; if (t * Ln > Ln - 0.03) break; const p = cam.clone().addScaledVector(d, t); for (const [a, c, r] of caps) if (segDist(p, a, c) < r * 0.85) return false; if (inBox(p, caps.box, -0.005)) return false; }
+      return true;
+    };
+    const rot = (v, axis, ang) => v.clone().applyAxisAngle(axis.clone().normalize(), ang);
+    const step = Math.max(1, Math.floor(frames.length / 24));
+    const sample = frames.map((f, i) => i).filter((i) => i % step === 0);
+    const capsCache = new Map();
+    const capsAt = (i, ex) => { const key = `${i}|${ex}`; if (!capsCache.has(key)) capsCache.set(key, this.occluders(frames[i], ex ? ex.split(",") : [])); return capsCache.get(key); };
+    this.camReport = {};
     for (const [name, cs] of Object.entries(cfgs)) {
       const follow = cs.follow ?? 0.25;
       const tg = ['body', 'chest'].includes(cs.target) ? target(cs.target, cs) : damp(target(cs.target, cs), follow);
       const look = cs.look ? damp(target(cs.look, cs), cs.look_follow ?? follow) : tg;
-      let pos;
+      const ex = [...(cs.exclude || []), ...(cs.target === 'thumb_l' ? [] : ['palm_l'])];
+      const exKey = ex.join(',');
+      // camera position for offset vector o (in the preset's own frame) at frame i
+      let posOf;
       if (cs.anchor_if) {
         const base = stringMid(0);
-        pos = damp(frames.map((f) => fromIF(f, base.clone().add(new THREE.Vector3(...cs.anchor_if).multiplyScalar(0.01)))), cs.pos_follow ?? 0.15);
+        posOf = (o, i) => fromIF(frames[i], base.clone().add(o));
       } else {
-        const o = cs.offset.map((x) => x / 100);
-        pos = frames.map((f, i) => {
+        posOf = (o, i) => {
+          const f = frames[i];
           if (cs.frame === 'if') {
             const M = this.ifM(f), X = new THREE.Vector3().setFromMatrixColumn(M, 0), Y = new THREE.Vector3().setFromMatrixColumn(M, 1), Z = new THREE.Vector3().setFromMatrixColumn(M, 2);
             let side = 1;
             if (cs.side === 'hand') side = toIF(f, this.boneW(f, 'hand_l')).x >= 0 ? 1 : -1;
             if (cs.side === 'away_head') side = toIF(f, this.boneW(f, 'head')).x >= 0 ? -1 : 1;
-            return tg[i].clone().addScaledVector(X, side * o[0]).addScaledVector(Y, o[1]).addScaledVector(Z, o[2]);
+            return tg[i].clone().addScaledVector(X, side * o.x).addScaledVector(Y, o.y).addScaledVector(Z, o.z);
           }
-          return tg[i].clone().addScaledVector(F, o[0]).addScaledVector(L, o[1]).addScaledVector(U, o[2]);
-        });
-        if (cs.frame === 'if') pos = damp(pos, follow);
+          return tg[i].clone().addScaledVector(F, o.x).addScaledVector(L, o.y).addScaledVector(U, o.z);
+        };
       }
-      this.camPaths[name] = { pos, look, focal: cs.focal || 50, byK: new Map(frames.map((f, i) => [f.info.k, i])) };
+      const o0 = new THREE.Vector3(...(cs.anchor_if || cs.offset)).multiplyScalar(0.01);
+      // "fit" (motion round 8): the boom length per frame so the target's extent fills the frame's height with this margin
+      // (vertical field from the focal length on the 20.25 mm filmback), never shorter than the configured offset
+      if (cs.fit && extents[cs.target] && !cs.anchor_if) {
+        const vhalf = Math.atan(0.5 * (cs.sensor_h || 20.25) / (cs.focal || 50));
+        const ext = damp(extents[cs.target].map((e) => new THREE.Vector3(e, 0, 0)), follow).map((v) => v.x);
+        const fitS = ext.map((e) => Math.max(1, cs.fit * e / Math.tan(vhalf) / o0.length()));
+        const raw = posOf;
+        posOf = (o, i) => raw(o.clone().multiplyScalar(fitS[i]), i);
+      }
+      const cands = [[0, 0, o0]];
+      const focus = !['body', 'chest'].includes(cs.target);
+      if (focus && (cs.auto || cs.anchor_if)) {
+        for (const yaw of [0, -20, 20, -40, 40, -60, 60]) for (const pit of [0, -20, 20, -40, 40]) {
+          if (!yaw && !pit) continue;
+          let o;
+          if (cs.anchor_if) { o = rot(rot(o0, new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(yaw)), new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(pit / 2)); }
+          else { o = rot(o0, new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(yaw)); const hz = new THREE.Vector3(0, 0, 1).cross(o); o = rot(o, hz.lengthSq() > 1e-9 ? hz : new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(pit)); }
+          cands.push([yaw, pit, o]);
+        }
+      }
+      // the camera moved in along its line until it is clear of the body (the lab's boom shortening), at most to 40 %
+      const clearPos = (o, i) => { const p0 = posOf(o, i), all = capsAt(i, 'palm_l'); for (const k of [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4]) { const q = look[i].clone().lerp(p0, k); if (clear(q, all)) return q; } return p0; };
+      let best = cands[0], bestScore = -1;
+      if (focus) for (const c of cands) {
+        let vis = 0; for (const i of sample) if (sees(clearPos(c[2], i), look[i], capsAt(i, exKey), capsAt(i, 'palm_l'))) vis++;
+        const score = vis / sample.length - (Math.abs(c[0]) + Math.abs(c[1])) * 0.0005;      // ties -> the configured direction
+        if (score > bestScore + 1e-9) { best = c; bestScore = score; }
+        if (vis === sample.length && !c[0] && !c[1]) break;
+      }
+      // per frame: move in along the line when the camera would sit inside the body
+      let pos = frames.map((f, i) => (focus ? clearPos(best[2], i) : posOf(best[2], i)));
+      pos = cs.anchor_if ? damp(pos, cs.pos_follow ?? 0.15) : cs.frame === 'if' ? damp(pos, follow) : pos;
+      this.camPaths[name] = { pos, look, focal: cs.focal || 50, byK: new Map(frames.map((f, i) => [f.info.k, i])), focus, ks: frames.map((f) => f.info.k) };
+      this.camReport[name] = { yaw: best[0], pitch: best[1], visible: focus ? +bestScore.toFixed(2) : null };
     }
+    this.camFinal = final;
   }
   updateCamera() {
     const P = this.camPaths?.[this.camMode];
     const hfov = (f) => 2 * Math.atan(18 / f);
+    this.camera.near = 0.01;
     if (P && this.frameA) {
-      const i = P.byK.get(this.frameA.info.k) ?? Math.min(P.pos.length - 1, [...P.byK.keys()].filter((k) => k <= this.frameA.info.k).length);
-      const pos = P.pos[Math.max(0, i)], look = P.look[Math.max(0, i)];
+      let i = P.byK.get(this.frameA.info.k);
+      if (i == null) { i = 0; for (let j = 0; j < P.ks.length; j++) if (P.ks[j] <= this.frameA.info.k) i = j; }
+      const pos = P.pos[i], look = P.look[i];
       if (pos && look) {
         const w = this.rigRoot.matrixWorld;
         this.camera.position.copy(pos).applyMatrix4(w);
@@ -277,11 +425,19 @@ export class Viewport {
         this.camera.lookAt(this.controls.target);
         const aspect = this.abMode === 'split' ? this.w / 2 / this.h : this.w / this.h;
         this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov(P.focal) / 2) / aspect));
+        // near clip in front of the target: anything closer to the camera than (distance - 15 cm) is cut away (occluders)
+        if (P.focus && this.clipNear) this.camera.near = Math.max(0.01, pos.distanceTo(look) - 0.15);
       }
     } else if (this.camMode === 'Free') {
       this.camera.fov = 30;
     }
     this.camera.updateProjectionMatrix();
+  }
+  // hide the right arm (upper arm down, by skin weight) and the bow: a clear view of the left hand whatever the bow arm does
+  setHideRightArm(on) {
+    this.hideRightArm = on;
+    for (const set of Object.values(this.sets)) { for (const m of set.meshes) if (m.material.userData.hideArm) m.material.userData.hideArm.value = on ? 1 : 0; set.bow.visible = !on && set.bowShown !== false; }
+    this.render();
   }
 
   // ---------------------------------------------------------------------------------------------- render, pick, screenshot
