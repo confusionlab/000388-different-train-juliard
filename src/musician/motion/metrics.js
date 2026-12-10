@@ -35,9 +35,11 @@ export class Metrics {
       // round 5: finger order (crossing) per frame: the worst order violation of a finger against the previous one along the string
       // split: a lifted finger crossing its neighbour (motion) vs two pressing fingers whose stops are out of order (fingering)
       { const fs2 = L.fingers.filter((f) => f.f > 0); let cr = 0, crL = 0, crP = 0;
-        fs2.forEach((f, k) => { const c = f.cross || 0; cr = Math.max(cr, c); if (c > 1) { if (k > 0 && f.down > 0.45 && fs2[k - 1].down > 0.45) crP = 1; else crL = 1; } });
+        // measured on the real skin in the hand's frame (lefthand.js sepViol): lateral order violated by > 0.5 mm, or a neighbour's
+        // skin more than 3.5 mm in (3 mm skin give allowed between pressing fingers)
+        fs2.forEach((f, k) => { const c = Math.max(f.cross || 0, (f.sepPen || 0) > 3.5 ? f.sepPen : 0); cr = Math.max(cr, c); if ((f.cross || 0) > 0.5 || (f.sepPen || 0) > 3.5) { if (k > 0 && f.down > 0.45 && fs2[k - 1].down > 0.45) crP = 1; else crL = 1; } });
         this.d.cross.push(cr); if (crL || crP) this.crossFrames++; this.crossLifted += crL; this.crossPressed += crP;
-        if (crL || crP) this.worst.push({ frame: i, t: +t.toFixed(3), crossed_mm: +cr.toFixed(1), kind: crL ? 'lifted' : 'pressed' }); }
+        if (crL || crP) this.worst.push({ frame: i, t: +t.toFixed(3), crossed_mm: +cr.toFixed(1), kind: crL ? 'lifted' : 'pressed', order: fs2.map((f) => +(f.cross || 0).toFixed(1)), pen: fs2.map((f) => +(f.sepPen || 0).toFixed(1)) }); }
       this.d.wristFlex.push(Math.abs(L.wrist_deg.flex)); this.d.wristDev.push(Math.abs(L.wrist_deg.dev)); this.d.wristTwist.push(Math.abs(L.wrist_deg.twist));
       this.d.shortL.push(L.short_mm);
     }
@@ -67,6 +69,8 @@ export class Metrics {
       // pops per hand: a left finger dropping onto / lifting off the string within the frame (down changes by > 0.25, a fast
       // musical drop) is allowed; everything else over 15 deg/frame counts
       const FI = { thumb: 0, index: 1, middle: 2, ring: 3, pinky: 4 };
+      // the fingers' down as the motion realised it (round 5: a held finger yielding to its neighbour lifts off), else the brain's
+      const downs = [1, 2, 3, 4].map((f) => { const r = fr.report.left?.fingers?.find((q) => q.f === f); return r && Number.isFinite(r.down) ? r.down : S.left.fingers[f - 1].down; });
       let popL = false, popR = false, musical = false;
       for (const n of Object.keys(cur)) {
         if (!p1[n]) continue;
@@ -75,7 +79,7 @@ export class Metrics {
         const m = /^(\w+?)_0\d_([lr])$/.exec(n);
         if (m[2] === 'l') {
           const k = FI[m[1]];
-          const dd = k > 0 && this.prevDown ? Math.abs(S.left.fingers[k - 1].down - this.prevDown[k - 1]) : 0;
+          const dd = k > 0 && this.prevDown ? Math.abs(downs[k - 1] - this.prevDown[k - 1]) : 0;
           if (dd > 0.25) musical = true; else popL = true;
         } else popR = true;
         if (!(m[2] === 'l' && musical && !popL)) this.pops.bones[n] = (this.pops.bones[n] || 0) + 1;
@@ -84,7 +88,7 @@ export class Metrics {
       if (popR) this.pops.right++;
       if (popL || popR) this.worst.push({ frame: i, t: +t.toFixed(3), finger_pop_deg: +mx.toFixed(1), bone: mxn, hand: popL && popR ? 'both' : popL ? 'l' : 'r' });
     }
-    this.prevDown = S.left ? S.left.fingers.map((f) => f.down) : null;
+    this.prevDown = S.left ? [1, 2, 3, 4].map((f) => { const r = fr.report.left?.fingers?.find((q) => q.f === f); return r && Number.isFinite(r.down) ? r.down : S.left.fingers[f - 1].down; }) : null;
     this.prev.push(cur);
     if (this.prev.length > 2) this.prev.shift();
     // skin collisions of the left hand (real skinned MetaHuman hand vertices) with the strings / board, between fingers, and the

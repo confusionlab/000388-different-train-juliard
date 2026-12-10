@@ -142,6 +142,25 @@ export class LeftHand {
   // brain's prepared places can cross (cello 9.6-10 s: the 4th prepared over semitone 11.4 while the 3rd waited over 17)
   orderedFingers(L) {
     const F = L.fingers.map((f) => ({ ...f })), lifted = (f) => f.down < 0.45, G = 0.5;
+    // a held (keep) finger next to the sounding one yields when their stops are closer along the string than two fingertips are
+    // wide (high positions: a semitone is 10-15 mm): it lifts just off its stop (the pitch is the higher stop's). Players do not keep
+    // the lower finger down there; holding both pressed forced them through each other or off the sounding stop (round 5, m7)
+    const W0 = this.style.keepYield?.[0] ?? 0.009, W1 = this.style.keepYield?.[1] ?? 0.013;     // first-position semitones (16 mm) keep both down
+    // generalised: on the same string the stop nearest the bridge decides the pitch, so any pressed finger with a pressed neighbour
+    // bridge-wards on its string closer than that lifts off as the neighbour lands (also a sounding finger handing over to the next
+    // one a semitone up: both pressed, they were 8 mm apart in 7th position)
+    for (let k = 0; k < 4; k++) {
+      const f = F[k]; if (f.down < 0.45) continue;
+      let y = 1;
+      for (const j of [k - 1, k + 1]) {
+        const g = L.fingers[j]; if (!g || g.down < 0.45 || Math.abs(g.string - f.string) > 0.3) continue;
+        const dk = this.inst.stopDist(f.string, f.semis), dj = this.inst.stopDist(g.string, g.semis);
+        if (dj >= dk) continue;                                    // the neighbour is not nearer the bridge: f decides the pitch
+        const near = 1 - smooth(clamp((dk - dj - W0) / (W1 - W0), 0, 1));
+        y = Math.min(y, 1 - near * smooth(clamp((g.down - 0.45) / 0.5, 0, 1)));
+      }
+      if (y < 1) { f.down = lerp(0.3, f.down, y); f.hover = Math.min(f.hover ?? 0.01, 0.004); f.yielded = 1 - y; }
+    }
     for (let k = 1; k < 4; k++) if (lifted(F[k]) && F[k].semis < F[k - 1].semis + G) F[k].semis = F[k - 1].semis + G;
     for (let k = 2; k >= 0; k--) if (lifted(F[k]) && F[k].semis > F[k + 1].semis - G) F[k].semis = F[k + 1].semis - G;
     return F;
@@ -314,7 +333,9 @@ export class LeftHand {
       const Rh = m3.mul(Rt, base.Rh);
       base = { ...base, Rh, W: v3.add(base.K, m3.mulv(Rh, this.wristFromK)) };
     }
-    const targets = this.orderedFingers(L).map((fs, k) => this.fingerTarget(fs, L, T, k));
+    const LF = this.orderedFingers(L);
+    const targets = LF.map((fs, k) => this.fingerTarget(fs, L, T, k));
+    this._LF = LF;
     const thumbT = this.thumbTarget(L, T);
     const wtp = this.tpw(L);
     // in thumb position the frame formula is only a starting point: the wrist-straight and pad terms decide more
@@ -459,14 +480,27 @@ export class LeftHand {
     this._edgeHook = edgeHook;
     let capsPrev = null, ordPrev = null;
     const solved = [];
-    // round 5 (user: fingers must never cross, especially 2 and 3 in fast / strong movements): finger order along the string -
-    // each finger's tip and middle phalanx stay towards the bridge of the previous finger's (4 mm when either is lifted, 0 when
-    // both press: the stops decide there) - and no phalanx into its neighbour; both apply when either finger of the pair is lifted
-    const ORD_GAP = 0.004;
-    const ordPts = (ch, fk) => [ch.tip(fk[2]), v3.lerp(fk[1].p, fk[2].p, 0.5)];
-    const ordViol = (ch, fk, es, gap) => { if (!ordPrev) return [0, 0]; const q = ordPts(ch, fk); return q.map((x, j) => Math.max(0, v3.dot(v3.sub(x, ordPrev.p[j]), es) + gap)); };
+    // Fingers never cross (round 5, user feedback twice: the 2nd and 3rd in fast moves; in m7 the index tucked under the middle
+    // finger while both pressed, which an along-the-string tip check did not see). Between neighbours, pressed or lifted:
+    //  * lateral order in the hand's own frame: along the knuckle line (index -> pinky), the later finger's tip, distal phalanx,
+    //    DIP and middle phalanx stay at least SEP_GAP beyond the earlier finger's (4 mm when both press - semitone stops in high
+    //    positions are close -, 7 mm otherwise);
+    //  * no skin into the neighbour: the middle / distal phalanx skin samples of either finger against the other's capsules
+    //    (both directions), 3 mm skin give allowed when both press (fingertips squeezed side by side).
+    const lat = (() => { const a = v3.add(metaW[0].p, m3.mulv(metaW[0].R, this.fingers[0].bones[0].lp)), b = v3.add(metaW[3].p, m3.mulv(metaW[3].R, this.fingers[3].bones[0].lp)); return v3.norm(v3.sub(b, a)); })();
+    this._lat = lat; this._sepNext = null;
+    const sepPts = (ch, fk) => { const tip = ch.tip(fk[2]); return [tip, v3.lerp(fk[2].p, tip, 0.5), fk[2].p, v3.lerp(fk[1].p, fk[2].p, 0.5)]; };
+    // residual parts (metres, >= 0) for the pair (earlier A, later B); gap 0 / tol 0 measures a true crossing / penetration
+    const sepViol = (chA, fkA, chB, fkB, gap, tol) => {
+      const a = sepPts(chA, fkA), b = sepPts(chB, fkB);
+      const out = a.map((x, j) => Math.max(0, gap - v3.dot(v3.sub(b[j], x), lat)));
+      out.push(Math.max(0, chB.overlap(fkB, chA.capsules(fkA)) - tol), Math.max(0, chA.overlap(fkA, chB.capsules(fkB)) - tol));
+      return out;
+    };
+    const SEP = (downA, downB) => (downA > 0.45 && downB > 0.45 ? { gap: 0.004, tol: 0.003 } : { gap: 0.007, tol: 0.0005 });     // pressing fingertips squeeze up to 3 mm side by side
+    const SEP_W = process.env.SEP_OFF ? 0 : 1 / 0.0001;       // as stiff as a pressing pad's position (SEP_OFF: measure only)
     this.fingers.forEach((ch, k) => {
-      const fs = L.fingers[k];
+      const fs = this._LF?.[k] || L.fingers[k];
       const tg = targets[k];
       const parent = metaW[k];
       // a free finger in thumb position (usually the pinky) rests curled: its hover place matters little
@@ -495,9 +529,9 @@ export class LeftHand {
         if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
         // collisions on the real skin: no phalanx into the board, not into the previous finger
         r.push(boardPen(ch.skinPoints(fk), padTol) / 0.0015);
-        // two pressing neighbours: their stops (ordered by the brain) place them; constraining them too made pressed fingers jump
-        // when a neighbour landed a semitone away (full bakes: pops 3 -> 28), so the order / overlap terms act when either is lifted
-        { const both = tg.down > 0.45 && ordPrev?.down > 0.45; if (capsPrev) r.push(both ? 0 : ch.overlap(fk, capsPrev) / 0.0008); const ov = both ? [0, 0] : ordViol(ch, fk, tg.es, ORD_GAP); r.push(ov[0] / 0.0002, ov[1] / 0.0002); }
+        // never cross the previous finger (pressed or lifted; see SEP above); the next finger is checked in the sweeps below
+        if (ordPrev) { const g = SEP(ordPrev.down, tg.down); for (const v of sepViol(ordPrev.ch, ordPrev.fk, ch, fk, g.gap, g.tol)) r.push(v * SEP_W); } else for (let j = 0; j < 6; j++) r.push(0);
+        if (this._sepNext?.[k]) { const nx = this._sepNext[k], g = SEP(tg.down, nx.down); for (const v of sepViol(ch, fk, nx.ch, nx.fk, g.gap, g.tol)) r.push(v * SEP_W); } else for (let j = 0; j < 6; j++) r.push(0);
         // rest: the curled fingers stay 2 mm off the instrument's real surface (neck, board edge, ribs); round 3 had the
         // fingertips 7 mm into the board's edge there
         if (restW && this.instCloud) { let pen = 0; for (const w of ch.skinPoints(fk)) { const q = this.instCloud.nearest(m3.tmulv(T.R, v3.sub(w, T.p)), 0.012); if (q && 0.002 - q.d > pen) pen = 0.002 - q.d; } r.push(restW * pen / 0.001); }
@@ -514,34 +548,43 @@ export class LeftHand {
         sol.th = coherentStep(ch, parent, sol.th, prevF[k], resid, tg.down > 0.45, (drop ? 40 : 12) * DEG, iters,
           (fk2) => v3.dist(ch.support(fk2[2], ch.seg3, v3.neg(tg.n)), tg.target));
         // never cross: if the lagging (velocity-limited) finger would go through its neighbour, the fast move wins
-        if (sol.th !== free && Math.max(...ordViol(ch, ch.fk(parent, sol.th), tg.es, 0)) > 0.0005) sol.th = free;
+        if (sol.th !== free && ordPrev && Math.max(...sepViol(ordPrev.ch, ordPrev.fk, ch, ch.fk(parent, sol.th), 0, 0)) > 0.0005) sol.th = free;
       }
       const fk = ch.fk(parent, sol.th);
       const ovl = capsPrev ? ch.overlap(fk, capsPrev) : 0;
-      const ordv = ordViol(ch, fk, tg.es, 0);
       capsPrev = ch.capsules(fk);
-      ordPrev = { p: ordPts(ch, fk), down: tg.down };
+      ordPrev = { ch, fk, down: tg.down };
       const lr = ch.locals(sol.th);
       ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
       const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
-      out.report.push({ finger: k + 1, ovl_mm: ovl * 1000, cross_mm: Math.max(...ordv) * 1000, pen_mm: boardPen(ch.skinPoints(fk), padTol) * 1000, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
-      solved[k] = { ch, parent, resid, tg, fs, padTol };
+      out.report.push({ finger: k + 1, ovl_mm: ovl * 1000, cross_mm: 0, pen_mm: boardPen(ch.skinPoints(fk), padTol) * 1000, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
+      solved[k] = { ch, parent, resid, tg, fs, padTol, k };
     });
-    // back pass (round 5): the order term above moves the later finger; when that one presses (its stop pins it) and the earlier
-    // one is lifted, the earlier one gives way: re-solved to stay towards the nut of its pressing neighbour (cello 9.6-10 s: a
-    // guide 3rd sliding onto the semitone where the 4th presses on the next string crossed it by 13 mm)
-    for (let k = 2; k >= 0; k--) {
-      const A = solved[k], Bn = solved[k + 1], ra = out.report[k], rb = out.report[k + 1];
-      if (!A || !Bn || A.tg.down > 0.45 || !(Bn.tg.down > 0.45)) continue;
-      const pb = ordPts(Bn.ch, Bn.ch.fk(Bn.parent, rb.th));
-      const rev = (fk) => ordPts(A.ch, fk).map((x, j) => Math.max(0, v3.dot(v3.sub(pb[j], x), A.tg.es) + ORD_GAP));
-      if (Math.max(...rev(A.ch.fk(A.parent, ra.th))) < 0.0005) continue;
-      const s2 = A.ch.solve(A.parent, ra.th, (fk, th) => [...A.resid(fk, th), ...rev(fk).map((v) => v / 0.0002)], iters);
-      const fk2 = A.ch.fk(A.parent, s2.th), lr2 = A.ch.locals(s2.th);
-      A.ch.c.names.forEach((n, j) => { out.locals[n] = lr2[j]; });
-      const sp2 = A.ch.support(fk2[2], A.ch.seg3, v3.neg(A.tg.n));
-      Object.assign(ra, { th: s2.th, anat: A.ch.anat(s2.th), contact: sp2, err_mm: v3.dist(sp2, A.tg.target) * 1000 });
-      rb.cross_mm = Math.max(rb.cross_mm, 0) && Math.max(...rev(fk2)) * 1000;
+    // sweeps: the sequential pass only moved each finger away from the one before it; now every finger is re-solved against both
+    // neighbours as they stand (Gauss-Seidel, up to 3 sweeps) wherever a pair still crosses or touches beyond the allowance
+    const fkOf = (k2) => solved[k2].ch.fk(solved[k2].parent, out.report[k2].th);
+    const pairBad = (k2) => { const A = solved[k2], B = solved[k2 + 1], g = SEP(A.tg.down, B.tg.down); return Math.max(...sepViol(A.ch, fkOf(k2), B.ch, fkOf(k2 + 1), g.gap, g.tol)); };
+    for (let sw = 0; sw < (process.env.SEP_OFF ? 0 : commit ? 3 : 1); sw++) {
+      const bad = [0, 1, 2].filter((k2) => pairBad(k2) > 0.0003);
+      if (!bad.length) break;
+      const todo = new Set(); for (const k2 of bad) { todo.add(k2); todo.add(k2 + 1); }
+      for (const k2 of [...todo].sort((a2, b2) => (solved[a2].tg.down > 0.45) - (solved[b2].tg.down > 0.45))) {      // lifted ones first
+        const A = solved[k2];
+        ordPrev = k2 > 0 ? { ch: solved[k2 - 1].ch, fk: fkOf(k2 - 1), down: solved[k2 - 1].tg.down } : null;
+        this._sepNext = { [k2]: k2 < 3 ? { ch: solved[k2 + 1].ch, fk: fkOf(k2 + 1), down: solved[k2 + 1].tg.down } : null };
+        const s2 = A.ch.solve(A.parent, out.report[k2].th, A.resid, Math.max(8, iters >> 1));
+        const fk2 = A.ch.fk(A.parent, s2.th), lr2 = A.ch.locals(s2.th);
+        A.ch.c.names.forEach((n, j) => { out.locals[n] = lr2[j]; });
+        const sp2 = A.ch.support(fk2[2], A.ch.seg3, v3.neg(A.tg.n));
+        Object.assign(out.report[k2], { th: s2.th, anat: A.ch.anat(s2.th), contact: sp2, err_mm: v3.dist(sp2, A.tg.target) * 1000, along_mm: v3.dot(v3.sub(sp2, A.tg.target), A.tg.es) * 1000 });
+      }
+      this._sepNext = null;
+    }
+    // measurement on the real skin (metrics): true crossing (lateral order < 0) and skin into the neighbour beyond 1.5 mm
+    for (let k2 = 0; k2 < 3; k2++) {
+      const v = sepViol(solved[k2].ch, fkOf(k2), solved[k2 + 1].ch, fkOf(k2 + 1), 0, 0);
+      out.report[k2 + 1].cross_mm = Math.max(...v.slice(0, 4)) * 1000;
+      out.report[k2 + 1].sep_pen_mm = Math.max(v[4], v[5]) * 1000;
     }
     // thumb: pad lightly on the neck
     const ch = this.thumb;
@@ -568,7 +611,7 @@ export class LeftHand {
     const fk = ch.fk(handW, sol.th);
     const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
     out.report.push({ finger: 0, hook_mm: tw > 0.3 ? +(edgeHook(fk, ch) * 1000).toFixed(1) : 0, pen_mm: boardPen(ch.skinPoints(fk)) * 1000, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
-    if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = L.fingers.map((f) => f.down); this._trial = null; }
+    if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = (this._LF || L.fingers).map((f) => f.down); this._trial = null; }
     else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
     return out;
   }
