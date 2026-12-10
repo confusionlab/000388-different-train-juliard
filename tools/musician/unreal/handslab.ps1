@@ -160,11 +160,21 @@ if (-not $SkipRender) {
   WaitMh
   $a = @("-ExecutionPolicy", "Bypass", "-File", "$mhdir/mh_render.ps1", "-Map", $cfg.map, "-Res", $Res, "-Queue", "$work/render_queue.txt", "-Stamp", "hl_$Round$(if ($stillFrames) { '_stills' })", "-Timeout", "7200")
   if ($Shaders) { $a += "-Shaders" }
-  Note "CLAIM MH project: handslab.ps1 $Round render (-game, read-only; $($want -join ','), $what, frames $Frames, quality $Quality)"
-  try {
-    Say "render (GPU lock) $($a -join ' ')"
-    & powershell @a | ForEach-Object { Say $_ }
-  } finally { Note "DONE MH project: handslab.ps1 $Round render" }
+  $pngDir = if ($stillFrames) { "$out/stills" } else { "$out/png" }
+  function PngCount { @(Get-ChildItem $pngDir -Recurse -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $renderStart }).Count }
+  for ($try = 1; $try -le 2; $try++) {
+    if ($try -gt 1) { Say "render produced no frames (process died at load?); waiting for the project and retrying once"; Start-Sleep 60; WaitMh }
+    $renderStart = Get-Date
+    Note "CLAIM MH project: handslab.ps1 $Round render (-game, read-only; $($want -join ','), $what, frames $Frames, quality $Quality)"
+    try {
+      Say "render (GPU lock) $($a -join ' ')"
+      & powershell @a | ForEach-Object { Say $_ }
+    } finally { Note "DONE MH project: handslab.ps1 $Round render" }
+    $nPng = PngCount
+    Say "rendered $nPng images"
+    if ($nPng -gt 0) { break }
+  }
+  if ($nPng -eq 0) { throw "the render produced no images twice (see $($mhcfg.logs)/render_hl_$Round*.log)" }
 }
 if (-not $SkipEncode) {
   Say "encode + review page"

@@ -553,8 +553,12 @@ class CamRig:
             pos = damp(pos, float(cs.get("pos_follow", follow)), self.fps)
             rep["boom_shortened_frames"] = shortened
         # final visibility of the target from the smoothed path
-        vis = [self.sight(p, l, f, excl) for f, p, l in zip(fr, pos, look)]
-        rep["target_visible_share"] = round(sum(vis) / len(vis), 3)
+        if cs["target"] in ("body", "chest"):          # the target is inside the body: visibility means nothing for Wide / Side
+            for k in ("visible_share", "offset_deviation_deg"):
+                rep.pop(k, None)
+        else:
+            vis = [self.sight(p, l, f, excl) for f, p, l in zip(fr, pos, look)]
+            rep["target_visible_share"] = round(sum(vis) / len(vis), 3)
         rep["jitter_cm_per_frame2_p99"] = round(sorted(norm(sub(add(pos[i + 1], pos[i - 1]), mul(pos[i], 2))) for i in range(1, len(pos) - 1))[int(0.99 * (len(pos) - 3))], 4) if len(pos) > 3 else 0.0
         self.report[name] = rep
         return pos, look
