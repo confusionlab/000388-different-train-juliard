@@ -56,6 +56,28 @@ export const RIGS = {
       thighR: { a: 'thighR', b: 'kneeR', bones: ['thighR'], pct: 0.25 },
     },
   },
+  // UE5 MetaHuman body skeleton (T:/unreal/metahuman/body/*_mh_body.fbx). Finger chains start at the proximal phalanx (the
+  // metacarpal, e.g. index_metacarpal_l, is their parent and stays at its pose); there are no tip bones: the engine takes the
+  // fingertip from the skin (the farthest skinned vertex along the end phalanx). No head-top bone: the head capsule runs to the
+  // head joint itself. The anchors and capsules are the Mixamo ones (they are relative to joints, in the character's own frame:
+  // bring the skeleton into the glTF frame first, e.g. through Blender's glTF export, metres, facing +z) and the character needs
+  // `instrument` / `bow` bones carrying the meshes (as the web GLBs). Not exercised natively yet: Unreal's MetaHuman reads the
+  // procedural result through tools/unreal/metahuman/bl_retarget.py (docs/UNREAL.md, "Procedural bake").
+  metahuman: {
+    match: /^(pelvis|spine_0[1-5]|clavicle_[lr]|hand_[lr])$/,
+    strip: /^$/,
+    bones: {
+      hips: 'pelvis', spine: 'spine_02', spine1: 'spine_03', chest: 'spine_05', neck: 'neck_01', head: 'head', headTop: 'head',
+      clavL: 'clavicle_l', armL: 'upperarm_l', foreL: 'lowerarm_l', handL: 'hand_l',
+      clavR: 'clavicle_r', armR: 'upperarm_r', foreR: 'lowerarm_r', handR: 'hand_r',
+      thighL: 'thigh_l', kneeL: 'calf_l', footL: 'foot_l', toeL: 'ball_l',
+      thighR: 'thigh_r', kneeR: 'calf_r', footR: 'foot_r', toeR: 'ball_r',
+      instrument: 'instrument', bow: 'bow',
+    },
+    fingers: Object.fromEntries(['l', 'r'].map((sd) => [sd.toUpperCase(), Object.fromEntries(['thumb', 'index', 'middle', 'ring', 'pinky'].map((f) => [f, [1, 2, 3].map((k) => `${f}_0${k}_${sd}`)]))])),
+    get anchors() { return RIGS.mixamo.anchors; },
+    get capsules() { return { ...RIGS.mixamo.capsules, head: { a: 'neck', b: 'head', bones: ['head'], pct: 0.2 } }; },
+  },
 };
 
 // Instruments, in the mesh's own space (Blender Z-up coordinates, as measured by tools/train3d/quartet3d_dump.py into

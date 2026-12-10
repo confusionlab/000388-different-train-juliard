@@ -288,13 +288,19 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       const names = Object.keys(meta.players);
       // (fx: the look module, src/train/quartet3d_look.js; without its assets the plain materials below are used)
       const fxLoad = fx ? fx.load().catch((e) => { console.warn('look assets failed to load', e); fx = null; }) : null;
-      const [probe, drivers, strokes, ppEvents, ...gltfs] = await Promise.all([
+      const [probe, drivers, strokes, ppEvents, ppNotes, ...gltfs] = await Promise.all([
         new EXRLoader().loadAsync(`${base}/${layout?.probe || 'coach_probe.exr'}`),
         meta.drivers ? fetch(`${DIR}/${meta.drivers}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
         // bow-stroke events for the corrector's bow-stroke model (tools/train3d/perf_strokes.py); optional
         fetch(`${DIR}/${meta.strokes || 'strokes.json'}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         // events for the procedural playing engine (tools/train3d/procplay_events.py); optional
         fetch(`${DIR}/${meta.procplay || 'procplay.json'}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        // notes per player for the procedural engine's fingering and hands: a score (tools/train3d/score_notes.py) when there
+        // is one, else the transcription (tools/train3d/procplay_notes.py); ?pp_notes=<url> to try another file
+        (async () => {
+          const tryJ = (f) => fetch(f).then((r) => (r.ok && /json/.test(r.headers.get('content-type') || '') ? r.json() : null)).catch(() => null);
+          return (qs.get('pp_notes') ? await tryJ(qs.get('pp_notes')) : null) || (await tryJ(`${DIR}/score_notes.json`)) || (await tryJ(`${DIR}/procplay_notes.json`));
+        })(),
         ...names.map((n) => loader.loadAsync(`${DIR}/${meta.players[n].file}`)),
       ]);
       if (drivers) humanizer = createHumanizer(drivers, hzParams);
@@ -306,7 +312,7 @@ export function createQuartet3D({ renderer, world, video, base = '/train', grade
       corrector = createCorrector(drivers, cp, { strokes });
       if (ppEvents) {
         const ppSaved = qs.get('pp_json') ? await fetch(qs.get('pp_json')).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
-        procplay = createProcPlay(ppEvents, { ...(ppSaved || {}), ...ppParams, enabled: animMode === 'procedural' });
+        procplay = createProcPlay(ppEvents, { ...(ppSaved || {}), ...ppParams, enabled: animMode === 'procedural' }, { notes: ppNotes });
       }
       await fxLoad;
       probe.mapping = THREE.UVMapping;

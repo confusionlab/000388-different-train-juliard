@@ -76,6 +76,58 @@ The project now holds the 56.7 s segment (94.0 - 150.7 s, 1700 frames) from
 New character or instrument files: update `tools/train3d/quartet3d_assets.json`, rebuild the web `.blend` files as
 usual, then the same three steps. New masks: rerun `dt.ps1 export -Only textures`.
 
+## Procedural bake (the procedural engine as the single source)
+
+The web's procedural mode (`?anim=procedural`, docs/TRAIN.md "Procedural playing": notes, fingering, hands) is baked headless
+and keyed onto the same `*_anim.blend` armatures, so Unreal plays exactly what the browser shows (bake vs live max 0.04 deg).
+
+```
+node tools/train3d/procplay_bake.mjs [--params <procplay_params.json>]            # dev server on :3880 -> T:\dt-work\quartet3d\procplay\bake
+blender --background --factory-startup --python tools/unreal/blender_procplay_keys.py --                # -> T:\dt-work\quartet3d\procplay\work
+powershell -File tools/unreal/dt.ps1 export -Only players -Work T:/dt-work/quartet3d/procplay/work -Clip procplay
+blender --background --factory-startup --python tools/unreal/blender_procplay_fbxcheck.py --            # optional: FBX vs keyed action
+powershell -File tools/unreal/dt.ps1 build ; powershell -File tools/unreal/dt.ps1 shaders
+powershell -File tools/unreal/dt.ps1 render -Jobs "Warm:Default:still,Warm:Close:still,Warm:Aisle:still,Noir:Close:still,Warm:Close:clip" -Quality final
+powershell -File tools/unreal/dt.ps1 encode -Jobs "Warm:Close" -Quality final
+```
+
+`--params`: a parameter file from the web panel's **Download JSON** (default: the defaults); `--post` runs post-layers (e.g. the
+train-motion passenger response) after the pose every frame, see docs/TRAIN.md. `-Clip procplay` exports `<player>_procplay`
+instead of `<player>_human`. The project now holds the procedural bake (built and rendered 10 Dec 09:05-09:09, renders in
+`T:\unreal\renders\procplay_bake\`). The previous exports (`_human` clips from the 00:47 blends) are kept in
+`T:\unreal\src\players_human_backup_1210\`: copy them back into `T:\unreal\src\players\` and `dt.ps1 build` to return to them (or
+`dt.ps1 export -Only players -Work T:/dt-work/quartet3d/perf_long` for the humanised clips of the current blends). The blends behind
+the bake are the 06:59 ones (lengthened arms), so the skeletal meshes changed with it.
+Checks: `T:\dt-work\quartet3d\procplay\bake\bake_report.json` (bake vs live), `...\work\keys_report.json` (conversion checked on the
+captured clip, read-back), `...\work\fbx_check.json` (exported FBX vs keyed action, ≤ 0.004 mm).
+
+**MetaHuman cellist** (`DifferentTrains_MH`): her body animation comes from the same bake through the retarget (finger pads fitted
+to the source's pads on string and bow):
+
+```
+blender -b T:/dt-work/quartet3d/procplay/work/blend/cellist_anim.blend -P tools/unreal/metahuman/bl_retarget.py -- cellist --mh cellist_C --action cellist_procplay --tag procplay --qa
+#  -> T:\unreal\metahuman\anim\cellist_body_anim_procplay.json (55 bones incl. all fingers, UE local transforms, same format as cellist_body_anim.json),
+#     cellist_retarget_procplay.blend, cellist_retarget_report_procplay.json, qa_*_procplay.png
+```
+
+Import (when the MH project is free): `ue_anim.py` reads `anim/cellist_body_anim.json`, and the old cellist there (who draws only
+instrument and bow) must get the same animation, or her hands and the cello / bow disagree:
+
+```
+copy T:\unreal\metahuman\anim\cellist_body_anim.json          T:\unreal\metahuman\anim\cellist_body_anim_capture.json   (keep the captured one)
+copy T:\unreal\metahuman\anim\cellist_body_anim_procplay.json T:\unreal\metahuman\anim\cellist_body_anim.json
+powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/mh.ps1 ue_anim.py -Cmd              # -> /Game/MH/cellist/anim/A_cellist_body
+copy T:\unreal\src\players\cellist.fbx + cellist.json  T:\unreal\metahuman\src\players\               (the procplay export above)
+ue_build.py in the MH project with DT_SRC=T:/unreal/metahuman/src, stages import,sequences (T:\unreal\metahuman\PROGRESS.md, tmp/chain2.sh)
+```
+
+A new body animation means **the garments must be re-simulated** with the cloth pipeline (`tools/unreal/metahuman/cloth_sim_all.ps1`;
+it reads `anim/cellist_retarget.blend`: point it at `cellist_retarget_procplay.blend`, or copy that over once the cloth agent is done).
+Retarget quality on the MetaHuman's own (real-proportion) hand: right fingertips mean 0.3-2.2 mm; left ring / pinky ~0, index /
+middle / thumb mean 10 / 6 / 15 mm (the Meshy source hand is smaller and pivots towards the stopping finger) —
+`anim/cellist_retarget_report_procplay.json`. `RIGS.metahuman` (src/train/corrector_rigs.js) holds the MetaHuman skeleton for running
+the engine natively on her later; that path is not exercised yet.
+
 ## New looks
 
 Add an entry to `tools/unreal/looks.json` (copy `Warm`), then `dt.ps1 build -Stages scene,sequences`. `sun.dir` is the
@@ -155,3 +207,8 @@ powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/mh_render.ps1 [-
 | face animation | `python face_anim.py --out face/<player>_face_anim.json --plot ... --preview ...` | Procedural control-board curves from `drivers.json` and the baked humaniser: blinks, saccades and glances, lids following gaze, cue breaths, brow / jaw tension with loudness and bow, idle drift. |
 | scene | `ue_build.py` in this project (see `PROGRESS.md`), `mh.ps1 ue_mh_scene.py` | MetaHuman at the seat; the old character draws only instrument and bow; `/Game/MH/Seq/SEQ_MH_<player>` (body animation + face control rig) added to every `SEQ_<Look>_<Camera>` as a subsequence. |
 | studio | `mh.ps1 ue_studio.py -Set "MH_QUALITY=pathtraced;MH_YAWS=0,30,60,90"`, `mh_render.ps1 -Map /Game/MH/Maps/MH_Studio -Res 1100x1466` | Neutral soft-light portraits at the reference angles for the likeness sheet (`compare/`). |
+| garments | `cloth_sim_all.ps1`, `bl_cloth_fix.py`, `bl_cloth_export.py -- --tag <t> --abc`, `mh.ps1 ue_cloth.py` | Blender cloth sims of the garments (see `cloth/PROGRESS.md` in the work folder) -> Alembic -> geometry caches driven by `SEQ_MH_<player>`. The cache actors must be **running** (`mh_cloth.spawn_actors`): UE 5.8 ignores Sequencer's `TickAtThisTime` on a stopped cache, which froze every garment at Alembic frame 0 in round 2. |
+| body correctives | `mh.ps1 ue_body_pp.py -Cmd -Set "MH_BODY_PP=1"`, `bl_corrective_skin.py`, `bl_corrective_bake.py` | The body post-process ABP (RigLogic correctives) stays ON at render time; its per-frame corrective joint motion is measured in the real render (runtime probe) and baked into the cloth-sim rig (`garments_corr.blend`), so the garments are simulated against the body exactly as Unreal renders it. |
+| runtime probe | `$env:MH_RT="probe[,mask]"`, `$env:MH_RT_OUT=...`, `$env:MH_RT_HOOK=<repo>/tools/unreal/metahuman/ue_rt_hook.py`, then `mh_render.ps1` | Python hook inside the `-game` Movie Render Queue process (loaded by the project's `Content/Python/init_unreal.py`, copy in `tools/unreal/metahuman/project/`, only when `MH_RT` is set): every bone / cache time of the frames being rendered (`rt_read.py`); `mask` swaps to unlit masks for the skin-visibility metric (`bl_cover_mask.py`, `ue_mask_mats.py`, `rt_mask.py`). |
+| watchdog | `ue_watch.py` (used by `mh.ps1` / `mh_render.ps1`: `-Timeout`, `-MaxLogMB`) | Kills the Unreal process tree on a timeout or a log above ~200 MB. |
+| hand close-ups | `mh.ps1 ue_hands_cam.py` | `Cam_HandBow` / `Cam_HandNeck` and `SEQ_<Look>_Hand*` (copies of the Close sequences), keyed per frame on the hand positions from a probe. |

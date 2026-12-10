@@ -843,6 +843,9 @@ no tuning.
 | `vibRate` / `vibWidth` / `vibDelay` / `vibMin` | 1 / 1 / 1 / 300 ms | vibrato (x measured: 5.66 / 6.01 / 5.52 Hz; 35 / 27 / 21 cents; onset 30 / 95 / 70 ms) |
 | `sway` / `swayCapture` / `lean` / `breath` / `nod` / `glance` / `glanceFreq` / `headLife` / `shifts` / `instLife` | 1 / 0.8 / 1 / 1 / 1 / 1 / 1 / 1 / 1 / 1 | gains of the body layers |
 | `seed` | 1 | random seed of the organic layers |
+| `fingering` / `noteConf` / `bowString` | 1 / 0.35 / 1 | left hand from the notes and the fingering solver (0: the capture's finger estimate) / notes read with less confidence get a plausible fingering (capture string and finger) / the bow plays the string the fingering chose |
+| `fingerCurve` / `prePlace` / `keepDown` / `guide` / `hover` | 0.8 / 35 ms / 1 / 1 / 1 | end-joint bend as a share of the middle joint's / a finger is down this long before its note / lower fingers stay down / guide finger slides at shifts / lifted-finger height (x 9 mm, cello 12 mm) |
+| `bowFingerFlex` / `pinkyLight` / `indexAccent` | 1 / 1 / 1 | bow fingers flexed at the frog, extended at the tip / pinky lifts and straightens towards the tip / index presses into accents |
 
 **Controls.** Desktop bar: **Animation: Captured | Procedural** and the **Procedural** panel (scope all / one player, a
 slider per parameter, **Copy JSON**, **Download JSON**, **Defaults**). URL: `?anim=procedural|captured`,
@@ -884,6 +887,124 @@ horizontal (real: 29 mm for less expressive section leaders, 50-90 mm in a quart
 1-8 % at 1-3 Hz (real 22-43 % and 1-5 %). The Different Trains strokes are short (median 0.14-0.17 s against 0.22-0.30 s
 in the reference's Beethoven), which is most of the remaining distance for the violins' elbows and the cello.
 
+### Notes, fingering and hands
+
+```
+score_notes.json (a score, tools/train3d/score_notes.py)  ||  procplay_notes.json (the transcription, tools/train3d/procplay_notes.py)
+   -> procplay_fingering.js (string, finger, position per note: dynamic programming)    at load / on a parameter change
+   -> hand tracks (procplay.js handTracks: hand position + shifts, per finger string / stop / down, 120 Hz)
+   -> per frame: left hand frame on the neck, every pad solved onto its stop; bow-hand contacts solved onto the stick
+```
+
+**Notes.** `quartet3d.js` loads `score_notes.json` when it exists, else `procplay_notes.json` (`?pp_notes=<url>` for another
+file); same format: per player `notes: [[t0 s, t1 s, midi, confidence 0..1, string hint], ...]`. There is no score yet, so the
+notes come from the sound (`procplay_notes.py`): Spotify **basic-pitch** 0.4.0 (Apache-2.0, ONNX; its own venv
+`T:\dt-work\venv_bp`, see below) on the camera's two live microphone channels of `287_0880.MXF` (94.0 s + 56.75 s, extracted to
+`T:\dt-work\quartet3d\procplay\notes\ch1/ch2.wav`; channels 3-8 are silent) and the web mix, posteriors averaged. A note is a **bow
+stroke** (the capture times every bow change; strokes over 0.4 s are split into ≤ 0.3 s units so a slurred pitch change can
+appear). Voice assignment per player: an HMM over the units (states = the instrument's playable pitches), emission = the
+transcription's note activation over the unit (+ onset activation at the bow change) + fit to the capture's string estimate,
+transition = interval cost, plus a repetition prior (Different Trains is built of repeated figures: the local period of each
+player's figure, 2-12 strokes, pulls the pitches one and two periods away), two rounds. Confidence per note = the HMM marginal
+times the share of independent single-source decodes (mic 1, mic 2, mix) reading the same pitch.
+
+*Quality, candidly.* The room mics carry the tape part and the other players; the onset evidence is weak. The viola's long
+notes are read reliably (independent mics agree 91 %, 98 % of her playing time at confidence ≥ 0.5); the violins much less
+(mics agree 26-31 %, 65-68 % of the time ≥ 0.5) and the cello least (12 %, 57 %). The pitch material is consistent (F minor /
+D-flat: F4, A-flat, C, D-flat, B-flat), but individual cello and violin notes are often uncertain. Below `noteConf` (0.35) the
+engine does not trust the pitch and plays a plausible fingering instead (the capture's string and finger at the capture's
+hand position): 6-36 % of notes per player. A real score replaces all of this with `score_notes.py` (MusicXML / .mxl / MIDI;
+parts to players by `--map` or by instrument; `--align` fits the score's time to the captured bow changes: global scale +
+offset, onsets snapped to bow changes within 60 ms; checked by a MIDI round trip: 815 of 817 onsets matched, 0 ms error).
+
+*Rebuild.* basic-pitch needs its own venv (its TensorFlow does not run with the main venv's numpy): `uv venv T:/dt-work/venv_bp
+--python 3.11`, `uv pip install --python T:/dt-work/venv_bp/Scripts/python.exe "basic-pitch[onnx]" "setuptools<70"`, then
+`uv pip uninstall tensorflow tensorflow-intel` (it falls back to the ONNX model). Audio: `ffmpeg -ss 94.0 -t 56.75 -i
+287_0880.MXF -map 0:1 ch1.wav -map 0:2 ch2.wav` into `T:\dt-work\quartet3d\procplay\notes`. Then
+`T:/dt-work/venv_bp/Scripts/python.exe -I tools/train3d/procplay_notes.py` (posteriors are cached next to the audio; 7 s).
+
+**Fingering** (`procplay_fingering.js`, pure). Hand position `pos` = semitones above the open string of finger 1's normal place
+(violin, viola: half 1, first 2, third 5...; cello: half 1, first 2, second 3, third 4, fourth 5). Fingers relative to finger 1:
+violin / viola 0 (low 1: -1), 1 | 2, 3 | 4, 5 (4 or extended 6); cello closed 0-1-2-3, forward extension 0-2-3-4, backward
+-1-1-2-3. Viterbi over the notes; costs (`COST`): open strings cheap on short notes, dear on long ones (no vibrato), free on
+the lowest string; extensions and stretches; high positions; the capture's string estimate as a prior (so the bow, which plays
+the fingering's string, agrees with the capture); shifts (dearer in fast passages, cheap on an open string or in a rest);
+a finger moving to another note in the same position only by a semitone; the same finger across strings in fast notes;
+string crossings and skips. ~1-17 ms per player at load. Chords in a score: the top note is fingered, the others go to the
+next lower strings.
+
+**Hands.** *Tracks* (`handTracks`): the hand position moves with eased shifts that arrive `prePlace` before the note (the
+measured 240 ms or what the previous note leaves); the finger that played the note before a shift slides with the hand as a
+guide (lightly down); a finger drops `fingerDrop` before `prePlace` and stays down while idiomatic (`keepDown`: higher fingers
+on the same string, quick figures across strings, repeated notes), lifts before a lower note sounds on its string, when needed
+elsewhere, at a shift or a rest; free fingers hover over their natural places. Vibrato (measured rate, width, onset, share by
+note length) only on stopped notes, rocking about the stopping finger's actual stop.
+*Per frame* the left hand's frame sits on the neck at the hand position over the (smoothed) sounding string, and every pad is
+solved onto its target: the stop's place from the string length and the pitch (`L·(1 - 2^(-n/12))` from the nut), the string
+pressed to the fingerboard (action at that place, `LH_HAND`), or hovering above it. The solver (`solvePad`) is damped least
+squares on MCP flexion, abduction, PIP and DIP (DIP coupled to PIP by `fingerCurve`), with a fingertip-direction objective
+(end phalanx coming down onto the string at ~55 deg) in the first iterations and position-only ones last, joint limits,
+4 iterations from a table guess (pure function of time). Each player's hand frame is **calibrated** at load (knuckle place,
+pitch, lean, roll and their change across strings, by coordinate descent: all four pads on their natural stops with arched,
+mid-range joints), and each finger's comfortable reach is measured: the rigs' fingers are 45-65 % of a real player's (cello
+index 46 mm), too short to span a cello's first position, so the hand frame pivots towards each stopping finger (as small-handed
+cellists do) and kept-down fingers that this hand cannot reach lift. Thumb: under the neck's bass side opposite fingers 1-2
+(violin, viola), behind the neck (cello). *Bow hand*: the contacts are pads on the stick's surface (thumb bent under the frog,
+middle and ring draped over at the end joint, index at its middle joint, pinky curved on top; the cello's hold flatter,
+`HOLD_KIND`); the hand's place on the bow is calibrated per player; per frame the knuckles ride higher at the frog and lower at
+the tip (`bowFingerFlex`), pronation grows to the tip and with accents (`indexAccent`), the pinky lightens towards the tip
+(`pinkyLight`), finger strokes at bow changes come from the hand leading the stick; every contact solved per frame.
+
+**Hand metrics** (all 1700 frames, `node .work/procplay/hands_metrics.mjs` → `.work/procplay/hands_metrics.json`; stop error = the
+sounding finger's pad along its string against the theoretical stop of the note):
+
+| | cellist | violin_left | viola_right | violin_right |
+|---|---|---|---|---|
+| notes / fallback (conf < 0.35) | 230 / 83 | 313 / 73 | 119 / 2 | 163 / 23 |
+| transcription: time at conf ≥ 0.5 / ≥ 0.8; mics agree | 57 % / 2 %; 12 % | 68 % / 31 %; 31 % | 98 % / 90 %; 91 % | 65 % / 23 %; 26 % |
+| fingering: shifts, open strings, extensions | 7, 53, 0 | 5, 62, 0 | 0, 2, 0 | 3, 11, 0 |
+| stop vs theoretical place, mm p50 / p95 / max | 2.99 / 8.79 / 195.51 | 0.16 / 0.5 / 59.97 | 0.02 / 1.17 / 95 | 0.22 / 0.8 / 28.07 |
+| stops within 2 mm | 8.3 % | 99.0 % | 99.7 % | 98.2 % |
+| same, cents p50 / p95 | 10.77 / 33.6 | 1.03 / 4 | 0.11 / 8.24 | 1.41 / 6.84 |
+| pad to pressed string, mm p50 / p95 | 0.87 / 7.76 | 0.4 / 0.52 | 0.83 / 0.93 | 1.08 / 1.14 |
+| thumb outside the neck side (cello: behind it), mm p50; along vs fingers 1-2, mm p50 | -0.71; -9.55 | 1.2; 2.21 | 1.2; 3.55 | 5.97; 5.09 |
+| finger below the fingerboard > 1 mm: frames; p95 mm | 36 %; 10.03 | 66 %; 2.03 | 73 %; 7.33 | 42 %; 2.27 |
+| string inside a finger core > 1 mm: frames; p95 mm | 14 %; 1.81 | 67 %; 3.58 | 75 %; 2.95 | 41 %; 1.73 |
+| fingers inside each other > 1 mm: frames | 0.2 % | 0.1 % | 27.4 % | 0.0 % |
+| joint-limit violations / angles at a limit (of 40) | 0 / 9.5 | 0 / 7.43 | 0 / 4.24 | 0 / 11.79 |
+| bow contacts to target p50, mm (thumb / middle / pinky) | 1.91 / 1.41 / 5.49 | 27.19 / 13.84 / 10.15 | 0.21 / 0.65 / 0.02 | 22.84 / 2.86 / 19.07 |
+| bake vs live, deg max | 0.012 | 0.0069 | 0.0085 | 0.0408 |
+| non-finite values | 0 | 0 | 0 | 0 |
+
+Cost: procplay.update for all four players 0.30 ms per frame measured while other renders ran on the PC (0.24-0.29 ms idle; the hands add ~0.08 ms); no per-frame allocation in the hot path.
+
+Limits: the cello's hand reaches the extreme first-position stops only with residuals (rig fingers half length); violin_left's
+bow hand falls short of the bow in the upper half (the arm-reach issue below: 27 mm at p50), so his bow contacts are off there;
+violin_right's small fingers (pinky 23 mm) do not reach every bow contact; adjacent strings touch the side of some stopping
+fingers (string inside a finger's core); the Meshy hands are coarse meshes, so close-ups read as stylised hands.
+
+### Headless bake: the single source for Unreal
+
+The motion is a pure function of time (two phases per frame: every body, head and instrument first, then bows, arms and hands,
+so the bows' keep-out sees the neighbours at the same time whatever the order; IK quaternions normalised), so a headless page
+can sample it frame by frame and get exactly what the browser and the Quest show.
+
+```
+node tools/train3d/procplay_bake.mjs [--params procplay_params.json] [--post auto|none|<adapter.js>]   # -> T:\dt-work\quartet3d\procplay\bake
+blender --background --factory-startup --python tools/unreal/blender_procplay_keys.py --               # -> procplay\work\blend\<p>_anim.blend
+blender --background --factory-startup --python tools/unreal/blender_procplay_fbxcheck.py --           # (after the export) FBX vs keyed action
+```
+
+The bake writes per player every bone's local transform per source frame k (segment time k x 1001/30000 s) in the GLB's frame,
+the captured clip at three frames (to check the conversion) and `bake_report.json` (bake against the page's own live update at
+40 random frames). Post-layers run after the pose every frame, as live (e.g. the train-motion passenger response: any
+`window.__bakePostLayers` / `q3d.postLayers` entry or `q3d.trainshake`, `{ apply(t, ctx), carBody?(t) }`; a car-body track goes
+to `car_body.json`). `blender_procplay_keys.py` keys the bake onto the `*_anim.blend` armatures as `<player>_procplay` (glTF →
+Blender: the exporter writes `parent.matrix^-1 @ bone.matrix`, root bones behind the Y-up conversion; checked on the captured
+clip first: p95 0.0 deg / 0.0002 mm), then Unreal and the MetaHuman read it (docs/UNREAL.md, "Procedural bake").
+Measured: bake 15 s for 4 x 1700 frames; bake vs live max 0.04 deg (mean 0.00006); Blender read-back vs bake ≤ 0.056 deg,
+0.0005 mm; exported FBX vs keyed action ≤ 0.004 mm.
+
 **Not done, limits.** violin_left's captured strokes lie at 0.65-0.87 of the hair, beyond what his (lengthened) arm
 reaches with this hold (≈ 0.75 at 97 % of the arm): his bow hand falls short in the upper half (p50 38 mm); either the
 solve's stroke positions for him are biased towards the tip (his bow hand is hidden behind the cellist in the footage)
@@ -893,7 +1014,9 @@ The cellist's upper arm still enters the cello's side a little (p95 14 mm, from 
 chinrest's outer edge (as in the corrector). No eye bones, so glances are head turns. The stroke speed profile
 comes from Beethoven; elbow share along the bow does not yet rise towards the tip for violins as in real playing.
 
-**Unreal seams** (as for the corrector): rig data in `corrector_rigs.js` (`RIGS`), how each instrument is played in
+**Unreal seams** (as for the corrector): rig data in `corrector_rigs.js` (`RIGS`, now also `metahuman`: UE5 MetaHuman body
+skeleton names, metacarpal finger chains without tip bones: the engine takes the chain's parent frame through the metacarpal and
+the fingertip from the skin), how each instrument is played in
 `procplay_rigs.js` (`PP_KINDS`, `PP_PLAYERS`, `PP_MEASURED`, `HOLD_SPEC`); a pure core (three.js maths only, no DOM, no
 renderer); all parameters JSON-serialisable; the motion is a pure function of time, so a headless bake samples
 `update(t)` frame by frame. A rig without a clip passes no `sample` and its current pose becomes the base pose.

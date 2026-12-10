@@ -1,6 +1,9 @@
 """Retarget the solved performance from the Meshy / Mixamo rig to the fitted MetaHuman body skeleton. Blender, read-only on the sources.
 
   blender --background <perf>/blend/<player>_anim.blend --python bl_retarget.py -- <player> [--work T:/unreal/metahuman] [--frames a b] [--qa]
+          [--action <name>] [--tag <tag>]
+  --action: the source action (default <player>_human, else <player>_play), e.g. cellist_procplay (the procedural engine's bake,
+  tools/unreal/blender_procplay_keys.py); --tag: suffix of every output (<player>_body_anim_<tag>.json, _retarget_<tag>.blend, ...)
 
 In : <work>/body/<player>_mh_body.fbx, _mh_head.fbx (ue_body.py), the opened .blend (clip <player>_human), look-dev eye centres (optional).
 Out: <work>/anim/<player>_body_anim.json   local bone transforms per frame in Unreal axes (cm, quaternion xyzw) for ue_anim.py
@@ -34,6 +37,8 @@ WORK = opt("--work", "T:/unreal/metahuman")
 MH = opt("--mh", PLAYER)                         # prefix of the exported MetaHuman FBX files, e.g. cellist_C
 SCALE = float(opt("--scale", "0.95"))
 QA = "--qa" in own
+TAG = opt("--tag", "")
+SFX = f"_{TAG}" if TAG else ""
 os.makedirs(f"{WORK}/anim", exist_ok=True)
 T0 = time.time()
 def log(*a):
@@ -41,7 +46,7 @@ def log(*a):
 
 # ---------------------------------------------------------------------------------------------------------------- scene
 src = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-act = bpy.data.actions.get(PLAYER + "_human") or bpy.data.actions.get(PLAYER + "_play")
+act = bpy.data.actions[opt("--action")] if opt("--action") else (bpy.data.actions.get(PLAYER + "_human") or bpy.data.actions.get(PLAYER + "_play"))
 ad = src.animation_data or src.animation_data_create()
 ad.action = act
 if hasattr(ad, "action_slot") and act.slots:
@@ -423,7 +428,7 @@ for a_, b_, n_ in (("LeftForeArm", "lowerarm_l", "elbow_l"), ("RightForeArm", "l
                    ("LeftArm", "upperarm_l", "shoulder_l"), ("RightArm", "upperarm_r", "shoulder_r"), ("Head", "head", "head_joint")):
     d = np.linalg.norm(WP[:, OI[b_]] - sP[:, SI[src_name(a_)]], axis=1) * 100
     r[n_ + "_offset_cm"] = {"mean": round(float(d.mean()), 2), "max": round(float(d.max()), 2)}
-json.dump(r, open(f"{WORK}/anim/{PLAYER}_retarget_report.json", "w"), indent=1)
+json.dump(r, open(f"{WORK}/anim/{PLAYER}_retarget_report{SFX}.json", "w"), indent=1)
 log("REPORT", json.dumps(r))
 
 # ---------------------------------------------------------------------------------------------------------------- Unreal JSON
@@ -465,8 +470,8 @@ for n in KEYED:
         prev = q
         lq.append([round(float(v), 6) for v in q]); lpz.append([round(float(v), 4) for v in Pl])
     out["bones"][n] = {"q": lq, "p": lpz}
-json.dump(out, open(f"{WORK}/anim/{PLAYER}_body_anim.json", "w"))
-log("wrote", f"{WORK}/anim/{PLAYER}_body_anim.json", len(KEYED), "bones")
+json.dump(out, open(f"{WORK}/anim/{PLAYER}_body_anim{SFX}.json", "w"))
+log("wrote", f"{WORK}/anim/{PLAYER}_body_anim{SFX}.json", len(KEYED), "bones")
 
 # ---------------------------------------------------------------------------------------------------------------- Blender bake
 src.scale = (SCALE, SCALE, SCALE)             # the source rig in scene size next to the MetaHuman
@@ -533,10 +538,10 @@ if QA:
                 if body:
                     body.hide_render = not show_src
                 mh_mesh.hide_render = show_src
-                sc.render.filepath = f"{WORK}/anim/qa_{PLAYER}_{f:04d}_{vn}_{tag}.png"
+                sc.render.filepath = f"{WORK}/anim/qa_{PLAYER}_{f:04d}_{vn}_{tag}{SFX}.png"
                 bpy.ops.render.render(write_still=True)
     if body:
         body.hide_render = False
     mh_mesh.hide_render = False
-bpy.ops.wm.save_as_mainfile(filepath=f"{WORK}/anim/{PLAYER}_retarget.blend", copy=True)
+bpy.ops.wm.save_as_mainfile(filepath=f"{WORK}/anim/{PLAYER}_retarget{SFX}.blend", copy=True)
 log("DONE")

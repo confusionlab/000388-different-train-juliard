@@ -1,5 +1,6 @@
 # Different Trains / Unreal: one entry point for export, build and render.
-#   powershell -File tools/unreal/dt.ps1 export  [-Work T:/dt-work/quartet3d/perf]     Blender: coach + players -> T:/unreal/src, audio, small textures
+#   powershell -File tools/unreal/dt.ps1 export  [-Work T:/dt-work/quartet3d/perf] [-Clip procplay]   Blender: coach + players -> T:/unreal/src, audio, small textures
+#                                                     (-Clip: export <player>_<clip> instead of <player>_human, e.g. the procedural bake)
 #   powershell -File tools/unreal/dt.ps1 build   [-Stages import,materials,scene,sequences]
 #   powershell -File tools/unreal/dt.ps1 shaders                                        compile all materials (run after `build` when materials changed)
 #   powershell -File tools/unreal/dt.ps1 render  -Jobs "Warm:Default:still,Noir:Close:still,Warm:Default:clip" [-Quality review|final|pathtraced] [-Res 1920x1080] [-Detach]
@@ -12,6 +13,7 @@ param(
   [string]$Quality = "review",
   [string]$Res = "1920x1080",
   [string]$Only = "",
+  [string]$Clip = "",
   [switch]$Detach
 )
 $ErrorActionPreference = "Stop"
@@ -35,7 +37,9 @@ if ($Cmd -eq "export") {
     if ($rc -ne 0) { throw "coach export failed, see $logs/export_coach.log" }
   }
   if ($Only -eq "" -or $Only -eq "players") {
-    $rc = Run $cfg.blender @("--background", "--factory-startup", "--python", "$here/blender_export_players.py", "--", "--work", $Work, "--out", "$($cfg.src)/players") "$logs/export_players.log"
+    $pargs = @("--background", "--factory-startup", "--python", "$here/blender_export_players.py", "--", "--work", $Work, "--out", "$($cfg.src)/players")
+    if ($Clip -ne "") { $pargs += @("--clip", $Clip) }
+    $rc = Run $cfg.blender $pargs "$logs/export_players.log"
     if ($rc -ne 0) { throw "players export failed, see $logs/export_players.log" }
     $audio = Join-Path $repo $cfg.audio_source
     $seg = Join-Path $Work "seg/audio.wav"

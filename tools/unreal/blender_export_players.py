@@ -13,7 +13,8 @@ mesh import wants skinned geometry, so they are skinned 100 % to those bones her
 build decimates the instruments; unless --web-instruments the full-resolution models listed in quartet3d_assets.json
 are put in their place. Real strings (four wires, pegbox - nut - bridge -
 tailpiece), a bow-hair ribbon and clear cornea domes over the painted eyes (from the look-dev <person>_eyes.json) are
-added here. The clip exported is <person>_human when the .blend has it (--play for the un-humanised one).
+added here. The clip exported is <person>_human when the .blend has it (--play for the un-humanised one; --clip <name> for
+<person>_<name>, e.g. --clip procplay: the procedural engine's bake, tools/unreal/blender_procplay_keys.py).
 The source files are only read.
 """
 import json
@@ -279,7 +280,13 @@ def export(person):
     sc = bpy.context.scene
     arm = bpy.data.objects[person]
     human = bpy.data.actions.get(f"{person}_human")         # the baked humanised clip (the web adds it live to <person>_play)
-    if human and "--play" not in own:
+    clip = opt("--clip")                                    # e.g. procplay: <person>_procplay (blender_procplay_keys.py)
+    if clip:
+        act = bpy.data.actions[f"{person}_{clip}"]
+        arm.animation_data.action = act
+        if hasattr(arm.animation_data, "action_slot") and act.slots:
+            arm.animation_data.action_slot = act.slots[0]
+    elif human and "--play" not in own:
         arm.animation_data.action = human
     for tr in arm.animation_data.nla_tracks:
         tr.mute = True
