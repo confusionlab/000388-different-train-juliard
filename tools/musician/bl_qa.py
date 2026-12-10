@@ -226,7 +226,14 @@ def views(dbg):
     ex, ey, ez = (Vector(M[:, k].tolist()) for k in range(3))
     rh = dbg.get("gripR") or list(arm.matrix_world @ arm.pose.bones["hand_r"].head)
     rh = Vector(rh)
-    return {
+    G = {}
+    if d.get("bowT"):
+        Mb = np.array(d["bowT"][cur][:9]).reshape(3, 3).T
+        bx, by, bz = (Vector(Mb[:, k].tolist()) for k in range(3))
+        fr = Vector(d["bowT"][cur][9:12]) + bx * 0.012
+        G = {"grip_y": (fr + by * 0.22 + bz * 0.02, fr, 70), "grip_z": (fr + bz * 0.22 + by * 0.03, fr, 70), "grip_nz": (fr - bz * 0.22 + by * 0.03, fr, 70),
+             "grip_x": (fr - bx * 0.25 + by * 0.04, fr, 70)}
+    return {**G,
         "lh_front": (K + ez * 0.32 + ex * 0.10 + ey * 0.02, K, 70),          # from the audience, a little to the treble side
         "lh_side": (K + ex * 0.33 + ez * 0.06, K, 70),                       # from the treble side (the player's left for the cello)
         "lh_top": (K + ey * 0.30 + ez * 0.10, K - ey * 0.02, 60),            # down the neck from the scroll

@@ -46,15 +46,15 @@ export class Metrics {
     for (const n of Object.keys(fr.locals)) if (/^(thumb|index|middle|ring|pinky)_0[123]_[lr]$/.test(n)) cur[n] = fr.locals[n];
     if (this.prev.length) {
       const p1 = this.prev[this.prev.length - 1];
-      let mx = 0, mxj = 0;
+      let mx = 0, mxj = 0, mxn = '';
       for (const n of Object.keys(cur)) {
         if (!p1[n]) continue;
         const v = m3.angle(p1[n], cur[n]) / DEG;
-        mx = Math.max(mx, v);
+        if (v > mx) { mx = v; mxn = n; }
         if (this.prev.length > 1) { const p0 = this.prev[this.prev.length - 2]; const v0 = m3.angle(p0[n], p1[n]) / DEG; mxj = Math.max(mxj, Math.abs(v - v0)); }
       }
       this.d.fingerVel.push(mx); this.d.fingerJerk.push(mxj);
-      if (mx > 15) this.worst.push({ frame: i, t: +t.toFixed(3), finger_pop_deg: +mx.toFixed(1) });
+      if (mx > 15) this.worst.push({ frame: i, t: +t.toFixed(3), finger_pop_deg: +mx.toFixed(1), bone: mxn });
     }
     this.prev.push(cur);
     if (this.prev.length > 2) this.prev.shift();

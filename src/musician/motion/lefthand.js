@@ -27,6 +27,7 @@ export const CELLO_LH = {
   thumbPhi: 12,                 // deg: around the neck from the back centre towards the treble side
   thumbAtFinger: 1.6,           // thumb opposite this finger's place (between 1 and 2, nearer 2)
   vibHand: 1.6,                 // hand travel / stop travel in vibrato
+  pad: 0.004,                   // m: the pad's deepest point lies this far towards the nut from where the sounding length starts
 };
 
 export class LeftHand {
@@ -100,7 +101,7 @@ export class LeftHand {
       // kept fingers move with the hand (lightly on the string)
       semis -= 12 * Math.log2(1 - (this.vibTravel(L) * this.style.vibHand) / inst.stopDist(fs.string, fs.semis));
     }
-    const st = inst.stop(fs.string, semis);
+    const st = inst.stop(fs.string, semis, this.style.pad || 0);
     const freeTop = v3.madd(st.free, st.n, st.radius);
     const hFree = v3.dot(v3.sub(freeTop, st.top), st.n);
     const d = clamp(fs.down, 0, 1);

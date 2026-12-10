@@ -5,7 +5,7 @@ import { v3, m3, DEG, xf } from './math.js';
 import { BasePose } from './body.js';
 import { celloHold } from './hold.js';
 import { LeftHand, CELLO_LH } from './lefthand.js';
-import { Arm } from './arm.js';
+import { Arm, reachClavicle } from './arm.js';
 import { FINGERS } from './rig.js';
 import { BowPlacer, BowHand } from './bow.js';
 
@@ -46,6 +46,49 @@ export class Performer {
     }
     const T = this._hold.T;
     const report = { t, hold: { endpin: this._hold.endpinLength, kneeGap: this._hold.kneeGap } };
+    // ---------------- bow placement (physics; independent of the body)
+    const B = S.bow;
+    let shR = pose.p.get('upperarm_r');
+    const tipSign = -Math.sign(m3.tmulv(T.R, v3.sub(shR, T.p))[0]) || 1;      // the tip points away from the bow arm's side
+    const bp = this.placer.place(B, tipSign);
+    const Tb = { R: m3.mul(T.R, bp.R), p: v3.add(m3.mulv(T.R, bp.p), T.p) };
+    const lvl = B.level / (this.inst.n - 1);
+    // elbow of the bow arm: out to the right and down; higher towards the strings on the far side (cello: the A string)
+    const poleFor = (l) => v3.norm([-1.0, 0.1, -0.35 + 0.6 * (this.kind === 'cello' ? l : 1 - l)]);
+    const poleR = poleFor(lvl);
+    if (!this.bowHand.ref) {
+      // the reference grip is chosen together with a natural arm at a canonical stroke: mid-bow, between the middle strings
+      const bc = this.placer.place({ u: 0.5, level: (this.inst.n - 1) / 2, sound_point: 0.1, contact: 1, lift: 0, tilt: 0.1, skew: 0 }, tipSign);
+      const Tc = { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) };
+      this.bowHand.reference({ Tb: Tc, arm: this.armR, S: shR, pole: poleFor(0.5), poleWeight: 0.6 });
+    }
+    const wristEst = () => { const a2 = this.bowHand.adapt(B.u); const hb = this.bowHand._handBF(a2.R, a2.K); return v3.add(m3.mulv(Tb.R, hb.p), Tb.p); };
+    // ---------------- trunk takes part in the reach: when the bow hand is far (towards the tip, far strings) the upper body turns
+    // the bow shoulder forward and leans a little more over the instrument (smooth in the distance, before both arms are solved)
+    {
+      const Wt = wristEst();
+      const need = v3.dist(shR, Wt) - 0.86 * (this.armR.L1 + this.armR.L2);
+      const s = need > 0 ? Math.tanh(need / 0.07) : 0;
+      if (s > 0) {
+        const turn = 9 * s, lean = 4 * s;
+        const apply = (sg) => {
+          const loc = { ...locals };
+          for (const bn of ['spine_03', 'spine_04', 'spine_05']) {
+            const bb = rig.bone(bn), pb = pose.R.get(bb.parent);
+            const Rw = m3.mul(m3.mul(m3.axisAngle([0, 0, 1], sg * turn / 3 * DEG), m3.axisAngle(m3.mulv(pose.R.get(bn), m3.tmulv(bb.R, [1, 0, 0])), lean / 3 * DEG)), pose.R.get(bn));
+            loc[bn] = m3.tmul(pb, Rw);
+            // keep the parent chain consistent for the next bone: recompute after each
+          }
+          return loc;
+        };
+        let best = null;
+        for (const sg of [1, -1]) { const loc = apply(sg); const ps = rig.fk(loc, localP); const d = v3.dist(ps.p.get('upperarm_r'), Wt); if (!best || d < best.d) best = { d, loc }; }
+        Object.assign(locals, best.loc);
+        pose = rig.fk(locals, localP);
+        shR = pose.p.get('upperarm_r');
+      }
+      report.trunkReach = s;
+    }
     // ---------------- left arm + hand
     const L = S.left;
     const Sh = pose.p.get('upperarm_l');
@@ -57,16 +100,15 @@ export class Performer {
     report.left = { short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };
     report.debug = { targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K };
     pose = rig.fk(locals, localP);
-    // ---------------- bow + right arm + bow hand
-    const B = S.bow;
-    const shR = pose.p.get('upperarm_r');
-    const tipSign = -Math.sign(m3.tmulv(T.R, v3.sub(shR, T.p))[0]) || 1;      // the tip points away from the bow arm's side
-    const bp = this.placer.place(B, tipSign);
-    const Tb = { R: m3.mul(T.R, bp.R), p: v3.add(m3.mulv(T.R, bp.p), T.p) };
-    // elbow of the bow arm: out to the right and down; higher towards the strings on the far side (cello: the A string)
-    const lvl = B.level / (this.inst.n - 1);
-    const poleR = v3.norm([-1.0, 0.15, -0.9 + 0.55 * (this.kind === 'cello' ? lvl : 1 - lvl)]);
-    const rr = this.bowHand.solve(Tb, B.u, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleR, poleWeight: 0.8 });
+    shR = pose.p.get('upperarm_r');
+    // shoulder forward for reach (estimate the wrist from the grip without refinement)
+    {
+      const Wt = wristEst();
+      const rc = reachClavicle(rig, pose, 'r', Wt, this.armR);
+      if (rc.deg > 0) { locals.clavicle_r = rc.lR; pose = rig.fk(locals, localP); shR = pose.p.get('upperarm_r'); }
+      report.clavR_deg = rc.deg;
+    }
+    const rr = this.bowHand.solve(Tb, B.u, { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleR, poleWeight: 0.6 });
     Object.assign(locals, rr.locals);
     const solR = rr.sol;
     report.right = { short_mm: solR.short * 1000, wrist_deg: { flex: solR.wrist.flex / DEG, dev: solR.wrist.dev / DEG, twist: solR.wrist.twist / DEG },

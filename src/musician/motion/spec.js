@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { v3, clamp, lerp } from './math.js';
+import * as IJ from '../instrument.js';
 
 const lin = (pts, y) => {
   // piecewise-linear interpolation over [[y, value...], ...] (any order of y), clamped at the ends
@@ -123,12 +124,37 @@ export class Instrument {
     this.trebleSign = spec.treble_side === '-x' ? -1 : 1;
     const fb = spec.fingerboard;
     this.fb = fb;
+    this.real = !spec.provisional;           // the instrument agent's spec: geometry through src/musician/instrument.js
+    if (this.real) this._derive();
+  }
+  // body outline and top plate for specs that give bouts instead of an outline (collisions, QA geometry)
+  _derive() {
+    const b = this.spec.body;
+    if (!b.outline && b.lower_bout_y !== undefined) {
+      const yb = b.end_button ? b.end_button[1] : b.lower_bout_y - 0.16, yt = (this.spec.neck.heel_y || b.upper_bout_y + 0.13) + 0.012;
+      const lw = b.lower_bout_width / 2, cw = b.c_bout_width / 2, uw = b.upper_bout_width / 2;
+      b.outline = [[yb, 0.0], [yb + 0.03, lw * 0.62], [yb + 0.08, lw * 0.88], [b.lower_bout_y, lw], [(b.lower_bout_y + b.c_bout_y) / 2, (lw + cw) / 2 * 0.98], [b.c_bout_y - 0.03, cw * 1.03], [b.c_bout_y, cw],
+        [b.c_bout_y + 0.05, (cw + uw) / 2], [b.upper_bout_y, uw], [yt - 0.06, uw * 0.78], [yt - 0.02, uw * 0.4], [yt, 0.03]];
+      this.derivedOutline = true;
+    }
+    if (!b.top_plate && b.top_plate_at_bridge) {
+      // plate edge plane: from the bridge foot level to the neck root (where the board's underside meets the body)
+      const zb = b.top_plate_at_bridge[2], yh = this.spec.neck.heel_y || 0.41;
+      const zh = (b.chest_contact ? b.chest_contact[2] : zb - 0.12) + (this.kind === 'cello' ? 0.125 : 0.035);
+      b.top_plate = { z_at_bridge: zb, slope: (zh - zb) / yh, arch: this.kind === 'cello' ? 0.022 : 0.015 };
+      b.ribs = b.ribs || (this.kind === 'cello' ? 0.12 : 0.031);
+    }
   }
 
   // point on string i (fractional i interpolates between strings) at distance d from the bridge along it (unpressed)
   stringPoint(i, d) {
     const a = this._str(i);
     return v3.madd(a.bridge, a.dir, d);
+  }
+  _stopReal(i, semis, pad) {
+    const st = IJ.stopPoint(this.spec, i, semis, pad ? { pad } : {});
+    const free = IJ.stopPoint(this.spec, i, semis, { pressed: false, ...(pad ? { pad } : {}) }).p;
+    return { centre: st.p, n: st.normal, dir: st.dir, free, d: st.sounding_length, onBoard: st.onBoard };
   }
   _str(i) {
     if (Number.isInteger(i)) return this.strings[clamp(i, 0, this.n - 1)];
@@ -139,16 +165,20 @@ export class Instrument {
   }
   // distance from the bridge of the stop `semis` semitones above the open string (equal temperament on the vibrating length)
   stopDist(i, semis) { return this._str(i).L * Math.pow(2, -semis / 12); }
+  // heel of the neck (thumb limit before thumb position)
+  get heelY() { return this.spec.neck.heel_y; }
   // y (IF) of a stop on string i
   stopPoint(i, semis) { return this.stringPoint(i, this.stopDist(i, semis)); }
 
   // fingerboard surface height at (x, y) (cylindrical across, centre line from the spec's samples)
   boardZ(x, y) {
+    if (this.real) return IJ.fingerboard(this.spec, x, y).z;
     const zc = lin(this.fb.surface, y)[0];
     const R = this.fb.radius_across;
     return zc - (R - Math.sqrt(Math.max(R * R - x * x, 0)));
   }
   boardNormal(x, y) {
+    if (this.real) return IJ.fingerboard(this.spec, x, y).normal;
     const e = 0.001;
     const gx = (this.boardZ(x + e, y) - this.boardZ(x - e, y)) / (2 * e), gy = (this.boardZ(x, y + e) - this.boardZ(x, y - e)) / (2 * e);
     return v3.norm([-gx, -gy, 1]);
@@ -160,7 +190,16 @@ export class Instrument {
   // the stop as the finger makes it: the string pressed onto the board under the pad. Returns the string centre on the board
   // (`centre`), the top of the pressed string where the pad touches (`top`), the board normal there (`n`), the string's
   // direction (`dir`) and its radius.
-  stop(i, semis) {
+  stop(i, semis, pad = 0) {
+    if (this.real) {
+      const i0 = Math.floor(i), t = i - i0;
+      const a = this._stopReal(Math.min(i0, this.n - 1), semis, pad);
+      const b = t > 1e-6 ? this._stopReal(Math.min(i0 + 1, this.n - 1), semis, pad) : a;
+      const L3 = (u, v) => v3.lerp(u, v, t);
+      const r = lerp(this.strings[Math.min(i0, this.n - 1)].radius, this.strings[Math.min(i0 + 1, this.n - 1)].radius, t);
+      const centre = L3(a.centre, b.centre), n = v3.norm(L3(a.n, b.n));
+      return { centre, top: v3.madd(centre, n, r), n, dir: v3.norm(L3(a.dir, b.dir)), radius: r, free: L3(a.free, b.free), d: lerp(a.d, b.d, t), onBoard: a.onBoard };
+    }
     const s = this._str(i);
     const d = this.stopDist(i, semis);
     const p = v3.madd(s.bridge, s.dir, d);
@@ -179,6 +218,7 @@ export class Instrument {
   }
   // point on the neck's surface at y and angle phi (0 = the back centre, +pi/2 = the +x side), with its outward normal
   neckSurface(y, phi) {
+    if (this.real) { const q = IJ.neckPoint(this.spec, y, clamp(phi / (Math.PI / 2), -1, 1)); return { p: q.p, n: q.normal }; }
     const { depth, width, ztop, thick } = this.neckAt(y);
     const a = width / 2, b = depth - thick;           // semi-axes of the half-ellipse below the board's underside
     const zc = ztop - thick;

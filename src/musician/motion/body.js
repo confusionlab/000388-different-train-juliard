@@ -18,6 +18,7 @@ export class BasePose {
     this.fps = anim.fps || 30;
     this.frame = opts.frame ?? null;
     this.sway = opts.sway ?? 1;
+    this.lean = opts.lean ?? 7;          // deg: the trunk inclined forward over the instrument (spine_02..04 share it)
     this.bones = [...TORSO, ...LEGS, 'clavicle_l', 'clavicle_r'].filter((n) => anim.bones[n]);
   }
   _frameLocals(f) {
@@ -37,6 +38,12 @@ export class BasePose {
   at(t) {
     const f = this.frame !== null ? this.frame : t * this.fps;
     const { R, P } = this._frameLocals(f);
+    if (this.lean) {
+      for (const b of ['spine_02', 'spine_03', 'spine_04']) {
+        const bb = this.rig.bone(b), pb = this.rig.bone(bb.parent);
+        R[b] = m3.mul(m3.axisAngle(m3.tmulv(pb.R, [1, 0, 0]), (this.lean / 3) * DEG), R[b]);
+      }
+    }
     if (this.sway > 0) {
       // breathing (0.23 Hz): the upper spine extends a little and the chest rises; slow sway of the trunk (0.11 / 0.07 Hz),
       // a softer counter-motion of the head so the gaze stays calm. Amplitudes in degrees, small (a seated player at rest).

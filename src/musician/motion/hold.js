@@ -9,7 +9,8 @@ import { solveLin } from './chain.js';
 import { carry } from './body.js';
 
 export const CELLO_STYLE = {
-  lean: 34,           // deg: the string line from vertical, leaning back towards the player
+  lean: 34,           // deg: initial value; the lean is solved so the back meets the chest with the endpin at floorY
+  floorY: -0.50,      // m (rig y, - = forward): where the endpin stands on the floor in front of the player
   side: 9,            // deg: the neck towards the player's left (the scroll passes the left side of the head)
   turn: -6,           // deg: rotation about the instrument's axis; + turns the top towards the player's left
   chestGap: 0.018,    // m: clothes and soft tissue between the sternum skin and the cello's back
@@ -30,10 +31,11 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE) {
   const pinDir = v3.norm(v3.sub(pin0, button));
   const yB = style.backContactY;
   const head = carry(rig, pose, 'head', v3.add(rig.bone('head').p, [0, -0.025, 0.075]));   // skull centre: 7.5 cm above, 2.5 cm in front of the head joint (rest)
-  const back = [style.backContactX, yB, inst.topPlateZ(0, yB) - (spec.body.ribs || 0.12) - (spec.body.top_plate?.arch || 0.02) * 0.4];
+  const cc = spec.body.chest_contact;
+  const back = cc ? [style.backContactX, cc[1], cc[2] + 0.004] : [style.backContactX, yB, inst.topPlateZ(0, yB) - (spec.body.ribs || 0.12) - (spec.body.top_plate?.arch || 0.02) * 0.4];
   // rotation from the style angles; unknowns: endpin length, floor point (x, y)
-  const rot = (side) => {
-    const lean = style.lean * DEG, sd = side * DEG;
+  const rot = (side, leanDeg) => {
+    const lean = leanDeg * DEG, sd = side * DEG;
     // instrument +y (up the neck) leans back (+y of the rig = towards the player's back) and to the player's left (+x)
     const yW = v3.norm([Math.sin(sd), Math.sin(lean), Math.cos(lean)]);
     // +z (out of the top) faces forward (-y), made perpendicular; then the turn about +y
@@ -42,10 +44,10 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE) {
     return m3.mul(m3.axisAngle(yW, style.turn * DEG), R0);
   };
   const place = (x) => {
-    // x = [endpin length, floor x, floor y, side angle]
-    const R = rot(x[3]);
+    // x = [endpin length, floor x, lean, side angle]; the floor point's y is the style's
+    const R = rot(x[3], x[2]);
     const tipIF = v3.madd(button, pinDir, x[0]);
-    const p = v3.sub([x[1], x[2], 0], m3.mulv(R, tipIF));
+    const p = v3.sub([x[1], style.floorY, 0], m3.mulv(R, tipIF));
     return { R, p };
   };
   const resid = (x) => {
@@ -55,10 +57,10 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE) {
     const hIF = m3.tmulv(T.R, v3.sub(head, T.p));
     return [...v3.sub(b, target).map((v) => v * 100), (hIF[0] + style.headClear) * 100];
   };
-  let x = [v3.dist(pin0, button), (kneeL[0] + kneeR[0]) / 2, -0.55, style.side];
+  let x = [v3.dist(pin0, button), (kneeL[0] + kneeR[0]) / 2, style.lean, style.side];
   for (let it = 0; it < 30; it++) {
     const r = resid(x), J = [];
-    for (let j = 0; j < 4; j++) { const x2 = x.slice(); x2[j] += 1e-5 * (j === 3 ? 100 : 1); J.push(resid(x2).map((v, i) => (v - r[i]) / (1e-5 * (j === 3 ? 100 : 1)))); }
+    for (let j = 0; j < 4; j++) { const x2 = x.slice(); x2[j] += 1e-5 * (j >= 2 ? 100 : 1); J.push(resid(x2).map((v, i) => (v - r[i]) / (1e-5 * (j >= 2 ? 100 : 1)))); }
     const A = J.map((a) => J.map((b) => a.reduce((s, v, i) => s + v * b[i], 0)));
     for (let k = 0; k < 4; k++) A[k][k] += 1e-6;
     const g = J.map((a) => -a.reduce((s, v, i) => s + v * r[i], 0));
@@ -76,5 +78,5 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE) {
     return +(Math.abs(q[0]) - hw).toFixed(4);
   });
   const hq = toIF(head);
-  return { T, endpinLength: x[0], floor: [x[1], x[2]], side: x[3], kneeGap, headIF: hq, residual_mm: resid(x).slice(0, 3).map((v) => +(v * 10).toFixed(2)) };
+  return { T, endpinLength: x[0], floor: [x[1], style.floorY], lean: x[2], side: x[3], kneeGap, headIF: hq, residual_mm: resid(x).slice(0, 3).map((v) => +(v * 10).toFixed(2)) };
 }

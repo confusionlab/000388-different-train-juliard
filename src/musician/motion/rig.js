@@ -134,6 +134,27 @@ export class Rig {
     return (this._segLocal[key] = { bone: s.bone, pts, nrm });
   }
 
+  // a looser vertex set of a phalanx (weight >= thr on the phalanx bone and all its helper children except the next phalanx), in
+  // the bone's REST frame: for contacts on phalanges whose rigid set is tiny (the middle phalanx: most of its skin blends with
+  // the joint helpers)
+  segmentLoose(sd, f, k, thr = 0.5) {
+    const key = `${sd}:${f}${k}:${thr}`;
+    this._segLoose = this._segLoose || {};
+    if (this._segLoose[key]) return this._segLoose[key];
+    const bn = `${f}_0${k}_${sd}`, b = this.byName.get(bn), h = this.hands[sd];
+    const next = k < 3 ? `${f}_0${k + 1}_${sd}` : null;
+    const group = new Set();
+    const walk = (n) => { if (n === next) return; group.add(this.index.get(n)); for (const c of this.children.get(n) || []) walk(c); };
+    walk(bn);
+    const pts = [];
+    for (let i = 0; i < h.n; i++) {
+      let w = 0;
+      for (let j = 0; j < 4; j++) { const bi = h.B[i * 4 + j]; if (bi >= 0 && group.has(bi)) w += h.W[i * 4 + j]; }
+      if (w >= thr) pts.push(m3.tmulv(b.R, v3.sub([h.V[i * 3], h.V[i * 3 + 1], h.V[i * 3 + 2]], b.p)));
+    }
+    return (this._segLoose[key] = { bone: bn, pts });
+  }
+
   // finger chain: anatomical frames. For finger f on side sd: joints k = 1..3 (MCP, PIP, DIP; thumb: CMC, MCP, IP). Each joint
   // has, in its PARENT bone's rest frame at rest: `dir` (the segment direction), `flex` (flexion axis: positive rotation curls
   // the finger palmar) and `abd` (abduction axis). Rest flexion angles relative to a straight chain are recorded so limits are

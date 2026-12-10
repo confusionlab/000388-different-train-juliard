@@ -93,136 +93,276 @@ export class BowPlacer {
   }
 }
 
-// grip contacts on the bow in BF: { x, psi (deg around the stick from +z (away from the hair) towards +y), surface: 'stick' |
-// 'frog', seg: which phalanx surface touches, inset (m) }
+// Grip contacts on the bow in BF: x along the hair from the hair start, psi = angle around the stick from +z (away from the
+// hair) towards +y; frog: the pad rests on the frog's +y / -y face. seg: the phalanx whose skin touches (index: the middle
+// phalanx, 2). Postures (deg) are the hold's natural joint angles, used as strong priors.
+// Cello hold (cello BF: +y = up the strings, +z = away from the player): fingers hang over the stick from above, the stick lies
+// across the index's middle phalanx and the other fingers' end joints, ring finger on the frog's upper face, pinky over the
+// stick (not on top as on the violin), thumb bent with its tip in the corner of the frog and the stick from below.
+// (C. Mantel, Cello Technique, ch. "The bow hold"; L. Potter, The Art of Cello Playing; G. Bunting, Cello Technique)
 export const GRIP = {
   cello: {
-    thumb: { x: 0.006, psi: 180, seg: 3, side: -1 },
-    index: { x: 0.052, psi: 35, seg: 3 },
-    middle: { x: 0.010, psi: 20, seg: 3 },
-    ring: { x: -0.012, psi: 40, seg: 3, frog: true },
-    pinky: { x: -0.030, psi: 55, seg: 3, frog: true },
+    thumb: { x: 0.006, psi: 215, seg: 3, pose: { cmcFlex: 15, cmcAbd: 20, mcpFlex: 25, ipFlex: 40, cmcRoll: 0 } },
+    index: { x: 0.046, psi: 55, seg: 2, pose: { mcpFlex: 30, mcpAbd: 6, pipFlex: 45, dipFlex: 25 } },
+    middle: { x: 0.014, psi: 80, seg: 2, pose: { mcpFlex: 35, mcpAbd: 0, pipFlex: 60, dipFlex: 45 } },
+    ring: { x: -0.006, psi: 95, seg: 2, pose: { mcpFlex: 38, mcpAbd: -4, pipFlex: 62, dipFlex: 45 } },
+    pinky: { x: -0.022, psi: 95, seg: 3, pose: { mcpFlex: 40, mcpAbd: -8, pipFlex: 60, dipFlex: 35 } },
   },
+  // violin BF: +z = up (away from the strings), +y = towards the player: fingers drape over the far side (-y), pinky curved on top
   violin: {
-    thumb: { x: 0.004, psi: 190, seg: 3 },
-    index: { x: 0.050, psi: 60, seg: 3 },
-    middle: { x: 0.008, psi: 70, seg: 3 },
-    ring: { x: -0.010, psi: 75, seg: 3, frog: true },
-    pinky: { x: -0.026, psi: 0, seg: 3 },
+    thumb: { x: 0.004, psi: 150, seg: 3, pose: { cmcFlex: 15, cmcAbd: 20, mcpFlex: 25, ipFlex: 40, cmcRoll: 0 } },
+    index: { x: 0.048, psi: -70, seg: 2, pose: { mcpFlex: 35, mcpAbd: 8, pipFlex: 45, dipFlex: 20 } },
+    middle: { x: 0.012, psi: -85, seg: 3, pose: { mcpFlex: 45, mcpAbd: 0, pipFlex: 60, dipFlex: 30 } },
+    ring: { x: -0.006, psi: -90, seg: 3, frog: true, pose: { mcpFlex: 45, mcpAbd: -4, pipFlex: 60, dipFlex: 30 } },
+    pinky: { x: -0.022, psi: 0, seg: 3, pose: { mcpFlex: 40, mcpAbd: -8, pipFlex: 70, dipFlex: 35 } },
   },
 };
+GRIP.viola = GRIP.violin;
+
+const NAMES = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+const rotv = (dr) => (v3.len(dr) > 1e-12 ? m3.axisAngle(dr, v3.len(dr)) : m3.I());
 
 export class BowHand {
   constructor(rig, bowGeo, kind, sd = 'r') {
     this.rig = rig; this.bow = bowGeo; this.kind = kind; this.sd = sd;
     this.grip = GRIP[kind] || GRIP.violin;
-    this.chains = { thumb: new Chain(rig, sd, 'thumb'), index: new Chain(rig, sd, 'index'), middle: new Chain(rig, sd, 'middle'), ring: new Chain(rig, sd, 'ring'), pinky: new Chain(rig, sd, 'pinky') };
+    this.chains = Object.fromEntries(NAMES.map((f) => [f, new Chain(rig, sd, f)]));
+    this.seg = Object.fromEntries(NAMES.map((f) => [f, this.grip[f].seg === 2 ? rig.segmentLoose(sd, f, 2) : this.chains[f].seg3]));
     const b = (n) => rig.bone(`${n}_${sd}`);
     this.hand = b('hand');
     const i1 = b('index_01').p, p1 = b('pinky_01').p;
     this.Kr = v3.lerp(i1, p1, 0.5);
     this.Br = m3.frameXY(v3.norm(v3.sub(this.Kr, this.hand.p)), v3.norm(v3.sub(p1, i1)));
     this.wristFromK = m3.tmulv(this.hand.R, v3.sub(this.hand.p, this.Kr));
-    this.prev = null; this.prevX = null;
+    this.palmarH = m3.tmulv(this.hand.R, rig.hands[sd].palmar);
+    this.prev = null; this.prevX = null; this.ref = null;
+    this.drape = true;
+    // explicit hold frames in BF (see reference()); cello: hand axis down the strings (-y) slanted to the tip (+x) and a little
+    // outward (+z); knuckles 4 cm above, 1.5 cm outside the stick at the ferrule
+    this.explicit = kind === 'cello' ? { axis: [0.30, -0.90, 0.25], K: [0.014, 0.040, 0.020] } : { axis: [0.45, -0.75, -0.45], K: [0.016, 0.030, 0.035] };
   }
-  // grip target in BF: point on the stick / frog surface and its outward normal
   gripTarget(name) {
     const g = this.grip[name];
     const st = this.bow.stickAt(g.x);
     const ps = g.psi * DEG;
-    const nrm = [0, Math.sin(ps), Math.cos(ps)];
-    if (g.frog && g.x < 0) {
-      // the frog: a block under the stick, half width ~ 8 mm (cello) / 6.5 mm (violin); the pad lies on its outer side
+    if (g.frog && g.x < 0.002) {
+      // the frog block under the stick: half width (along BF y) ~ 8.5 mm cello / 6.8 mm violin; the pad on its +-y face, a little
+      // below the stick
       const hw = this.kind === 'cello' ? 0.0085 : 0.0068;
-      const zc = st.p[2] - st.r - 0.006;
-      return { p: [g.x, Math.sin(ps) > 0 ? hw : -hw, zc + 0.004 * Math.cos(ps)], n: [0, Math.sign(Math.sin(ps)) || 1, 0] };
+      const sy = Math.sin(ps) >= 0 ? 1 : -1;
+      return { p: [g.x, sy * hw, st.p[2] - st.r - 0.004], n: [0, sy, 0] };
     }
+    const nrm = [0, Math.sin(ps), Math.cos(ps)];
     return { p: v3.madd(st.p, nrm, st.r), n: nrm };
   }
-  // the hand frame relative to the bow (BF): knuckles above the stick, knuckle line along the stick (slanted), hand axis
-  // hanging down over the stick; flexes at the frog / extends and pronates towards the tip (u)
-  baseFrame(u) {
-    const cello = this.kind === 'cello';
-    const flex = 1 - u;                                       // 1 at the frog
-    const K = cello ? [0.022, 0.050 - 0.006 * flex, 0.020] : [0.020, -0.04, 0.035];
-    const slant = (cello ? 22 : 42) * DEG + (cello ? 6 : 10) * DEG * (u - 0.5);
-    const kl = m3.mulv(m3.axisAngle([0, 0, 1], 0), [-Math.cos(slant), 0, -Math.sin(slant)]);   // index -> pinky: towards the frog
-    const axis = cello ? v3.norm([0.25, -0.75, 0.6]) : v3.norm([0.3, 0.6, -0.7]);
-    return { K, kl, axis };
-  }
-  // world pose of the hand for a bow transform (BF -> world) and delta x
-  handPose(Tb, u, x) {
-    const F = this.baseFrame(u);
-    const K = v3.add(v3.add(m3.mulv(Tb.R, F.K), Tb.p), x.slice(0, 3));
-    const Bt = m3.frameXY(m3.mulv(Tb.R, F.axis), m3.mulv(Tb.R, F.kl));
-    let Rh = m3.mul(m3.mul(Bt, m3.T(this.Br)), this.hand.R);
-    const dr = x.slice(3, 6);
-    if (v3.len(dr) > 1e-12) Rh = m3.mul(m3.axisAngle(dr, v3.len(dr)), Rh);
-    return { Rh, W: v3.add(K, m3.mulv(Rh, this.wristFromK)), K };
-  }
+  // hand (rotation + wrist position) in BF from a hand-in-BF transform {R, K}
+  _handBF(R, K) { return { R, p: v3.add(K, m3.mulv(R, this.wristFromK)) }; }
   metaFrom(handW, f) {
     const b = this.rig.bone(`${f}_metacarpal_${this.sd}`);
     return { R: m3.mul(handW.R, b.lR), p: v3.add(handW.p, m3.mulv(handW.R, b.lp)) };
   }
-  solveFingers(Tb, handW, iters, commit) {
+  // fingers on the grip from a hand transform; Tb = BF -> world (identity for the reference solve)
+  solveFingers(Tb, handW, iters, commit, flex = 0) {
     const out = { locals: {}, report: [] };
-    for (const name of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
-      const ch = this.chains[name];
-      const g = this.gripTarget(name);
-      const tgt = v3.add(m3.mulv(Tb.R, g.p), Tb.p), nw = m3.mulv(Tb.R, g.n);
+    for (const name of NAMES) {
+      const ch = this.chains[name], g = this.grip[name];
+      const gt = this.gripTarget(name);
+      const tgt = v3.add(m3.mulv(Tb.R, gt.p), Tb.p), nw = m3.mulv(Tb.R, gt.n);
       const parent = name === 'thumb' ? handW : this.metaFrom(handW, name);
-      const pref = name === 'thumb' ? ch.fromAnat({ cmcFlex: 15, cmcAbd: 20, mcpFlex: 30, ipFlex: 40, cmcRoll: 0 })
-        : ch.fromAnat({ mcpFlex: 45, mcpAbd: 0, pipFlex: 55, dipFlex: 25 });
+      // posture prior: flexed more at the frog (flex > 0), extended towards the tip (flex < 0)
+      const pz = { ...g.pose };
+      if (name !== 'thumb') { pz.mcpFlex += 8 * flex; pz.pipFlex += 14 * flex; pz.dipFlex += 6 * flex; } else { pz.mcpFlex += 6 * flex; pz.ipFlex += 12 * flex; }
+      const pref = ch.fromAnat(pz);
+      const seg = this.seg[name];
+      const k = g.seg === 2 ? 1 : 2;
+      // the stick's axis near this finger (world)
+      const st = this.bow.stickAt(g.x);
+      const a0 = v3.add(m3.mulv(Tb.R, st.p), Tb.p), ad = m3.mulv(Tb.R, [1, 0, 0]);
+      const drape = name !== 'thumb' && this.drape;
       const resid = (fk, th) => {
-        const sp = ch.support(fk[2], ch.seg3, v3.neg(nw));
-        const r = v3.sub(sp, tgt).map((v) => v * 4000);
-        for (let j = 0; j < ch.nP; j++) r.push((th[j] - pref[j]) * 0.1);
+        let r;
+        if (drape) {
+          // the finger falls onto the stick wherever it meets it: soft-min over the contact phalanx's skin of the distance to the
+          // stick's surface = 0, and the contact near its usual place along the stick (weak)
+          const T = fk[k];
+          let mn = Infinity, sx = 0, sw = 0, best = null;
+          const ds = seg.pts.map((q) => { const w = v3.add(T.p, m3.mulv(T.R, q)); const rel = v3.sub(w, a0); const al = v3.dot(rel, ad); const d = v3.len(v3.sub(rel, v3.scale(ad, al))) - st.r; if (d < mn) mn = d; return [d, al]; });
+          for (const [d, al] of ds) { const e = Math.exp(-(d - mn) / 0.0004); sw += e; sx += e * al; }
+          const dmin = mn - 0.0004 * Math.log(sw / 1);
+          r = [dmin * 3000, (sx / sw) * 120];
+        } else {
+          const sp = ch.support(fk[k], seg, v3.neg(nw));
+          r = v3.sub(sp, tgt).map((v) => v * 3000);
+        }
+        for (let j = 0; j < ch.nP; j++) r.push((th[j] - pref[j]) * 0.35);
         return r;
       };
       const th0 = this.prev?.[name] || pref;
       const sol = ch.solve(parent, th0, resid, iters);
       const fk = ch.fk(parent, sol.th);
-      const lr = ch.locals(sol.th);
-      ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
-      const sp = ch.support(fk[2], ch.seg3, v3.neg(nw));
-      out.report.push({ name, err_mm: v3.dist(sp, tgt) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tgt });
+      ch.locals(sol.th).forEach((lr, j) => { out.locals[ch.c.names[j]] = lr; });
+      let sp = ch.support(fk[k], seg, v3.neg(nw)), err = v3.dist(sp, tgt) * 1000;
+      if (drape) {
+        // report the gap / penetration to the stick surface of the closest skin point
+        let mn = Infinity, bp = sp;
+        for (const q of seg.pts) { const w = v3.add(fk[k].p, m3.mulv(fk[k].R, q)); const rel = v3.sub(w, a0); const al = v3.dot(rel, ad); const d = v3.len(v3.sub(rel, v3.scale(ad, al))) - st.r; if (d < mn) { mn = d; bp = w; } }
+        sp = bp; err = Math.abs(mn) * 1000;
+      }
+      out.report.push({ name, err_mm: err, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tgt, dev: sol.th.reduce((a2, v, j) => a2 + ((v - pref[j]) / DEG) ** 2, 0) ** 0.5 });
     }
     if (commit) this.prev = Object.fromEntries(out.report.map((r) => [r.name, r.th]));
     return out;
   }
-  solve(Tb, u, ctx) {
-    const evalX = (x, iters, commit) => {
-      const hp = this.handPose(Tb, u, x);
-      const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, coarse: !commit, range: 80 * DEG });
-      const handW = { R: hp.Rh, p: sol.W };
-      const fin = this.solveFingers(Tb, handW, iters, commit);
-      const r = [];
-      for (const f of fin.report) {
-        r.push(f.err_mm / (f.name === 'thumb' || f.name === 'middle' ? 0.5 : 1.5));
-        const a = f.anat;
-        if (f.name !== 'thumb') { const band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0); r.push(band(a.mcpFlex, 15, 75, 12), band(a.pipFlex, 20, 95, 12), band(a.dipFlex, 0, 55, 12), band(Math.abs(a.mcpAbd), 0, 18, 8)); }
+  // one-time reference grip in BF: the hand pose that puts the pads on the grip with the hold's natural finger postures
+  reference(ctx = null) {
+    if (this.ref) return this.ref;
+    if (this.explicit) {
+      // the hold placed by pedagogy: knuckles above / outside the stick, the hand hanging along its axis, the knuckle line along
+      // the stick (index towards the tip); the fingers then fall onto the stick
+      const H = this.explicit;
+      const axis = v3.norm(H.axis), kl = v3.norm(v3.perp([-1, 0, 0], axis));
+      const B = m3.frameXY(axis, kl);
+      const R = m3.mul(m3.mul(B, m3.T(this.Br)), this.hand.R);
+      const I = { R: m3.I(), p: [0, 0, 0] };
+      this.prev = null;
+      const axR = m3.mulv(R, m3.tmulv(this.hand.R, v3.norm(v3.sub(this.Kr, this.hand.p))));
+      const cost = (x) => {
+        const R2 = m3.mul(rotv(x.slice(3, 6)), R), K2 = v3.add(H.K, x.slice(0, 3));
+        const fin = this.solveFingers(I, this._handBF(R2, K2), 16, false);
+        const r = [];
+        for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' ? 0.5 : 0.4)); r.push(f.dev / 15); }
+        r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / (14 * DEG)));
+        return { r, fin, R: R2, K: K2 };
+      };
+      let x = [0, 0, 0, 0, 0, 0], cur = cost(x), e = cur.r.reduce((a2, b2) => a2 + b2 * b2, 0);
+      for (let it = 0; it < 30; it++) {
+        const J = [];
+        for (let j = 0; j < 6; j++) { const h = j < 3 ? 0.0004 : 0.008; const x2 = x.slice(); x2[j] += h; J.push(cost(x2).r.map((v, i) => (v - cur.r[i]) / h)); }
+        const A = J.map((a2) => J.map((b2) => a2.reduce((s2, v, i) => s2 + v * b2[i], 0)));
+        for (let k2 = 0; k2 < 6; k2++) A[k2][k2] += 1e-3 + A[k2][k2] * 0.1;
+        const g = J.map((a2) => -a2.reduce((s2, v, i) => s2 + v * cur.r[i], 0));
+        const dx = solveLin(A, g);
+        if (!dx) break;
+        let ok = false, step = 1;
+        for (let ls = 0; ls < 5; ls++) { const x2 = x.map((v, i) => v + dx[i] * step); const c2 = cost(x2), e2 = c2.r.reduce((a2, b2) => a2 + b2 * b2, 0); if (e2 < e) { x = x2; cur = c2; e = e2; ok = true; break; } step *= 0.5; }
+        if (!ok) break;
       }
+      this.prev = null;
+      const fin = this.solveFingers(I, this._handBF(cur.R, cur.K), 40, true);
+      this.ref = { R: cur.R, K: cur.K, fin, e, x };
+      return this.ref;
+    }
+    if (!ctx && this.refCtx) ctx = this.refCtx;
+    const I = { R: m3.I(), p: [0, 0, 0] };
+    const cello = this.kind === 'cello';
+    const cost = (x) => {
+      const R = m3.mul(rotv(x.slice(3, 6)), this.R0);
+      const K = v3.add(this.K0, x.slice(0, 3));
+      const hw = this._handBF(R, K);
+      const fin = this.solveFingers(I, hw, 14, false);
+      const r = [];
+      for (const f of fin.report) { r.push(f.err_mm / 0.4); r.push(f.dev / 12); }
+      // the fingers cross the stick, slanted towards the tip: the proximal phalanx (MCP -> PIP) has an along-stick share sin(slant)
+      const slant = (cello ? 25 : 45) * DEG;
+      for (const name of ['index', 'middle', 'ring', 'pinky']) {
+        const ch = this.chains[name], rep = fin.report.find((q) => q.name === name);
+        const fk = ch.fk(this.metaFrom(hw, name), rep.th);
+        const d1 = v3.norm(v3.sub(fk[1].p, fk[0].p));
+        r.push((d1[0] - Math.sin(slant)) / 0.12);
+      }
+      // the hand hangs over the stick: its axis (wrist -> knuckles) in BF. Cello: down the strings (-y), over the outer side (+z),
+      // slanted a little towards the tip (+x). Violin: over the far side (-y) and down onto the stick (-z), slanted to the tip.
+      const axW = v3.norm(m3.mulv(R, m3.tmulv(this.hand.R, v3.norm(v3.sub(this.Kr, this.hand.p)))));
+      const axPref = cello ? v3.norm([0.30, -0.90, 0.30]) : v3.norm([0.45, -0.75, -0.45]);
+      r.push((1 - v3.dot(axW, axPref)) / 0.03);
+      if (ctx) {
+        // a natural arm at the canonical bow pose: neutral wrist with the elbow near its preferred place
+        const Rh = m3.mul(ctx.Tb.R, hw.R), W = v3.add(m3.mulv(ctx.Tb.R, hw.p), ctx.Tb.p);
+        const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
+        r.push(sol.wrist.flex / (20 * DEG), sol.wrist.dev / (12 * DEG), Math.max(0, Math.abs(sol.wrist.twist) - 60 * DEG) / (15 * DEG), sol.short * 1000 / 3);
+      }
+      return { r, fin, R, K };
+    };
+    let best = null;
+    // candidates: knuckles above the stick (+y cello / +z violin), palm towards the stick, several rolls about the stick
+    for (const roll of [-120, -90, -60, -30, 0, 30, 60, 90]) for (const yaw of [-25, 0, 25]) {
+      const up = cello ? [0, 1, 0] : [0, 0, 1];
+      const palm0 = v3.neg(up);
+      let pal = m3.mulv(m3.axisAngle([1, 0, 0], roll * DEG), palm0);
+      const kl0 = m3.mulv(m3.axisAngle(pal, yaw * DEG), [-1, 0, 0]);
+      // hand axis from palmar x knuckle line; rest relation: B = [axis, kl], palmar = sign * axis x kl
+      const axis = v3.norm(v3.cross(kl0, pal));
+      const B = m3.frameXY(axis, kl0);
+      this.R0 = m3.mul(m3.mul(B, m3.T(this.Br)), this.hand.R);
+      // check palmar direction; flip the axis if the rig's hand is the other handedness
+      const palNow = m3.mulv(this.R0, this.palmarH);
+      if (v3.dot(palNow, pal) < 0) { const B2 = m3.frameXY(v3.neg(axis), kl0); this.R0 = m3.mul(m3.mul(B2, m3.T(this.Br)), this.hand.R); }
+      this.K0 = v3.add([0.012, 0, 0.0], v3.scale(up, 0.042));
+      let x = [0, 0, 0, 0, 0, 0];
+      let cur = cost(x), e = cur.r.reduce((a2, b2) => a2 + b2 * b2, 0);
+      for (let it = 0; it < 30; it++) {
+        const J = [];
+        for (let j = 0; j < 6; j++) { const h = j < 3 ? 0.0005 : 0.01; const x2 = x.slice(); x2[j] += h; J.push(cost(x2).r.map((v, i) => (v - cur.r[i]) / h)); }
+        const A = J.map((a2) => J.map((b2) => a2.reduce((s2, v, i) => s2 + v * b2[i], 0)));
+        for (let k2 = 0; k2 < 6; k2++) A[k2][k2] += 1e-3 + A[k2][k2] * 0.1;
+        const g = J.map((a2) => -a2.reduce((s2, v, i) => s2 + v * cur.r[i], 0));
+        const dx = solveLin(A, g);
+        if (!dx) break;
+        let ok = false, step = 1;
+        for (let ls = 0; ls < 5; ls++) { const x2 = x.map((v, i) => v + dx[i] * step); const c2 = cost(x2), e2 = c2.r.reduce((a2, b2) => a2 + b2 * b2, 0); if (e2 < e) { x = x2; cur = c2; e = e2; ok = true; break; } step *= 0.5; }
+        if (!ok) break;
+      }
+      if (!best || e < best.e) best = { e, R: cur.R, K: cur.K, fin: cur.fin, roll, yaw };
+    }
+    this.prev = Object.fromEntries(best.fin.report.map((r) => [r.name, r.th]));
+    this.ref = best;
+    return best;
+  }
+  // grip flexibility over the stroke: at the frog the fingers flex, the knuckles rise and the hand turns towards the frog
+  // (supination); towards the tip the fingers extend and the hand pronates onto the index. Returns {R, K} in BF.
+  adapt(u, extra = [0, 0, 0, 0, 0, 0]) {
+    const ref = this.reference();
+    const f = clamp((0.5 - u) * 2, -1, 1);                  // +1 frog, -1 tip
+    const cello = this.kind === 'cello';
+    const pron = (cello ? 7 : 10) * DEG * -f;               // about the stick axis (+x)
+    const R = m3.mul(rotv(v3.add([pron, 0, 0], extra.slice(3, 6))), ref.R);
+    const up = cello ? [0, 1, 0] : [0, 0, 1];
+    const K = v3.add(v3.add(ref.K, v3.scale(up, 0.004 * f)), extra.slice(0, 3));
+    return { R, K, flex: f };
+  }
+  solve(Tb, u, ctx) {
+    this.reference();
+    const evalX = (x, iters, commit) => {
+      const a = this.adapt(u, x);
+      const hb = this._handBF(a.R, a.K);
+      const Rh = m3.mul(Tb.R, hb.R), W = v3.add(m3.mulv(Tb.R, hb.p), Tb.p);
+      const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, coarse: !commit, range: 80 * DEG });
+      const handW = { R: Rh, p: sol.W };
+      const fin = this.solveFingers(Tb, handW, iters, commit, a.flex);
+      const r = [];
+      for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' || f.name === 'middle' ? 0.5 : 1.0)); r.push(f.dev / 15); }
       const w = sol.wrist;
-      r.push(w.flex / (35 * DEG), w.dev / (18 * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      r.push(...x.slice(0, 3).map((v) => v / 0.03), ...x.slice(3, 6).map((v) => v / (30 * DEG)));
-      return { r, sol, fin, hp };
+      r.push(w.flex / (30 * DEG), w.dev / (15 * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / (10 * DEG)));
+      return { r, sol, fin, Rh };
     };
     let x = this.prevX ? this.prevX.slice() : [0, 0, 0, 0, 0, 0];
-    let cur = evalX(x, 10, false), e = cur.r.reduce((a, b) => a + b * b, 0);
-    for (let it = 0; it < (this.prevX ? 6 : 25); it++) {
+    let cur = evalX(x, 10, false), e = cur.r.reduce((a2, b2) => a2 + b2 * b2, 0);
+    for (let it = 0; it < (this.prevX ? 5 : 20); it++) {
       const J = [];
-      for (let j = 0; j < 6; j++) { const hh = j < 3 ? 0.0005 : 0.008; const x2 = x.slice(); x2[j] += hh; J.push(evalX(x2, 6, false).r.map((v, i) => (v - cur.r[i]) / hh)); }
-      const A = J.map((a) => J.map((b) => a.reduce((s2, v, i) => s2 + v * b[i], 0)));
+      for (let j = 0; j < 6; j++) { const hh = j < 3 ? 0.0004 : 0.006; const x2 = x.slice(); x2[j] += hh; J.push(evalX(x2, 6, false).r.map((v, i) => (v - cur.r[i]) / hh)); }
+      const A = J.map((a2) => J.map((b2) => a2.reduce((s2, v, i) => s2 + v * b2[i], 0)));
       for (let k = 0; k < 6; k++) A[k][k] += 1e-3 + A[k][k] * 0.05;
-      const g = J.map((a) => -a.reduce((s2, v, i) => s2 + v * cur.r[i], 0));
+      const g = J.map((a2) => -a2.reduce((s2, v, i) => s2 + v * cur.r[i], 0));
       const dx = solveLin(A, g);
       if (!dx) break;
       let step = 1, ok = false;
-      for (let ls = 0; ls < 4; ls++) { const x2 = x.map((v, i) => v + dx[i] * step); const c2 = evalX(x2, 10, false), e2 = c2.r.reduce((a, b) => a + b * b, 0); if (e2 < e) { x = x2; cur = c2; e = e2; ok = true; break; } step *= 0.5; }
+      for (let ls = 0; ls < 4; ls++) { const x2 = x.map((v, i) => v + dx[i] * step); const c2 = evalX(x2, 10, false), e2 = c2.r.reduce((a2, b2) => a2 + b2 * b2, 0); if (e2 < e) { x = x2; cur = c2; e = e2; ok = true; break; } step *= 0.5; }
       if (!ok) break;
     }
     this.prevX = x;
     const fin = evalX(x, 30, true);
-    return { locals: { ...ctx.arm.locals(ctx.Rclav, fin.sol, fin.hp.Rh), ...fin.fin.locals }, report: fin.fin.report, sol: fin.sol, K: fin.hp.K, x };
+    const K = v3.add(m3.mulv(Tb.R, this.adapt(u, x).K), Tb.p);
+    return { locals: { ...ctx.arm.locals(ctx.Rclav, fin.sol, fin.Rh), ...fin.fin.locals }, report: fin.fin.report, sol: fin.sol, K, x };
   }
 }

@@ -33,9 +33,16 @@ const rig = new Rig(JSON.parse(fs.readFileSync(rigPath, 'utf8')));
 const baseAnim = JSON.parse(fs.readFileSync(basePath, 'utf8'));
 const specs = loadSpec(kind);
 let stateFn, duration;
-if (!has('--demo') && fs.existsSync('src/musician/tracks.js')) {
-  const tracks = await import(path.resolve('src/musician/tracks.js'));
-  ({ stateFn, duration } = await tracks.forBake({ player, kind, spec: specs.spec, bow: specs.bow, argv }));
+if (!has('--demo')) {
+  // the brain: score -> plan -> tracks (src/musician/plan, src/musician/tracks.js)
+  const { planPlayer } = await import('../../src/musician/plan/index.js');
+  const { createTracks } = await import('../../src/musician/tracks.js');
+  const score = JSON.parse(fs.readFileSync(opt('--score', 'tools/musician/scores/cello_demo.json'), 'utf8'));
+  const scorePlayer = opt('--score-player', Object.keys(score.players).find((k) => score.players[k].instrument === kind));
+  const plan = planPlayer(score, scorePlayer, { spec: specs.spec.provisional ? undefined : specs.spec, bowSpec: specs.bow.provisional ? undefined : specs.bow });
+  const tr = createTracks(plan);
+  stateFn = (t) => tr.state(t);
+  duration = tr.duration;
 } else {
   stateFn = makeDemoState(kind, { hairLength: specs.bowGeo.L });
   duration = stateFn(0)._duration;
