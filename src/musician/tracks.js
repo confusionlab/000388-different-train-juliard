@@ -27,7 +27,9 @@ import { planPlayer } from './plan/index.js';
 export const RATE = 120;
 export const TIMING = {
   prePlace: 0.035, fingerDrop: 0.045, fingerLift: 0.06, travelMin: 0.03,
-  hover: { violin: 0.009, viola: 0.01, cello: 0.012 }, hoverPrep: 0.55, hoverFast: 0.7, hoverRest: 1.8,
+  // round 5 (user feedback with photos of a real left hand): a free finger 1.5-3 cm above the strings at the tip, a prepared one
+  // lower over its next note (was 0.9-1.2 cm free / ~0.5 cm prepared: it was not obvious which finger pressed)
+  hover: { violin: 0.022, viola: 0.024, cello: 0.025 }, hoverPrep: 0.45, hoverFast: 0.75, hoverRest: 1.2,
   guideDown: 0.35, keepAcrossIoi: 0.4, keepLookahead: 4, keepMax: 2.0,
   vibMin: 0.3, vibGate: 0.06,
   land: 0.13, liftRise: 0.12, bowAway: 0.07, changeWin: 0.04,

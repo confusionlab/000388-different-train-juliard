@@ -19,6 +19,7 @@ const HEEL_CLEAR = 0.008;
 const BANDS = { mcp: [25, 65], pip: [35, 95], dip: [5, 50], s: 12, w: 1 };   // comfortable joint ranges (deg) for the frame solve       // m: heel of the hand / palm / wrist to the instrument's body (a small air gap: the hand does not rest on the rib)
 export const CELLO_LH = {
   semis: [0, 1, 2, 3],          // fingers 1..4 above finger 1's place (no extension)
+  setFromFingers: 0.5,          // round 5: the frame's string partly from the pressing fingers (see frameIF)
   ka0: 0.048, kaSlope: 0.30,    // knuckle centre beyond the played string towards the treble side: ka0 + kaSlope * (distance from the treble string)
   kn0: 0.020, knSlope: 0.30,    // knuckle height above the board at the played string
   ks: 0.004,                    // knuckle centre along the string (towards the nut +) from the middle of the four stops
@@ -55,9 +56,22 @@ export const VIOLIN_LH = {
   ks: 0.002,
   gamma0: 12, gammaSlope: 9,
   klTwist: 10,
-  approach: 70,
+  // round 5 (the hands lab's "clenched fist", m6 f330): fingertips at 55 deg to the board (70 forced the end joints to hook 55-77
+  // deg), the end joint flexed ~0.35 x the middle joint when pressing (a pressing pad pushes it straight; 0.55 hooked it), the
+  // comfort bands tighter on the end joint, the wrist straight (the hand's axis follows the forearm: 26 deg flexion before), the
+  // index base lightly at the neck (it was 12-19 mm off) fading out from 4th position, and in high positions the hand comes up
+  // over the shoulder (7th position: wrist 64 / 45 deg flexion / deviation before)
+  approach: 55,
+  dipRatio: 0.35,
+  bands: { mcp: [25, 70], pip: [40, 95], dip: [5, 40], s: 10, w: 1.5 },
+  indexBase: { gap: 0.0015, sd: 0.007, fade: [8, 11] },
+  hoverSd: 8,
+  wristFlexSd: 15,
+  follow: 0.8,
+  high: { from: 7, to: 12, kn: 0.015, ka: -0.006, gamma: 15 },
   hoverCurl: { mcpFlex: 45, pipFlex: 65, dipFlex: 30 },
   thumbPhi: -50,
+  thumbHigh: { from: 7, to: 11, phi: -10, dy: 0.016 },
   thumbAtFinger: 1.5,
   vibHand: 1.0,
   pad: 0.003,
@@ -86,7 +100,7 @@ export class LeftHand {
     const FS = new Set([`lowerarm_${sd}`, `lowerarm_twist_01_${sd}`, `lowerarm_twist_02_${sd}`].map(idx).filter((v) => v !== undefined));
     const la = rig.bone(`lowerarm_${sd}`);
     this.heelPts = { hand: [], fore: [] };
-    for (let i = 0; i < h.n; i += 4) {
+    for (let i = 0; i < h.n; i += 2) {
       let wh = 0, wf = 0;
       for (let j = 0; j < 4; j++) { const bi = h.B[i * 4 + j]; if (HS.has(bi)) wh += h.W[i * 4 + j]; if (FS.has(bi)) wf += h.W[i * 4 + j]; }
       const V = [h.V[i * 3], h.V[i * 3 + 1], h.V[i * 3 + 2]];
@@ -107,13 +121,40 @@ export class LeftHand {
     return mn - 0.002 * Math.log(a);
   }
 
+  // deepest penetration (m) of the palm / web skin (the hand and metacarpal vertices) into the fingerboard's slab (round 5: up
+  // to 7 mm at the board's edge on the violin; the fingers were checked, the palm was not)
+  palmBoardPen(T, handW) {
+    const inst = this.inst; let worst = 0;
+    for (const q0 of this.heelPts.hand) {
+      const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, q0)), T.p));
+      if (q[1] < inst.fb.end_y || q[1] > inst.fb.nut_y || Math.abs(q[0]) > inst.boardHalfWidth(q[1])) continue;
+      const pen = inst.boardZ(q[0], q[1]) - q[2];
+      if (pen > worst && pen < 0.007) worst = pen;
+    }
+    return worst;
+  }
+
   // thumb position weight (cello): 0 thumb behind the neck .. 1 thumb across the strings
   tpw(L) { const th = L.thumb || {}; if (!th.stop) return 0; return smooth(clamp(th.slide ?? (th.mode === 'thumbpos' ? 1 : 0), 0, 1)); }
+
+  // the string the hand is set over (round 5): the brain's set string, partly pulled to the strings the pressing fingers hold
+  // (cello 49-55 s: a barred index across G-D and the pinky on G while the set string moved to D; the frame left them and
+  // they flipped). Used by the frame and the thumb alike.
+  setString(L) {
+    const st = this.style;
+    let sSet = L.string;
+    if (st.setFromFingers) {
+      let ws = 0, ss = 0;
+      for (const f of L.fingers) { const w = smooth(clamp((f.down - 0.45) / 0.5, 0, 1)); ws += w; ss += w * f.string; }
+      if (ws > 0) sSet = lerp(L.string, ss / ws, st.setFromFingers * Math.min(1, ws));
+    }
+    return clamp(sSet, 0, this.inst.n - 1);
+  }
 
   // IF quantities of the hand frame for a state (continuous in the state)
   frameIF(L) {
     const inst = this.inst, st = this.style, ts = inst.trebleSign;
-    const s = clamp(L.string, 0, inst.n - 1);
+    const s = this.setString(L);
     const ext = L.extension || { kind: 'none', amount: 0 };
     const semis = st.semis.map((x, k) => x + (ext.kind === 'forward' && k > 0 ? ext.amount : 0) + (ext.kind === 'backward' && k === 0 ? -ext.amount : 0));
     let vibShift = 0;
@@ -127,11 +168,15 @@ export class LeftHand {
     // lateral distance of the played string from the treble string at this place
     const tre = ts > 0 ? inst.n - 1 : 0;
     const dA = Math.abs(inst.stringPoint(tre, dm)[0] - P[0]);
-    const ka = st.ka0 + st.kaSlope * dA, kn = st.kn0 + st.knSlope * dA;
+    // high positions (violin / viola, round 5): the hand comes up and over the instrument's shoulder - knuckles higher above the
+    // board and nearer the played string, the hand axis leaning over the board (in 7th position on the E string the frame stayed
+    // beside the neck and the fingers bunched into a fist)
+    const hi = st.high ? smooth(clamp((L.pos - st.high.from) / (st.high.to - st.high.from), 0, 1)) : 0;
+    const ka = st.ka0 + st.kaSlope * dA + (hi ? hi * st.high.ka : 0), kn = st.kn0 + st.knSlope * dA + (hi ? hi * st.high.kn : 0);
     const zb = inst.boardZ(P[0], P[1]);
     const base = [P[0], P[1], zb];
     const K = v3.add(base, v3.add(v3.scale(ea, ka), v3.scale(n, kn)));
-    const g = (st.gamma0 + st.gammaSlope * (dA / 0.012)) * DEG;
+    const g = (st.gamma0 + st.gammaSlope * (dA / 0.012) + (hi ? hi * st.high.gamma : 0)) * DEG;
     const axis = v3.norm(v3.sub(v3.scale(n, Math.cos(g)), v3.scale(ea, Math.sin(g))));
     let kl = m3.mulv(m3.axisAngle(n, -ts * st.klTwist * DEG), v3.neg(es));
     // thumb position: the hand comes over the board, knuckles above the strings, the hand axis across towards the bass side
@@ -239,6 +284,14 @@ export class LeftHand {
           const ax0 = m3.mulv(T.R, this.frameIF(L).axis);
           base = this.handTarget(L, T, v3.norm(v3.lerp(ax0, axF, w * this.style.tpFollow)));
         }
+      } else if (this.style.follow && !(ctx.rest > 0.5)) {
+        // violin / viola (round 5): the wrist straight - the hand's axis continues the forearm from the elbow the arm reaches
+        // (Galamian, Flesch: no bend at the wrist either way); a flexed wrist read as a clenched fist in the hands lab
+        for (let pass = 0; pass < 2; pass++) {
+          const sol = ctx.arm.solve(ctx.S, base.W, base.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: true });
+          const fore = v3.norm(v3.sub(base.K, sol.E)), ax0 = m3.mulv(T.R, this.frameIF(L).axis);
+          base = this.handTarget(L, T, v3.norm(v3.lerp(ax0, fore, this.style.follow * (1 - (ctx.rest || 0)))));
+        }
       }
     }
     const targets = L.fingers.map((fs, k) => this.fingerTarget(fs, L, T, k));
@@ -251,6 +304,7 @@ export class LeftHand {
     this._rest = rest;
     const regR = ((this.style.regR ?? 14) + 22 * wtp + 40 * rest) * DEG, regK = (this.style.regK ?? 0.012) + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
     const IB = this.style.indexBase, ibW = IB && this.ibLocal ? (1 - rest) * (1 - smooth(clamp((L.pos - IB.fade[0]) / (IB.fade[1] - IB.fade[0]), 0, 1))) : 0;
+    const KN = this.style.knuckles;
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
       const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
@@ -261,7 +315,7 @@ export class LeftHand {
       for (const f of fin.report) {
         r.push((f.pen_mm || 0) / 2, (f.ovl_mm || 0) / 2);     // the hand rises / turns so no phalanx goes into the board or a neighbour
         if (f.finger === 0) { r.push(f.err_mm / (thumbT.w > 0.5 ? 0.5 : 3)); continue; }
-        const w = f.down > 0.45 ? 1 / 0.3 : 1 / 4;                  // mm scale: pressing pads 0.3 mm, hovering 4 mm
+        const w = f.down > 0.45 ? 1 / (this.style.padSd ?? 0.3) : 1 / (this.style.hoverSd ?? 4);     // mm scale: pressing pads 0.3 mm, hovering 4 mm (violin 8: the higher hover of round 5 must not pull the frame off the stops)
         r.push(f.err_mm * w);
         // comfort: MCP 25..65, PIP 35..95, DIP 5..50 (deg), abduction within +-15
         const a = f.anat, band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
@@ -271,7 +325,14 @@ export class LeftHand {
       }
       // violin / viola (round 5): the radial side of the index base lightly at the neck's side (Galamian: the neck rests in the
       // crook between the thumb and the index base) - fading out from 4th position, where the hand goes onto the shoulder
+      // violin / viola (round 5): the base knuckles about level with the top of the board, the knuckle line nearly parallel
+      // to it (rising a little towards the pinky): style.knuckles { h, sdH, rise, sdRise } (m); faded like the index base
+      if (KN && ibW > 0) {
+        const mw = this.metaFrom(handW), hk = [0, 3].map((k) => { const q = m3.tmulv(T.R, v3.sub(v3.add(mw[k].p, m3.mulv(mw[k].R, this.fingers[k].bones[0].lp)), T.p)); const hw = this.inst.boardHalfWidth(q[1]); return q[2] - this.inst.boardZ(clamp(q[0], -hw, hw), q[1]); });
+        r.push(ibW * ((hk[0] + hk[1]) / 2 - KN.h) / KN.sdH, ibW * (hk[1] - hk[0] - KN.rise) / KN.sdRise);
+      }
       if (ibW > 0) { const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, this.ibLocal)), T.p)), d = this.inst.neckDist(q); this._ibGap = d; r.push(d !== null ? ibW * (d - IB.gap) / IB.sd : 0); }
+      { const pp = this.palmBoardPen(T, handW); this._palmPen = pp; r.push(pp > 0.0015 ? (pp - 0.0015) / 0.001 : 0); }
       const w = sol.wrist;
       r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
       if (ctx.bodyCloud && this.style.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = this.style.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
@@ -317,8 +378,17 @@ export class LeftHand {
     let vib = 0;
     if (L.vibrato && L.vibrato.finger && L.vibrato.cents) vib = this.vibTravel(L) * st.vibHand;
     const d = inst.stopDist(s, L.pos + (st.thumbAtFinger - 1)) - vib;
-    const y = Math.max(inst.stringPoint(s, d)[1], inst.spec.neck.heel_y + 0.01);
-    const { p, n } = inst.neckSurface(y, inst.trebleSign * st.thumbPhi * DEG);
+    let y = Math.max(inst.stringPoint(s, d)[1], inst.spec.neck.heel_y + 0.01), phi = st.thumbPhi;
+    if (st.thumbHigh) {
+      // violin / viola by position (round 5, user feedback; Galamian, Flesch, Fischer): 1st-3rd the thumb opposite fingers 1-2 on
+      // the neck's G side; from 4th it travels with the hand to the heel and stays there (the palm's base touches the rib); from 5th
+      // up it goes round under the neck at the heel, its side against the junction of neck and body, while the hand goes over the
+      // shoulder
+      const TH = st.thumbHigh, hp = smooth(clamp((L.pos - TH.from) / (TH.to - TH.from), 0, 1));
+      phi = lerp(st.thumbPhi, TH.phi, hp);
+      y = Math.max(y, inst.spec.neck.heel_y + lerp(0.01, TH.dy, hp));
+    }
+    const { p, n } = inst.neckSurface(y, inst.trebleSign * phi * DEG);
     const w = this.tpw(L);
     if (w <= 0) return { target: v3.add(m3.mulv(T.R, p), T.p), n: m3.mulv(T.R, n), w: 0 };
     // across strings s and s+1 at the thumb's stop: resting on the strings (down 0.5) .. pressing them to the board (1)
@@ -367,7 +437,13 @@ export class LeftHand {
       return worst;
     };
     this._edgeHook = edgeHook;
-    let capsPrev = null;
+    let capsPrev = null, ordPrev = null;
+    // round 5 (user: fingers must never cross, especially 2 and 3 in fast / strong movements): finger order along the string -
+    // each finger's tip and middle phalanx stay towards the bridge of the previous finger's (4 mm when either is lifted, 0 when
+    // both press: the stops decide there) - and no phalanx into its neighbour (pressing neighbours may squeeze 2.5 mm: semitone stops in high positions are closer than two fingertips are wide)
+    const ORD_GAP = 0.004;
+    const ordPts = (ch, fk) => [ch.tip(fk[2]), v3.lerp(fk[1].p, fk[2].p, 0.5)];
+    const ordViol = (ch, fk, es, gap) => { if (!ordPrev) return [0, 0]; const q = ordPts(ch, fk); return q.map((x, j) => Math.max(0, v3.dot(v3.sub(x, ordPrev.p[j]), es) + gap)); };
     this.fingers.forEach((ch, k) => {
       const fs = L.fingers[k];
       const tg = targets[k];
@@ -395,7 +471,8 @@ export class LeftHand {
         if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
         // collisions on the real skin: no phalanx into the board, not into the previous finger
         r.push(boardPen(ch.skinPoints(fk), padTol) / 0.0015);
-        if (capsPrev && tg.down < 0.45) r.push(ch.overlap(fk, capsPrev) / 0.0015);     // pressing neighbours may squeeze together
+        if (capsPrev) { const both = tg.down > 0.45 && ordPrev?.down > 0.45; r.push(Math.max(0, ch.overlap(fk, capsPrev) - (both ? 0.0025 : 0)) / 0.0008); }
+        { const both = tg.down > 0.45 && ordPrev?.down > 0.45; const ov = ordViol(ch, fk, tg.es, both ? 0 : ORD_GAP); r.push(ov[0] / 0.0006, ov[1] / 0.0006); }
         // rest: the curled fingers stay 2 mm off the instrument's real surface (neck, board edge, ribs); round 3 had the
         // fingertips 7 mm into the board's edge there
         if (restW && this.instCloud) { let pen = 0; for (const w of ch.skinPoints(fk)) { const q = this.instCloud.nearest(m3.tmulv(T.R, v3.sub(w, T.p)), 0.012); if (q && 0.002 - q.d > pen) pen = 0.002 - q.d; } r.push(restW * pen / 0.001); }
@@ -408,16 +485,21 @@ export class LeftHand {
       // dropping onto / lifting off the string within the frame (down changes by > 0.25) may move faster.
       if (prevF?.[k]) {
         const drop = this.prevDown ? Math.abs(fs.down - this.prevDown[k]) > 0.25 : false;
+        const free = sol.th;
         sol.th = coherentStep(ch, parent, sol.th, prevF[k], resid, tg.down > 0.45, (drop ? 40 : 12) * DEG, iters,
           (fk2) => v3.dist(ch.support(fk2[2], ch.seg3, v3.neg(tg.n)), tg.target));
+        // never cross: if the lagging (velocity-limited) finger would go through its neighbour, the fast move wins
+        if (sol.th !== free && Math.max(...ordViol(ch, ch.fk(parent, sol.th), tg.es, 0)) > 0.0005) sol.th = free;
       }
       const fk = ch.fk(parent, sol.th);
       const ovl = capsPrev ? ch.overlap(fk, capsPrev) : 0;
+      const ordv = ordViol(ch, fk, tg.es, 0);
       capsPrev = ch.capsules(fk);
+      ordPrev = { p: ordPts(ch, fk), down: tg.down };
       const lr = ch.locals(sol.th);
       ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
       const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
-      out.report.push({ finger: k + 1, ovl_mm: ovl * 1000, pen_mm: boardPen(ch.skinPoints(fk), padTol) * 1000, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
+      out.report.push({ finger: k + 1, ovl_mm: ovl * 1000, cross_mm: Math.max(...ordv) * 1000, pen_mm: boardPen(ch.skinPoints(fk), padTol) * 1000, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
     });
     // thumb: pad lightly on the neck
     const ch = this.thumb;

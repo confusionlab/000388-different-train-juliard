@@ -20,6 +20,7 @@ export class Metrics {
     this.worst = [];
     this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
     this.prevDown = null;
+    this.d.cross = []; this.crossFrames = 0;
   }
   add(i, t, S, fr) {
     const L = fr.report.left;
@@ -31,6 +32,8 @@ export class Metrics {
           if (f.role === 'stop') { this.d.stopSounding.push(f.err); this.d.alongSounding.push(Math.abs(f.along)); if (f.err > 1) this.worst.push({ frame: i, t: +t.toFixed(3), finger: f.f, err_mm: +f.err.toFixed(2) }); }
         }
       }
+      // round 5: finger order (crossing) per frame: the worst order violation of a finger against the previous one along the string
+      { const cr = Math.max(0, ...L.fingers.filter((f) => f.f > 0).map((f) => f.cross || 0)); this.d.cross.push(cr); if (cr > 1) this.crossFrames++; }
       this.d.wristFlex.push(Math.abs(L.wrist_deg.flex)); this.d.wristDev.push(Math.abs(L.wrist_deg.dev)); this.d.wristTwist.push(Math.abs(L.wrist_deg.twist));
       this.d.shortL.push(L.short_mm);
     }
@@ -103,7 +106,7 @@ export class Metrics {
     const headline = {
       stop_err_sounding_mm: s.stopSounding, stop_err_all_pressing_mm: s.stopPressing, thumb_contact_err_mm: s.thumbErr,
       skin_into_strings_mm: s.penString, skin_into_board_mm: s.penBoard, skin_into_strings_by_finger_mm: s.penStringFinger.map((a) => stats(a)),
-      finger_overlap_mm: s.fingerOverlap, lifted_finger_string_clearance_mm: s.liftClear,
+      finger_overlap_mm: s.fingerOverlap, finger_order_violation_mm: s.cross, frames_with_crossed_fingers: this.crossFrames, lifted_finger_string_clearance_mm: s.liftClear,
       clearance_to_instrument_mm: { arm_left: s.armLInst, arm_right: s.armRInst, legs: s.legsInst, torso_head: s.torsoInst }, bow_to_body_mm: s.bowBody,
       wrist_left_deg: { flex: s.wristFlex, dev: s.wristDev, twist: s.wristTwist }, reach_short_left_mm: s.shortL,
       finger_deg_per_frame: s.fingerVel, finger_jerk: s.fingerJerk, frames_with_finger_pops: this.worst.filter((w) => w.finger_pop_deg).length,

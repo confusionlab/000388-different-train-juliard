@@ -280,6 +280,7 @@ def views(dbg):
         "t_back": (K - ez * 0.30 + ex * 0.06, K - ez * 0.03, 55, ey, 0.22),              # behind the neck: the thumb (clipped through the body)
         "t_bass": (K - ex * 0.30 - ez * 0.04, K - ez * 0.02, 55, ey, 0.2),               # bass side (clipped): thumb and finger tips
         "t_player": (HP + Vector((0.03, -0.12, 0.10)), K, 50, Vector((0, 0, 1))),      # what the player sees
+        "t_heel": (K - ez * 0.20 - ex * 0.16 - ey * 0.10, K - ez * 0.03 - ey * 0.06, 50, ey, 0.05),   # below the heel on the bass side: the thumb in high positions
         "lh_front": (K + ez * 0.32 + ex * 0.10 + ey * 0.02, K, 70),          # from the audience, a little to the treble side
         "lh_side": (K + ex * 0.33 + ez * 0.06, K, 70),                       # from the treble side (the player's left for the cello)
         "lh_top": (K + ey * 0.30 + ez * 0.10, K - ey * 0.02, 60),            # down the neck from the scroll

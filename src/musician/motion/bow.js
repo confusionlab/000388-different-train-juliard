@@ -141,6 +141,12 @@ export class BowHand {
     // the bow arm's elbow swivel weighs wrist flexion like deviation (round 4: with the arm's default 55 deg flexion scale the
     // violin's elbow rose above the shoulder and the wrist flexed 60-80 deg once the instrument's roll was set to 20 deg)
     this.armSd = process.env.ARMSD0 ? {} : { flexSd: 25, devSd: 20 };
+    // violin / viola (round 5): violin_right's bow wrist stood 25-44 deg sideways (ulnar) for long stretches (p95 35); the elbow
+    // swivel now weighs deviation more (arm devSd 10), the grip table's wrist deviation 6 deg and the hand may turn 35 deg within
+    // the hold: deviation 30 -> 10 deg mean, flexion 11 -> 22 (a hand dropped from the wrist, as players' is at the frog), grip
+    // contacts 2.4 -> 0.9 mm (test window 0-6 s). BOWVAR (JSON) overrides for experiments.
+    this.var = { ...(kind !== 'cello' ? { rotSd: 35, armDevSd: 10, devSd: 6 } : {}), ...(process.env.BOWVAR ? JSON.parse(process.env.BOWVAR) : {}) };
+    if (this.var.armDevSd) this.armSd = { ...this.armSd, devSd: this.var.armDevSd };
     // violin / viola: the pinky stands curved ON TOP of the stick over the frog's back half (Galamian; Flesch): an explicit place,
     // not a drape (draped, it hung below the stick in the hands lab)
     // cello: the pinky curved over the stick on its far side (Mantel; Potter), not hanging beside the frog: the GRIP place below
@@ -533,8 +539,8 @@ export class BowHand {
       // the wrist counts more and the hand may turn further within the hold (violin round 3: the deviation was 40 deg; cello
       // round 4 on body E: 37 deg p95 towards the tip). The hand-stick angle really changes over the stroke (the fingers' slant
       // on the stick opens towards the tip), so the hand turns within the hold rather than the wrist breaking.
-      r.push(w.flex / ((vl ? 22 : 24) * DEG), w.dev / ((vl ? 9 : 5) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((vl ? 20 : 35) * DEG)));
+      r.push(w.flex / ((vl ? 22 : 24) * DEG), w.dev / ((this.var.devSd ?? (vl ? 9 : 5)) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((this.var.rotSd ?? (vl ? 20 : 35)) * DEG)));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, Rh };
     };

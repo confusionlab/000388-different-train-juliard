@@ -173,6 +173,12 @@ export const VIOLIN_STYLE = {
   jawGap: -0.004,            // m: jaw skin to the chin cup's centre (- = the jaw sits into the cup and its soft tissue gives)
 };
 
+// per-body adjustments (round 5). violin_right: the jaw contact pulled the roll to 27 deg (others 20 / 15.5); on the E string
+// the bow then stood 54 deg tip-up and at the tip the bow hand dropped to hip height (hands lab m6). A firm roll prior keeps
+// 20 deg; the jaw sits a little deeper in the cup's soft tissue (jaw error 8.8 mm against the target, 8.0 before; the body has
+// 4-6 cm between jawbone and collarbone, see open problems)
+export const VIOLIN_STYLE_BY_BODY = { violin_right: { rollSd: 1.5, jawGap: -0.007 } };
+
 // skin landmarks of a posed body for the violin: the left jaw's underside and the top of the left collarbone
 export function violinLandmarks(rig, skin, pose) {
   const hb = rig.bone('head'), Hp = pose.p.get('head'), HR = pose.R.get('head');
@@ -232,6 +238,7 @@ export function headTurn(fH, left, h) {
 
 export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
   const spec = inst.spec;
+  if (process.env.VH_STYLE) style = { ...style, ...JSON.parse(process.env.VH_STYLE) };     // experiments
   if (process.env.VPROBE && !style.probe) { const v = process.env.VPROBE.split(',').map(Number); style = { ...style, az: v[0], el: v[1], roll: v[2], probe: v.slice(3) }; }
   const lm0 = violinLandmarks(rig, ctx.skin, pose);
   const cc = spec.body.collarbone_contact, ch = spec.body.chinrest;
