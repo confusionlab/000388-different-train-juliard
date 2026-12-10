@@ -328,3 +328,14 @@ the bent elbow and stay bunched, as the cellist's did); the sleeve head takes th
 rises); trousers with skin friction 0.8 and tension 18, no instrument collider (with friction 3 the fabric could not slide up the shin
 while the knee bent in the rest -> seated transition and the knee tore through); the dress bodice region starts 9 cm below its hem cut
 (the open edge contracts during the bridging smoothing).
+
+Results (round 1, details in the work log): likeness of the path-traced studio portraits against renders of the source model (SFace
+y0/30/60/90; landmark RMS % IOD y0/30): violin_right 0.21/0.30/0.25/0.31, 1.6/2.4; violin_left 0.17/0.07/0.08/0.48, 1.3/3.7 (profile line
+0.95 %); viola_right 0.38/0.42/0.37/0.61, 2.0/2.6 (cellist final: 0.23/0.39/0.31, 2.65/4.18). Garments, deepest cloth inside the posed skin
+over the take (sampled every 50 frames): jackets / bodice / trousers / skirt 1.9-3.0 mm; sleeves 7-21 mm in the inner elbow crease of the
+bent arms (body hidden there or in the fold). Pitfalls: a groom component without a binding asset stays in the reference pose in animated
+renders (hair floating at standing height; first builds left the bindings unassigned, `ue_dress_stock.py` now assigns them,
+`ue_groom_check.py` lists them); removing a groom from the look file keeps its earlier selection (`"clear_slots": ["Beard", "Mustache"]`).
+Head accessories go through the hat pipeline (`bl_glasses.py` -> `<p>_hat_ue.fbx`, `ue_accessory.py`, `ue_mh_scene.py -Set MH_HAT=1`).
+Port to the main project: `ue_port_deps.py` (all built players) + `port_main.py` + `dt.ps1 build` (MetaHuman step loops over the ported
+players) - prepared, not run yet.

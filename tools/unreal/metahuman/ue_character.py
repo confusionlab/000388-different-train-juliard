@@ -92,6 +92,23 @@ def set_look(ch, s, look):
         # REPLACE the slot's selection (try_add_slot_selection only appends, and the build then keeps the first one)
         ok = col.default_instance.set_single_slot_selection(slot, key)
         log("groom", slot, wi, "selected" if ok is not False else "selection FAILED")
+    for slot in look.get("clear_slots", []):           # e.g. ["Beard", "Mustache"]: drop earlier selections (removing a groom from "grooms" keeps it)
+        keys = list(col.get_item_keys_for_slot(slot))
+        done = []
+        for key in keys:
+            for fn in ("try_remove_item", "remove_item"):
+                if hasattr(col, fn):
+                    try:
+                        getattr(col, fn)(key); done.append(fn); break
+                    except Exception as e:
+                        log("clear", slot, fn, str(e)[:120])
+        for fn, args in (("clear_slot_selection", (slot,)), ("set_single_slot_selection", (slot, unreal.MetaHumanPaletteItemKey()))):
+            if hasattr(col.default_instance, fn):
+                try:
+                    getattr(col.default_instance, fn)(*args); done.append(fn)
+                except Exception as e:
+                    log("clear", slot, fn, str(e)[:120])
+        log("cleared slot", slot, len(keys), "items via", done, "left", len(list(col.get_item_keys_for_slot(slot))))
     try:
         s.assemble_for_preview(character=ch)
         for slot in look.get("grooms", {}):
