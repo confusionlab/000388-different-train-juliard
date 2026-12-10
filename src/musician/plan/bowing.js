@@ -183,7 +183,8 @@ function strokeNeeds(inst, st, notes, fing) {
       const vmin = A * bLo, vmax = A * bHi;
       let v = clamp(vp * (art === 'accent' ? 1.2 : 1), vmin, vmax);
       Lpref += (v * dur) / H; Lmin += (vmin * dur) / H; Lmax += (vmax * dur) / H;
-      if (art === 'detache' && dur < 0.3 && regionT == null) { regionT = 0.58; regionW = 0.8; }
+      // short detache: soft in the upper half (the bow's own weight is less there), loud towards the lower half
+      if (art === 'detache' && dur < 0.5 && regionT == null) { regionT = lerp(0.68, 0.38, d); regionW = 0.8; }
       if ((art === 'accent' || nt.double) && nt.dyn >= 0.75) { regionT = 0.28; regionW = 1.2; }
     }
   }
@@ -239,7 +240,8 @@ export function planBowing(inst, notes, fing, opts = {}) {
       if (dir < 0) cd += 0.9 * strong + 0.5 * strong * (first.art === 'accent' || first.art === 'martele' ? 1 : 0) * dynX(first.dyn);
       // an upbeat into a strong note likes an up-bow
       const nextFirst = strokes[j + 1] ? notes[strokes[j + 1].ks[0]] : null;
-      if (dir > 0 && first.strength === 0 && nextFirst && nextFirst.strength >= 0.6 && (first.phraseStart || !conn)) cd += 0.45;
+      // (a pickup: a phrase starting on a weaker beat than the note it leads to)
+      if (dir > 0 && nextFirst && nextFirst.strength >= 0.6 && nextFirst.strength > first.strength + 0.3 && (first.phraseStart || !conn) && st.ks.length === 1) cd += 0.7;
       // crescendo into the next note over a long stroke: up-bow; diminuendo: down-bow
       if (nextFirst && st.D > 0.8) { const dd = nextFirst.dyn - lastNote.dyn; if (dd > 0.1 && dir > 0) cd += 0.2; if (dd < -0.1 && dir < 0) cd += 0.15; }
       if (j === S - 1 && st.D > 0.8 && dir < 0) cd += 0.25;  // a final long note: down-bow

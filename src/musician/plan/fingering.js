@@ -68,11 +68,12 @@ export const FRAMES = {
 export const COST = {
   hintViolated: 60,
   open: 0.05, openLong: 1.5, openBright: 0.35, openPhraseEnd: 0.5,
-  fourth: 0.1,
+  fourth: 0.04, fourthLong: 0.4, lowHigh: { violin: 0.05, viola: 0.05, cello: 0.07 }, thumbC: 0.6, thumbOctave: -0.25, thumbFifth: -0.1,
+  oppositeExt: 1.2,
   posHigh: 0.035, posHalf: 0.12,
   cello4High: 0.35, celloNeckHigh: 0.3, thumbBase: 0.5, thumbLow: 0.22,
   shift: 1.0, shiftDist: 0.08, shiftFast: 2.2, shiftInSlur: 0.3, shiftLongTarget: -0.3, shiftBeat: -0.2,
-  shiftShortPrev: 0.45, shiftCross: 0.35, shiftThumb: 0.5, shiftOpen: 0.15, shiftRest: 0.2,
+  shiftShortPrev: 0.45, shiftCross: 0.35, shiftThumb: 0.5, shiftOpen: 0.45, shiftRest: 0.2, shiftLongRest: 0.05,
   slide: 0.55, slideFast: 0.9, sameAcross: 0.25, sameAcrossFast: 0.9, crossed: 12, sameFret: 0.6,
   shapeChange: 0.25, cross: 0.1, skip: 0.5, lyricCross: 0.5, openHop: 0.05,
 };
@@ -192,9 +193,17 @@ function unaryCost(inst, st, nt, C) {
       const expressive = (lyrical(nt) || nt.artic === 'tenuto' ? 1 : 0.55) * (nt.dyn < 0.8 ? 1 : 0.6);
       c += C.open + C.openLong * longness * expressive;
       if (st.s === 3 && inst.kind === 'violin') c += C.openBright * longness;   // the open E is bright and hard
-      if (nt.phraseEnd && nt.dur >= 0.4) c += C.openPhraseEnd;                // a phrase should not end on an open string
+      if (nt.phraseEnd && nt.dur >= 0.4) c += C.openPhraseEnd * expressive;   // a lyrical phrase should not end on an open string
     }
-  } else if (st.f === 4) c += C.fourth;
+  } else if (st.f === 4) {
+    // the 4th finger: fine in passages; on a long expressive note its vibrato is the weakest of the four, so a player takes
+    // another finger (or position) when one is available
+    const longness = sstep((nt.dur - 0.3) / 0.45);
+    c += C.fourth + C.fourthLong * longness * (lyrical(nt) || nt.artic === 'tenuto' ? 1 : 0.4);
+  }
+  // high on the lower strings: a darker, more muffled colour and (cello) a long reach round the neck and body. A colour
+  // players choose on purpose (sul G / sul C passages are marked), so only a mild cost per semitone above fourth position
+  c += (C.lowHigh[inst.kind] || 0) * Math.max(0, st.pos - 5) * (3 - st.s);
   if (!st.thumb) {
     c += C.posHigh * Math.max(0, st.pos - 5);
     if (st.pos === 1) c += C.posHalf;                                           // half position: only when it helps
@@ -205,7 +214,11 @@ function unaryCost(inst, st, nt, C) {
       if (st.pos >= 7) c += C.celloNeckHigh * Math.pow(st.pos - 6, 1.4);         // reaching round the body: dearer
     } else {
       c += C.thumbBase + C.thumbLow * Math.max(0, 11 - st.pos);                  // thumb position for the high register
-      if (st.f !== 0 && st.s === 0 && st.f !== 5) c += 0.2;                       // thumb needs a string above the C... rare
+      if (st.s === 0) c += C.thumbC;                                             // thumb position on the C string: rare
+      // the thumb's landmark is the octave harmonic (half the string; the fifth harmonic for the lower thumb position): a
+      // hand frame built on it is the one cellists learn first and find by touch
+      if (st.pos - 2 === 12) c += C.thumbOctave;
+      else if (st.pos - 2 === 7) c += C.thumbFifth;
     }
   }
   return c;
@@ -221,11 +234,14 @@ function pairCost(inst, a, b, na, nb, C) {
   const stopped = a.f !== 0 && b.f !== 0;
   if (a.pos !== b.pos || a.thumb !== b.thumb) {
     const d = Math.abs(a.pos - b.pos);
-    if (rest >= 0.25) c += C.shiftRest + 0.03 * d;                             // time to move in the rest: almost free
+    if (rest >= 1) c += C.shiftLongRest + 0.01 * d;                            // a real rest: the natural moment to move
+    else if (rest >= 0.25) c += C.shiftRest + 0.03 * d;                        // time to move in the rest: almost free
     else if (!stopped) c += C.shiftOpen + 0.02 * d + (a.f === 0 && b.f === 0 ? C.openHop : 0);   // hidden on an open string
     else {
       c += C.shift + C.shiftDist * Math.pow(d, 1.2);
-      c += C.shiftFast * fast;                                                 // shifting in fast notes is risky: avoid
+      // shifting in fast notes is risky - but on a bow change at the start of a beat group (the first note of a slur, on
+      // the beat) it is where players put it, so the penalty is much smaller there
+      c += C.shiftFast * fast * (sameGroup ? 1 : 0.45) * (1 - 0.5 * nb.strength);
       if (sameGroup) c += C.shiftInSlur;                                       // inside a slur the slide is audible
       if (nb.dur >= 0.4) c += C.shiftLongTarget;                               // shifting into a long note: a good moment
       c += C.shiftBeat * nb.strength;                                          // land on the beat
@@ -255,6 +271,9 @@ function pairCost(inst, a, b, na, nb, C) {
       }
     }
     if (a.ext !== b.ext) c += C.shapeChange;                                   // the hand opens / closes
+    // a forward and a backward extension in one position is a stretch over five semitones (1 back, 4 forward): not a
+    // hand frame but a disguised shift
+    if ((a.ext === 'fwd' && b.ext === 'back') || (a.ext === 'back' && b.ext === 'fwd')) c += C.oppositeExt;
   }
   if (a.s !== b.s) {
     const ds = Math.abs(a.s - b.s);
@@ -328,7 +347,7 @@ function planShifts(inst, notes, fing, opts) {
     let kind = 'guide', guide = a.f >= 1 && a.f <= 4 ? a.f : null;
     if (nb.restBefore >= 0.15) { kind = 'silent'; guide = null; }
     else if (a.f === 0) { kind = 'open'; guide = null; }
-    else if (b.f === 0) { kind = 'guide'; }                                        // shift during the bow onto an open string
+    else if (b.f === 0) { kind = 'open'; guide = null; }                          // the hand moves while the open string sounds
     else if (na.group === nb.group && na.dur >= 0.45 && lyrical(na) && na.dyn <= 0.75 && d >= 3) kind = 'portamento';
     let dur = kind === 'portamento' ? P.porta : Math.min(P.max, P.base + P.perSemi * d);
     if (kind === 'silent') dur = Math.min(Math.max(dur, 0.25), 0.8 * nb.restBefore + P.share * na.dur);
@@ -340,7 +359,16 @@ function planShifts(inst, notes, fing, opts) {
       guideTo = off != null ? b.pos + off : null;
       if (b.f === a.f && b.s === a.s) guideTo = b.n;
     }
-    b.shiftIn = { t0: +(tArrive - dur).toFixed(4), t1: +tArrive.toFixed(4), from: a.pos, to: b.pos, fromThumb: a.thumb,
+    let t0s = tArrive - dur, t1s = tArrive;
+    if (b.f === 0 && a.f !== 0 && nb.restBefore < 0.15) {
+      // onto an open string: the old finger lifts on the open note's onset and the hand travels during it, arriving before
+      // the next stopped note
+      const nx = notes[k + 1];
+      t0s = nb.t0 + 0.01;
+      t1s = Math.min(nb.t0 + Math.max(0.06, Math.min(dur, 0.8 * nb.dur)), nx ? nx.t0 - P.prePlace : nb.t1);
+      if (t1s - t0s < 0.04) { t0s = tArrive - dur; t1s = tArrive; }
+    }
+    b.shiftIn = { t0: +t0s.toFixed(4), t1: +t1s.toFixed(4), from: a.pos, to: b.pos, fromThumb: a.thumb,
       toThumb: b.thumb, kind, guide, guideString: guide ? a.s : null, guideFrom: guide ? a.n : null, guideTo, dist: d };
   }
 }

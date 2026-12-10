@@ -38,6 +38,7 @@ const lerp = (a, b, x) => a + (b - a) * x;
 const mj = (x) => { x = clamp(x, 0, 1); return x * x * x * (10 + x * (-15 + 6 * x)); };
 const mjd = (x) => (x <= 0 || x >= 1 ? 0 : 30 * x * x * (1 - x) * (1 - x));
 const sstep = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const mjInv = (p) => { let lo = 0, hi = 1; for (let i = 0; i < 40; i++) { const m = 0.5 * (lo + hi); if (mj(m) < p) lo = m; else hi = m; } return 0.5 * (lo + hi); };
 
 // ----------------------------------------------------------------------------------------------------- channel helpers
 function mkSteps(L, v0) { return { L, v0, list: [] }; }
@@ -136,7 +137,7 @@ export function createTracks(plan, opts = {}) {
       const a = stopped[q - 1], b = stopped[q];
       const t1 = b.t0 - pre[b.i] - 0.5 * drop[b.i];
       // the hand moves over to the new string at the end of the old note (as the fingers prepare there)
-      const t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.04, 0.16);
+      const t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.04, 0.16 + 0.06 * Math.abs(handS(b) - handS(a)));
       hs.list.push({ t0, t1, dv: handS(b) - handS(a) });
     }
     const extOf = (n) => {
@@ -169,8 +170,16 @@ export function createTracks(plan, opts = {}) {
         const tDown = n.t0 - pre[k], tDrop = tDown - drop[k];
         const list = eng[f];
         const E = list[list.length - 1];
-        if (E && !E.closed && E.s === c.s && Math.abs(E.n - c.n) < 1e-6 && !(shiftAt[k] && shiftAt[k].guide !== f)) {
+        if (E && !E.closed && covers(E, c.s) && Math.abs(E.n - c.n) < 1e-6 && !(shiftAt[k] && shiftAt[k].guide !== f)) {
           E.sounds.push(k); E.last = k; continue;                    // the same stop again (repeated note / kept finger)
+        }
+        // a fifth with one finger (the same stop on the neighbouring string, no shift): the finger lies flat across both
+        // strings for the figure instead of hopping (the usual way to play an alternating fifth); fingers[].string is then
+        // the half-way value between the two strings while it is pressed
+        if (E && !E.closed && !E.barre && f <= 4 && Math.abs(E.s - c.s) === 1 && Math.abs(E.n - c.n) < 1e-6 && !shiftAt[k] && n.t0 - notes[E.last].t0 <= 0.8
+          && !notes.slice(E.first, k).some((m) => m.left.chord.some((x) => x.s === c.s && x.n < c.n))) {   // nothing lower on the new string meanwhile
+          E.barre = true; E.sA = Math.min(E.s, c.s); E.sB = Math.max(E.s, c.s); E.s = 0.5 * (E.sA + E.sB);
+          E.sounds.push(k); E.last = k; continue;
         }
         if (E && !E.closed) closeEng(E, k, tDrop);
         list.push({ f, s: c.s, n: c.n, tDrop, tDown, first: k, last: k, sounds: [k], closed: false, guideIn: null });
@@ -184,6 +193,7 @@ export function createTracks(plan, opts = {}) {
     }
     for (let f = 1; f <= 5; f++) for (const E of eng[f]) if (!E.closed) { E.tUp = notes[E.last].t1 + 0.08; E.closed = true; }
 
+    function covers(E, s) { return E.barre ? s === E.sA || s === E.sB : s === E.s; }
     // keep or release after note k (E last sounded at or before k)
     function decideKeep(E, k) {
       const n = notes[k], nxt = notes[k + 1];
@@ -198,18 +208,19 @@ export function createTracks(plan, opts = {}) {
       }
       if (nxt.restBefore >= 0.25) { E.tUp = Math.min(n.t1 + 0.05, nxt.t0 - 0.1); E.closed = true; return; }
       // the next note decides: lower note on this string (or its open string) -> lift on its onset
-      const lowerHere = nxt.left.chord.some((c) => c.s === E.s && c.n < E.n - 1e-6 && c.f !== E.f);
+      const lowerHere = nxt.left.chord.some((c) => covers(E, c.s) && c.n < E.n - 1e-6 && c.f !== E.f);
       const usesMe = nxt.left.chord.find((c) => c.f === E.f);
-      if (lowerHere) { E.tUp = nxt.t0 - 0.012; E.closed = true; return; }
-      if (usesMe && (usesMe.s !== E.s || Math.abs(usesMe.n - E.n) > 1e-6)) { closeEng(E, k + 1, nxt.t0 - pre[k + 1] - drop[k + 1]); return; }
-      const sameString = nxt.left.chord.some((c) => c.s === E.s);
+      // the lift is the articulation of the lower note: the finger leaves the string (down passes 0.5) on its onset
+      if (lowerHere) { E.tUp = nxt.t0 - 0.5 * Math.min(T.fingerLift, Math.max(0.025, 0.5 * nxt.ioi)) - 0.004; E.closed = true; return; }
+      if (usesMe && (!covers(E, usesMe.s) || Math.abs(usesMe.n - E.n) > 1e-6) && !(Math.abs(usesMe.s - E.s) === 1 && Math.abs(usesMe.n - E.n) < 1e-6 && !E.barre && !shiftAt[k + 1])) { closeEng(E, k + 1, nxt.t0 - pre[k + 1] - drop[k + 1]); return; }
+      const sameString = nxt.left.chord.some((c) => covers(E, c.s) || (c.f === E.f && Math.abs(c.s - E.s) === 1 && Math.abs(c.n - E.n) < 1e-6));
       if (sameString) { E.keepOpen = true; return keepThrough(E, k + 1); }
       // another string: keep across strings in a quick figure when this stop is needed again soon; otherwise lift as
       // the bow leaves the string
       if (nxt.ioi <= T.keepAcrossIoi || n.ioi <= T.keepAcrossIoi) {
         for (let m = k + 2; m < Math.min(N, k + 2 + T.keepLookahead); m++) {
           if (shiftAt[m] || notes[m].restBefore >= 0.25) break;
-          const c = notes[m].left.chord.find((x) => x.s === E.s);
+          const c = notes[m].left.chord.find((x) => covers(E, x.s));
           if (c) { if (c.f === E.f && Math.abs(c.n - E.n) < 1e-6) { E.keepOpen = true; return keepThrough(E, k + 1); } if (c.n < E.n) break; }
         }
       }
@@ -326,16 +337,29 @@ export function createTracks(plan, opts = {}) {
 
   // ---- thumb stop (cello thumb position): across the hand's string pair, a whole tone (offset -2) below finger 1 unless
   // the thumb itself stops a note (then its own semitone)
-  ch.thumbSemis = new Float64Array(L); ch.thumbString = new Float64Array(L);
+  // In thumb position the thumb always lies on its two strings (lightly, thumb.down 0.5) and presses (1) while it stops a
+  // note; between its own notes it rides with the hand at a whole tone below finger 1; it moves exactly like a finger
+  // (prepared before, pressed prePlace before the onset, lifted to light contact after).
   {
     const tStops = eng[5];
-    for (let i = 0; i < L; i++) {
-      const t = i / RATE;
-      const E = tStops.find((e) => t >= e.tDrop - 0.1 && t <= e.tUp + 0.1);
-      ch.thumbSemis[i] = E ? E.n : ch.pos[i] - 2;
-      ch.thumbString[i] = E ? Math.min(2, E.s) : clamp(Math.floor(ch.handString[i] - 0.5), 0, 2);
+    const semK = [], strK = [], dn = mkSteps(L, 0);
+    const restS = (i) => clamp(Math.floor(ch.handString[i] - 0.5), 0, 2);
+    for (const E of tStops) {
+      const s2 = Math.min(2, E.s);
+      semK.push([E.tDrop - 0.06, E.n], [E.tUp, E.n]); strK.push([E.tDrop - 0.06, s2], [E.tUp, s2]);
+      dn.list.push({ t0: E.tDrop, t1: E.tDown, dv: 0.5 }, { t0: E.tUp, t1: E.tUp + 0.05, dv: -0.5 });
     }
-    ch.thumbSemis = gauss(ch.thumbSemis, 0.03); ch.thumbString = gauss(ch.thumbString, 0.05);
+    // between thumb notes: follow the hand (keys every 50 ms where no engagement is near)
+    for (let i = 0; i < L; i += 6) {
+      const t = i / RATE;
+      if (tStops.some((E) => t > E.tDrop - 0.15 && t < E.tUp + 0.12)) continue;
+      semK.push([t, ch.pos[i] - 2]); strK.push([t, restS(i)]);
+    }
+    ch.thumbSemis = renderKeys(L, semK, notes[0] ? notes[0].left.pos - 2 : 0);
+    ch.thumbString = renderKeys(L, strK, 2);
+    const press = renderSteps(dn);
+    ch.thumbDown = new Float64Array(L);
+    for (let i = 0; i < L; i++) ch.thumbDown[i] = clamp(0.5 * ch.thumbSlide[i] + press[i], 0, 1);
   }
 
   // ---- vibrato
@@ -478,11 +502,14 @@ export function createTracks(plan, opts = {}) {
       let c, dur;
       const gap = b.t0 - a.t1;
       if (gap > 0.15) { dur = Math.min(full, 0.7 * gap); c = b.t0 - 0.06 - dur / 2; }
-      else if (a.group === b.group) { dur = clamp(0.7 * Math.min(a.dur, b.dur), 0.03, 0.12); c = b.t0 - 0.004; }
+      else if (a.group === b.group) { dur = clamp(0.7 * Math.min(a.dur, b.dur), 0.03, 0.12) * Math.max(1, Math.abs(d) * 0.7); c = b.t0 - 0.004; }
       else {
         dur = clamp(Math.min(full, 0.85 * Math.min(a.dur, b.dur) * Math.max(1, Math.abs(d))), 0.03, full);
-        c = Math.min(b.t0 + mid, b.t0 - 0.05 * dur);
+        c = b.t0 + mid;
       }
+      // at the onset the bow must be on the new string: at most 0.3 of a string level left to go
+      const pReq = clamp(1 - 0.3 / Math.abs(d), 0.5, 0.97);
+      c = Math.min(c, b.t0 - (mjInv(pReq) - 0.5) * dur);
       lv.list.push({ t0: c - dur / 2, t1: c + dur / 2, dv: d });
     }
     ch.level = renderSteps(lv);
@@ -607,7 +634,8 @@ export function createTracks(plan, opts = {}) {
         shift: sh ? { active: true, progress: mj((t - sh.t0) / (sh.t1 - sh.t0)), guide: sh.guide, kind: sh.kind }
           : { active: false, progress: 0, guide: null, kind: null },
         thumb: { mode: kind === 'cello' && thumbStopped ? 'thumbpos' : 'neck',
-          stop: kind === 'cello' && slide > 0.02 ? { string: s(ch.thumbString), semis: s(ch.thumbSemis) } : null, slide },
+          stop: kind === 'cello' && slide > 0.02 ? { string: s(ch.thumbString), semis: s(ch.thumbSemis) } : null, slide,
+          down: kind === 'cello' ? clamp(s(ch.thumbDown), 0, 1) : 0 },
         fingers,
         vibrato: { cents: Math.max(0, s(ch.vibCents)), phase: s(ch.vibPhase), finger: ch.vibFinger[i] || null },
         extension: { kind: ext > 0.05 ? 'forward' : ext < -0.05 ? 'backward' : 'none', amount: Math.abs(ext) },

@@ -63,15 +63,20 @@ export function checkTracks(plan, tr, opts = {}) {
     let tEnd = n.t1 - 0.015;
     if (nx && nx.t0 - n.t1 < 0.1) tEnd = Math.min(tEnd, nx.t0 - 0.065);
     if (nx && nx.left.shiftIn) tEnd = Math.min(tEnd, nx.left.shiftIn.t0);
+    // the same finger needed on another stop in the next note: it has to leave early (the planner avoids this; when it
+    // happens the old note is shortened by the travel, as it is for a player)
+    const tgt = n.left.chord.find((c) => c.midi === n.midi) || n.left.chord.at(-1);
+    if (nx && tgt.f > 0 && nx.left.chord.some((c) => c.f === tgt.f && (c.s !== tgt.s || c.n !== tgt.n))) tEnd = Math.min(tEnd, nx.t0 - 0.16);
     const i0 = Math.ceil((n.t0 + 0.012) * rate), i1 = Math.floor(tEnd * rate);
     let wrong = 0, cnt = 0;
     for (let i = i0; i <= i1 && i < S.length; i++) {
       const st = S[i];
       if (st.posture.blend < 0.99) continue;
       let top = 0;
-      for (const F of st.left.fingers) if (F.down > 0.5 && Math.abs(F.string - s) < 0.25 && F.semis > top) top = F.semis;
+      // a pressed finger stops its string; at a half-way string value it lies across both neighbours (a fifth)
+      for (const F of st.left.fingers) if (F.down > 0.5 && Math.abs(F.string - s) < 0.55 && F.semis > top) top = F.semis;
       if (st.left.thumb.stop && st.left.thumb.slide > 0.5) {
-        const th = st.left.thumb.stop; if ((Math.abs(th.string - s) < 0.25 || Math.abs(th.string + 1 - s) < 0.25) && th.semis > top && target.f === 5) top = th.semis;
+        const th = st.left.thumb.stop; if (st.left.thumb.down > 0.75 && (Math.abs(th.string - s) < 0.25 || Math.abs(th.string + 1 - s) < 0.25) && th.semis > top) top = th.semis;
       }
       cnt++;
       if (Math.abs(top - target.n) > 0.05) wrong++;
@@ -83,7 +88,8 @@ export function checkTracks(plan, tr, opts = {}) {
     const st0 = tr.state(n.t0);
     if (target.f >= 1 && target.f <= 4) {
       const F = st0.left.fingers[target.f - 1];
-      if (F.down < 0.95 || Math.abs(F.semis - target.n) > 0.02 || Math.abs(F.string - s) > 0.02) res.timing.fingerLate.push({ i: n.i, f: target.f, down: +F.down.toFixed(3), semis: +F.semis.toFixed(3), want: target.n, string: +F.string.toFixed(3), s });
+      const barre = Math.abs(F.string - s) > 0.48 && Math.abs(F.string - s) < 0.52;   // lying across two strings (a fifth)
+      if (F.down < 0.95 || Math.abs(F.semis - target.n) > 0.02 || (Math.abs(F.string - s) > 0.02 && !barre)) res.timing.fingerLate.push({ i: n.i, f: target.f, down: +F.down.toFixed(3), semis: +F.semis.toFixed(3), want: target.n, string: +F.string.toFixed(3), s });
     }
     if (Math.abs(st0.left.pos - n.left.pos) > 0.03) res.timing.shiftLate.push({ i: n.i, pos: +st0.left.pos.toFixed(3), want: n.left.pos });
     if (Math.abs(st0.bow.level - n.bow.level) > 0.4) res.timing.levelOff.push({ i: n.i, level: +st0.bow.level.toFixed(3), want: n.bow.level });

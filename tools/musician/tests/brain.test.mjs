@@ -1,4 +1,4 @@
-// node --test tools/musician/test/
+// node --test tools/musician/tests/
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,7 +35,9 @@ for (const file of scores) {
       assert.equal(c.timing.levelOff.length, 0, `bow level off at onsets: ${JSON.stringify(c.timing.levelOff.slice(0, 5))}`);
       // continuity at 120 Hz: no steps
       const J = c.maxJump;
-      assert.ok(J.pos.max < 0.8, `hand position jump ${J.pos.max} at ${J.pos.t}`);
+      // a fast shift of an octave in ~0.15 s peaks at ~1 semitone per frame; anything above 1.2 is a step
+      assert.ok(J.pos.max < 1.2, `hand position jump ${J.pos.max} at ${J.pos.t}`);
+      for (const n of plan.notes) if (n.left.shiftIn) assert.ok(n.left.shiftIn.t1 - n.left.shiftIn.t0 >= 0.055, `shift into note ${n.i} too fast`);
       assert.ok(J.u.max * plan.instrument.hair * 120 < 3.5, `bow speed ${J.u.max}`);
       assert.ok(J.level.max < 0.2, `level jump ${J.level.max} at ${J.level.t}`);
       assert.ok(J.handString.max < 0.2, `hand string jump ${J.handString.max} at ${J.handString.t}`);
