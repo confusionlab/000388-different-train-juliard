@@ -198,12 +198,12 @@ export class Performer {
     // elbow: out to the side (player's left), a little forward and down from the shoulder-wrist line
     // in thumb position the elbow lifts so the forearm comes across over the board
     const wtp = this.lh.tpw(L);
-    const pole = v3.norm(v3.lerp([1.0, -0.25, -0.35], [0.85, -0.15, 0.45], wtp));
+    const pole = v3.norm(v3.lerp([1.0, -0.25, -0.35], this.lh.style.tpPole, wtp));      // thumb position: elbow raised and forward
     const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: 1.2 });
     Object.assign(locals, res.locals);
     const sol = res.sol;
     report.left = { short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };
-    report.debug = { targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K };
+    report.debug = { targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K, wristLdeg: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG] };
     pose = rig.fk(locals, localP);
     shR = pose.p.get('upperarm_r');
     // shoulder forward for reach (estimate the wrist from the grip without refinement)

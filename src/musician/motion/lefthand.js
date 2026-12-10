@@ -28,6 +28,14 @@ export const CELLO_LH = {
   thumbAtFinger: 1.6,           // thumb opposite this finger's place (between 1 and 2, nearer 2)
   vibHand: 1.6,                 // hand travel / stop travel in vibrato
   pad: 0.004,                   // m: the pad's deepest point lies this far towards the nut from where the sounding length starts
+  // thumb position frame (see frameIF)
+  tpKy: 0.55,                   // knuckles this share of the way from the thumb's place to the middle of fingers 1-3
+  tpKx: 0.010,                  // m towards the treble side of the played strings
+  tpKn: 0.050,                  // m above the board
+  tpRise: 10,                   // deg: hand axis rising away from the board (forearm coming over the treble edge from behind)
+  tpLean: 8,                    // deg: hand axis leaning down the strings (elbow higher up the neck than the hand)
+  tpPole: [0.9, -0.3, 0.0],     // elbow pole (rig world: +x the player's left, -y forward, +z up) in thumb position
+  tpFollow: 0.8,                // share of the hand axis taken from the forearm direction in thumb position (straight wrist)
 };
 
 export class LeftHand {
@@ -75,11 +83,25 @@ export class LeftHand {
     // thumb position: the hand comes over the board, knuckles above the strings, the hand axis across towards the bass side
     const w = this.tpw(L);
     if (w > 0) {
+      // Thumb position (Mantel ch. "Thumb position"; Potter; Starker's Organized Method): the thumb lies on its side across the
+      // two strings at its stop, the fingers stand on their tips beyond it (towards the bridge), the hand forms an arch over the
+      // board with the palm towards it, knuckles above the strings, wrist nearly straight (the forearm comes over the treble
+      // edge with the elbow raised and forward). The knuckle centre: between the thumb's place and the stopping fingers along the
+      // strings, over the strings being played, `tpKn` above the board; the hand axis points across the board towards the bass
+      // side, rising `tpRise` away from the board and leaning `tpLean` down the strings.
       const ths = L.thumb.stop;
-      const tc = inst.stop(clamp(ths.string + 0.5, 0, inst.n - 1), ths.semis, 0).centre;
-      const Ktp = v3.add(v3.add([tc[0], P[1], inst.boardZ(tc[0], P[1])], v3.scale(n, 0.056)), v3.scale(ea, 0.006));
-      const axTp = v3.norm(v3.add(v3.scale(ea, -0.85), v3.scale(n, 0.5)));
-      return { K: v3.lerp(K, Ktp, w), axis: v3.norm(v3.lerp(axis, axTp, w)), kl, n, es, ea, dm, semis };
+      const T0 = inst.stop(clamp(ths.string + 0.5, 0, inst.n - 1), ths.semis, 0).centre;
+      const f1 = inst.stop(s, L.pos + semis[0], 0).centre, f3 = inst.stop(s, L.pos + semis[2], 0).centre;
+      const fm = v3.lerp(f1, f3, 0.5);
+      const yK = lerp(T0[1], fm[1], st.tpKy), xK = lerp(T0[0], fm[0], 0.5) + ts * st.tpKx;
+      const nK = inst.boardNormal(xK, yK);
+      const Ktp = v3.madd([xK, yK, inst.boardZ(xK, yK)], nK, st.tpKn);
+      const eaK = v3.norm(v3.perp([ts, 0, 0], nK)), esK = v3.norm(v3.perp(inst._str(s).dir, nK));
+      const r = st.tpRise * DEG, l = st.tpLean * DEG;
+      const axTp = v3.norm(v3.add(v3.add(v3.scale(eaK, -Math.cos(r)), v3.scale(nK, Math.sin(r))), v3.scale(esK, -Math.sin(l))));
+      const klTp = v3.neg(esK);
+      const lw = (a, b) => v3.norm(v3.lerp(a, b, w));
+      return { K: v3.lerp(K, Ktp, w), axis: lw(axis, axTp), kl: lw(kl, klTp), n, es, ea, dm, semis };
     }
     return { K, axis, kl, n, es, ea, dm, semis };
   }
@@ -93,10 +115,10 @@ export class LeftHand {
   }
 
   // hand target in world: rotation of hand_l and the wrist (hand bone) position
-  handTarget(L, T) {
+  handTarget(L, T, axisW = null) {
     const F = this.frameIF(L);
     const Kw = v3.add(m3.mulv(T.R, F.K), T.p);
-    const ax = m3.mulv(T.R, F.axis), kl = m3.mulv(T.R, F.kl);
+    const ax = axisW || m3.mulv(T.R, F.axis), kl = m3.mulv(T.R, F.kl);
     const Bt = m3.frameXY(ax, kl);
     const Rh = m3.mul(m3.mul(Bt, m3.T(this.Br)), this.hand.R);
     const W = v3.add(Kw, m3.mulv(Rh, this.wristFromK));
@@ -141,9 +163,27 @@ export class LeftHand {
   // ranges, the thumb reaches its place and the wrist stays near neutral (with the arm solved inside). ctx: { S, Rclav, arm,
   // pole, poleWeight }. Returns locals (arm, hand, fingers, thumb) and a report.
   solve(L, T, ctx) {
-    const base = this.handTarget(L, T);
+    let base = this.handTarget(L, T);
+    {
+      // thumb position: the wrist stays nearly straight, so the hand's axis continues the forearm from the elbow the arm can
+      // reach (two passes); the palm stays over the board (the formula's rise above the board is kept)
+      const w = this.tpw(L);
+      if (w > 0) {
+        for (let pass = 0; pass < 2; pass++) {
+          const sol = ctx.arm.solve(ctx.S, base.W, base.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: true });
+          const nW = m3.mulv(T.R, base.F.n);
+          const fore = v3.norm(v3.sub(base.K, sol.E));
+          const axF = v3.norm(v3.add(v3.perp(fore, nW), v3.scale(nW, v3.dot(m3.mulv(T.R, base.F.axis), nW))));
+          const ax0 = m3.mulv(T.R, this.frameIF(L).axis);
+          base = this.handTarget(L, T, v3.norm(v3.lerp(ax0, axF, w * this.style.tpFollow)));
+        }
+      }
+    }
     const targets = L.fingers.map((fs, k) => this.fingerTarget(fs, L, T, k));
     const thumbT = this.thumbTarget(L, T);
+    const wtp = this.tpw(L);
+    // in thumb position the frame formula is only a starting point: the wrist-straight and pad terms decide more
+    const regR = (14 + 22 * wtp) * DEG, regK = 0.012, wFlex = (25 - 10 * wtp) * DEG, wDev = (14 - 4 * wtp) * DEG;
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
       const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
@@ -157,12 +197,14 @@ export class LeftHand {
         r.push(f.err_mm * w);
         // comfort: MCP 25..65, PIP 35..95, DIP 5..50 (deg), abduction within +-15
         const a = f.anat, band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
-        r.push(band(a.mcpFlex, 25, 65, 12), band(a.pipFlex, 35, 95, 12), band(a.dipFlex, 5, 50, 12), band(Math.abs(a.mcpAbd), 0, 15, 8));
+        // thumb position: fingers stand arched on their tips (DIP flexed, no collapsed end joint); the bands weigh more
+        const kb = 1 + wtp, dipLo = 5 + 15 * wtp * (f.down > 0.45 ? 1 : 0);
+        r.push(kb * band(a.mcpFlex, 25, 65, 12), kb * band(a.pipFlex, 35, 95, 12), kb * band(a.dipFlex, dipLo, 50, 12), band(Math.abs(a.mcpAbd), 0, 15, 8));
       }
       const w = sol.wrist;
-      r.push(w.flex / (25 * DEG), w.dev / (14 * DEG), Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
       // stay near the technique frame, and near the previous frame's solution (temporal coherence: no jitter)
-      r.push(...x.slice(0, 3).map((v) => v / 0.012), ...x.slice(3, 6).map((v) => v / (14 * DEG)));
+      r.push(...x.slice(0, 3).map((v) => v / regK), ...x.slice(3, 6).map((v) => v / regR));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, hp };
     };
@@ -228,7 +270,9 @@ export class LeftHand {
       const fs = L.fingers[k];
       const tg = targets[k];
       const parent = metaW[k];
-      const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(1 / 0.0015, 1 / 0.0001, tg.down / 0.45);
+      // a free finger in thumb position (usually the pinky) rests curled: its hover place matters little
+      const loose = fs.role === 'free' ? this.tpw(L) : 0;
+      const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
       const cosA = Math.cos((90 - st.approach) * DEG);
       const resid = (fk, th) => {

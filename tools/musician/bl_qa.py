@@ -248,11 +248,15 @@ sc.render.resolution_x, sc.render.resolution_y = RES
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); sc.collection.objects.link(cam); sc.camera = cam
 cam.data.clip_start = 0.01
 
-def look(eye, target, lens):
+def look(eye, target, lens, up=None):
     eye, target = Vector(eye), Vector(target)
     cam.location = eye
     cam.rotation_mode = "QUATERNION"
-    cam.rotation_quaternion = (target - eye).to_track_quat("-Z", "Y")
+    if up is None:
+        cam.rotation_quaternion = (target - eye).to_track_quat("-Z", "Y")
+    else:
+        f = (target - eye).normalized(); u = Vector(up); r = f.cross(u).normalized(); u = r.cross(f)
+        cam.rotation_quaternion = Matrix((r, u, -f)).transposed().to_quaternion()
     cam.data.lens = lens
 
 def views(dbg):
@@ -270,6 +274,12 @@ def views(dbg):
         G = {"grip_y": (fr + by * 0.22 + bz * 0.02, fr, 70), "grip_z": (fr + bz * 0.22 + by * 0.03, fr, 70), "grip_nz": (fr - bz * 0.22 + by * 0.03, fr, 70),
              "grip_x": (fr - bx * 0.25 + by * 0.04, fr, 70)}
     return {**G,
+        # teacher's views with the neck vertical in the frame (up = up the strings)
+        "t_front": (K + ez * 0.30 + ex * 0.05, K - ez * 0.03 - ex * 0.02, 55, ey),      # audience: fingers on the strings
+        "t_treble": (K + ex * 0.30 + ez * 0.03, K - ex * 0.02, 55, ey),                  # treble side: the finger arches in profile
+        "t_back": (K - ez * 0.30 + ex * 0.06, K - ez * 0.03, 55, ey, 0.22),              # behind the neck: the thumb (clipped through the body)
+        "t_bass": (K - ex * 0.30 - ez * 0.04, K - ez * 0.02, 55, ey, 0.2),               # bass side (clipped): thumb and finger tips
+        "t_player": (HP + Vector((0.03, -0.12, 0.10)), K, 50, Vector((0, 0, 1))),      # what the player sees
         "lh_front": (K + ez * 0.32 + ex * 0.10 + ey * 0.02, K, 70),          # from the audience, a little to the treble side
         "lh_side": (K + ex * 0.33 + ez * 0.06, K, 70),                       # from the treble side (the player's left for the cello)
         "lh_top": (K + ey * 0.30 + ez * 0.10, K - ey * 0.02, 60),            # down the neck from the scroll
@@ -291,8 +301,9 @@ for f in FR:
     dbg = set_frame(f)
     V = views(dbg)
     for v in VIEWS:
-        eye, tg, lens = V[v]
-        look(eye, tg, lens)
+        eye, tg, lens, *up = V[v]
+        look(eye, tg, lens, up[0] if up else None)
+        cam.data.clip_start = up[1] if len(up) > 1 else 0.01
         sc.render.filepath = os.path.join(OUT, f"qa_{f:04d}_{v}.png")
         bpy.ops.render.render(write_still=True)
     print("QA frame", f, flush=True)
