@@ -393,6 +393,38 @@ sides + curly top, 113,500 strands, `look/violin_right_hair_look.json`, applied 
 from auburn to neutral light-medium brown with lighter ends (`look/viola_right_look.json` `groom_mi`); accessories (pearl necklace and
 earrings, headband, watch) in `acc_r2.md`; garments on the `[motion]` bakes in the next section.
 
+### Characters round 3 (10 Dec): likeness pass
+
+Log: `T:\unreal\musician\characters\PROGRESS.md` (round 3). Sheets `compare\<p>_sheet_r3*.jpg` (source model, round 2, round 3 at
+y 0/30/60/90), cellist `compare\cellist_sheet_r3.jpg` (sheet 05 crops over the body-E portrait).
+
+**What made violin_left "not him".** Landmarks of his round-2 portrait were already within 1.3 % of the inter-ocular distance of the
+source (oval 2.2 %); the identity score (SFace) was 0.19-0.25. The difference was appearance: Epic's orange base tone, the aged middle band,
+a light brow patch under thin groom brows, no stubble shadow, red-black hair. Three fixes in `skin_young.py` (all off by default):
+```
+python skin_young.py --player <p> --k 0.1 --k-albedo 0.4 --source 1.0 --src-dark 0.8 --source-tone 1.0 --tone-resid 0.35 [--brows 1.0] --qa
+```
+* `--source-tone`: the source's skin tone. One log-colour offset for the whole head (source cheek median minus Epic cheek median; hue in
+  full, brightness x `--tone-lum` 0.3 because the Meshy texture carries baked flat light about 2x an albedo) plus 0.35 of the remaining
+  regional low band inside the face window; the same offset is written to `<p>_body_albedo.png`, so hands and neck match the face. Cheek
+  Lab: violin_left 62/21/17 -> 71/13/18 (the approved cellist: 72/14/19), violin_right 66/21/14 -> 73/15/15, viola_right 66/20/16 -> 73/16/20.
+* `--brows`: the source's painted brows (dark texels of the brow band of the UV, specks dropped) over Epic's light brow patch, mapped into
+  the new tone. Only where the source shows its brows (not viola_right: her fringe covers them).
+* Fixed: the base colour is read BGR and the source layer was read RGB, so round 2's source middle band had red and blue swapped.
+
+**Face shape through the Creator landmarks** (`face_tweak.py` -> `ue_face_lm.py -Set "MH_PLAYER=<p>;MH_BODY=0;MH_LM_APPLY=<deltas>"`, then
+`ue_character.py MH_STEPS=rig,textures,assemble` and the usual dress / skin / scene steps): the Creator keeps the face on its identity
+manifold, so the mesh moves much less than asked. violin_left `--jaw -0.35` then `-0.6` (wider lower cheeks and jaw) moved the head by
+p99 2.6 mm / max 4.9 mm; violin_right `--jaw -0.25` by max 1.7 mm (not rebuilt). viola_right `--jaw 0.45 --eye 0.06` (slimmer lower face).
+Heads after a landmark commit export unwelded (186k vertices instead of 34.6k).
+
+**Hair and accessories.** violin_right quiff: taller top, no back drop (`hair_params.STYLES['violin_right']`, v7b: top +1.1 cm over v5);
+Unreal flattens the curly top more than the Blender QA shows, so judge it in the studio portraits. violin_left hair 0.86/0.20 rendered
+red-black -> 0.80/0.08. viola_right headband: `bl_accessory.py -- viola_right headband --lift-top 0.0065 --lift-side 0.005 --band-w 0.02
+--band-t 0.0045 --band-tilt -28 --band-end 90 --band-back 0.07` (new `--band-back`: plane origin behind the eyes, default 0.085): the band
+starts just behind the fringe and ends above / behind the ears. At 9 / 6 mm lift (round 2) it stood off the groom; at 3.5 / 3 mm the hair
+buried it.
+
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
 One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
