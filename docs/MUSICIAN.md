@@ -1607,6 +1607,125 @@ LeftHand + LeftHandThumb), m9c (violin_right long vibrato 1040-1100), m9d (violi
 exit, fast passage). Before / after strips of the flagged frames: `T:\unreal\musician\motion\work\dev6\look\ba_<player>_LeftHand.jpg`.
 
 
+### Round 7: an open hand over the board in high positions, a straight cello wrist, the thumb-position dome, a visible flat pad, pizz bow
+
+Short windows (SPEED POLICY: `quick.sh --bake-only` + Blender QA stills; work dir `T:\unreal\musician\motion\work\dev7`, `sweep.sh`
+runs variants of `LH_STYLE` in parallel), full takes only at the end (bake `musicians_r10`).
+
+**High positions, violin / viola: the hand over the board, free fingers lifted and open (coordinator review of m9).** Measured on the
+7th-position window (violin_right 9-10.6 s, E string, finger 1 at semitone 12): the base knuckles sat 45-60 mm beyond the board's treble
+edge at the board's height, and pressing fingers had to curl to the PIP limit (100-105 deg) to reach the strings; lifted fingers were
+pulled onto hover points (2 cm over their next stops) right beside the knuckles and curled the same way: the "compact clump". The
+technique frame itself was not the cause (its knuckle centre is 11 mm beyond the edge, 19 mm up): an 80 mm finger cannot land on a
+stop 25 mm from its knuckle without curling to its limit, so every solve pushed the knuckles away (ablating each residual group in
+turn - thumb, separation, contact style, palm, wrist, comfort bands, hover - left them 33-41 mm out). What a player does instead is
+raise the knuckles so the fingers come down steeply and round. Changes (`VIOLIN_LH`, joint solve):
+
+* `highHand` (from 6th position, full from 10 semitones): every base knuckle at least 36 mm above the board's top (+4 mm towards the
+  pinky) and at most 40 mm beyond its treble edge (3 mm scale);
+* `highOpen`: a lifted finger in high positions is not pulled onto its hover point (its place weighed x0.05 free / x0.3 prepared), it
+  takes an open rounded posture (MCP 20 / PIP 45 / DIP 15 deg, weight 0.8) and its end phalanx's lowest skin stays at least 26 mm above
+  the board's top (2 mm scale) - clearly lifted, curved, above the string (user's photos);
+* tested and left off: the elbow swinging further under in high positions (`highPole`; violin_right fine, violin_left 49 crossed frames);
+  the hand axis leaning further over the board (`high.gamma` 35-50, `follow` 0.3-0.4: wrist 40-47 deg).
+* viola (`VIOLA_LH`): its solve is bistable in high positions - the violin's targets put the thumb 45 mm off its place and the wrist at
+  41 deg; it uses a lower, softer knuckle target (20 mm, 8 mm scale) with the same open lifted fingers.
+
+Window (violin_right 9-10.6 s), round 6 -> round 7: knuckles 0 -> 29-38 mm above the board, lifted fingers' PIP 100 -> 58-63 deg, pressing
+fingers' PIP 104 -> 91, wrist flexion 9 -> 7-9 deg, stops p95 0.11 -> 0.05 mm, crossed frames 0 -> 0. violin_left the same window: knuckles
+30 mm, lifted PIP 59, stops p95 0.05 mm, wrist 12 deg.
+
+**Thumb in high positions.** From 5th position the thumb's place target (0.5 mm scale) gives way to its resting contact on the built
+surface (place weight 2000 -> 400 /m, viola 200): the viola's place lies 7-12 mm from what the hand reaches there, and pulling to it
+pressed the thumb ~4 mm into the neck. Window: viola thumb to the built instrument -4.3 -> -0.8 mm, violin_right -1.0 -> -0.4 mm.
+
+**Violin left wrist.** The wrist flexion sd 15 -> 10 deg; with 8 joint iterations that cost the stops (window 3-7 s: p95 0.13 -> 0.56 mm),
+with 14 iterations (`jit`, violin / viola) the stops keep their accuracy: flexion 16 -> 11 deg mean, stop p95 0.13 -> 0.12 mm.
+
+**Cello 48-53 s (barred fifths): wrist straight.** The heel-of-hand clearance to the upper bout (8 mm at 0.5 mm scale) was the largest
+frame residual there (26.8 at 50.5 s): it pushed the palm off the body and the wrist broke back 40-70 deg to keep the barred index on
+the strings. Now 4 mm at 2 mm scale and the wrist flexion sd 25 -> 16 deg (`CELLO_LH`): window 49-52.5 s wrist flexion mean / p95
+42 / 67 -> 2 / 6 deg, stops p95 0.24 -> 0.02 mm (QA stills `look\cello_barre.jpg`: forearm and hand in line). The solve is history-
+sensitive there (a window starting at 49.5 s instead of 49 s lands in the bent-wrist branch, 30-45 deg): see the full take.
+
+**Flat pad visible.** The rig's fingertip is round and rigid, so the brain's approach for a flat pad (e.g. 37 deg at flat 0.95) only moved
+the contact 1-3 mm behind the tip. From flat 0.45 (full at 0.9) the end phalanx's target angle goes towards 12-15 deg to the board,
+the end joint straightens (-5 deg instead of 0.35 x PIP) and the angle term weighs up to 2x (`flatPad`); the no-touch rule on the
+neighbouring strings still caps it. Windows: violin long vibrato (34.5-36.7 s) contact at flat 0.8-1: 2.9 -> 5.8 mm behind the tip,
+0.6-0.8: 2.1 -> 3.3 mm; cello barre (flat 0.95, with the straight wrist) 1.1 -> 3.3 mm.
+
+**Cello thumb position: the dome.** Lab m9e f280-288 showed the hand lying flat over the board (palm centre 4 mm above it) with straight
+free fingers (PIP 34). Now in thumb position the palm centre stays at least 40 mm above the board (`tpDome`) and the free fingers take an
+arched posture (MCP 50 / PIP 90 / DIP 45, weight 1.2; `tpCurl`): window 8.5-11.5 s stops p95 0.04 -> 0.05 mm, max 0.36 -> 0.39; QA
+`look\ctp3_25.jpg`: thumb across the strings, fingers arched over it, palm raised.
+
+**Violin pizz.** The carried bow followed the hand's turn with nothing about where it points, and lay along the violin's neck; the pizz
+elbow pole (down) brought the forearm up in front of the face. Now the pizz hand solve and its turn search also keep the bow's tip up
+(tip direction z >= 0.6) and not along the neck towards the scroll, the knuckles >= 11 cm from the face above the chinrest, and the pole
+goes out to the right and less down with the elbow no higher than the shoulder: the forearm comes in from the side and the bow stands
+upright beside the violin (QA `look\pz2_50.jpg`), pluck pad and thumb anchor unchanged.
+
+**Metrics added:** `high_position` (frames from 6th position, violin / viola): knuckle height above the board / beyond its treble edge,
+PIP of lifted and of pressing fingers, lifted fingers' clearance.
+
+**Thumb speed (violin / viola).** Full takes with the above showed the thumb popping 15-22 deg per frame entering / leaving high
+positions (violin_right 19, violin_left 22 pop frames, nearly all `thumb_0x_l`): its per-joint limit was 12 deg per frame on three
+joints. Now 7 (`thumbVLim`): 19 -> 3 and 22 -> 3 pop frames. A softer thumb place for the violin (400 /m) let the thumb wander 5-7 cm off
+the neck at 41-44 s (semitone 13, pinky stopping at semitone 18): the violin keeps 2000, the viola 200.
+
+**Path dependence of the left hand (coordinator / [speed]: 1 of 64 two-second windows matched the whole take) - tried, not fixed.**
+Test: the same cello passage from two starts (47.0 s and 49.5 s, to 51.5 s), bone differences on the shared frames. Not a slow drift but
+separate solutions: 10-48 deg after 2 s (thumb, index, pinky; hand_l 6-15, upperarm_l 10). Tried:
+* pulls towards fixed history-free postures (fingers' posture targets, the preferred thumb, the arm's own swivel) at 0.2 / 0.4 / 0.7 x the
+  previous-frame weights: 20-25 deg, no decay;
+* a per-frame canonical solve (the same problem from a cold seed - technique frame, hover postures, preferred thumb - without temporal
+  terms) as the target: the canonical solution itself jumps between neighbouring minima from frame to frame and differs between runs for
+  the same frame; 20 deg;
+* the hand frame pinned to the technique frame (3 mm / 4 deg) + posture pulls: ~5 deg p50, but stop p95 0.1 -> 0.8 mm; 8 mm / 10 deg + a
+  stiff thumb posture (place 2 mm scale, posture 1 /rad): 1.8 deg p50 once, with 14 iterations the thumb diverged again (70 deg).
+The left-hand problem has several near-equal minima; making the hand a function of the state needs a reformulation with one solution per
+state (fewer free directions in the thumb and the hand frame), not a weight. The code stays opt-in, default off (`forget`, `forgetMode`
+posture | canon, `thumbW`, `thumbPrefW`; env `LH_FORGET`, `LH_FMODE`). Until then: windows find problems, whole takes judge fixes.
+
+**Results (round 7 bake `T:\unreal\musician\motion\bake\musicians_r10f\`, LATEST.txt; same takes as round 6; engine source copy in
+`engine_src\`).** Round 6 (musicians_r9) in brackets. Whole takes, all frames.
+
+| metric | violin_right | violin_left | viola_right | cello (E) |
+|---|---|---|---|---|
+| stop error, sounding finger: mean / p95 / max (mm) | 0.04 / 0.11 / 6.55* (0.03 / 0.12 / 0.97) | 0.04 / 0.12 / 1.3 (0.04 / 0.13 / 1.6) | 0.07 / 0.41 / 2.6 (0.06 / 0.29 / 1.7) | 0.04 / 0.15 / 1.9 (0.08 / 0.41 / 3.7) |
+| frames crossed on the real skin | 0 (0) | 0 (0) | 0 (0) | 0 (0) |
+| frames with left-hand pops (> 15 deg/frame) | 5 (3) | 4 (9) | 9 (21) | 22 (29; 26 of them the thumb in / out of thumb position) |
+| left wrist flexion mean / p95 (deg) | 12 / 25 (15 / 25) | 13 / 20 (18 / 29) | 14 / 22 (20 / 33) | 7 / 21 (14 / 53) |
+| thumb contact mean (mm) | 0.66 (0.76) | 0.97 (0.83) | 4.4 (1.8; place softened on purpose) | 0.62 (0.70) |
+| thumb to the built instrument from 5th position, mean (mm, - = into) | -1.2 (-1.0) | -1.6 (-1.2) | -2.8 (-4.3) | - |
+| high positions: knuckles above the board / beyond its edge, mean (mm) | 30.5 / 46.9 | 25.8 / 48.6 | 7.8 / 47.8 | - |
+| high positions: PIP of lifted / pressing fingers, mean (deg) | 72 / 78 | 67 / 82 | 63 / 81 | - |
+| contact behind the tip at the brain's flat 0.8-1 (mm) | 5.8 (2.9) | 5.8 (2.9) | 6.1 (2.9) | 3.4 (5.0)** |
+| lifted fingers above the strings, mean (mm) | 17.1 (17.0) | 17.6 (17.0) | 17.3 (17.5) | 21.1 (20.7) |
+
+(*) one frame (41.97 s, the ring finger landing at semitone 13 + 3 in the hardest passage); the next worst 1.4 mm. (**) the cello's
+0.8-1 band is mostly the barred fifths at 48-53 s: with the straight wrist the barre lies at 3.4 mm (window: 1.1 with the straight
+wrist before `flatPad`); round 6's 5.0 came with the wrist bent back 40-70 deg. Pizz: pizz_violin pluck / thumb anchor unchanged,
+crossed 0, left pops 2; pizz_cello unchanged (stops 0.01 mm).
+High positions (round 6 had no such metric; the 7th-position window measured knuckles 0 mm up / 45-60 out, lifted and pressing PIP
+100-105 deg). Before / after QA strips (Blender, same frames of r9 and r10f): `T:\unreal\musician\motion\work\dev7\look\ba_{vr,vl,va,ce,tp,pz}.jpg`.
+
+### Open problems (after round 7)
+
+* **The left hand is path-dependent** (several near-equal solutions, above): windows do not reproduce whole takes; a change early in a
+  take moves the hand everywhere after it. Needs a reformulation with one solution per state.
+* 7th position: the lifted index arches clearly above the strings and the hand is up over the board, but ring and pinky stay curled low
+  when free; the knuckles are still 45-50 mm beyond the edge (the hand comes over from the side, not over the top).
+* Viola high positions: bistable; knuckles only 8 mm above the board, stop p95 0.41 mm (r6 0.29), thumb 4.4 mm from its place (resting
+  on the body instead), 2.8 mm into the built instrument (r6 4.3).
+* Cello: 22 pop frames, nearly all the thumb swinging into / out of thumb position (a longer ramp, TP_ANT 0.5, made it 28); the
+  thumb's travel needs its own planned path over several frames, not a per-frame limit. Stop p95 0.15 mm meets the 0.35 target.
+* Cello thumb behind the neck at the barred fifths reads 6.5 mm "into the board" on the slab metric (it is under the board's overhang).
+* violin_right one 6.5 mm stop transient at 41.97 s; the 41-44 s passage (semitone 13, pinky at 18) is the most fragile.
+* Pizz: the bow now stands upright beside the violin and the forearm comes in from the side; the right wrist deviates ~18-20 deg there.
+* The LeftHandThumb camera is blocked by the palm in high positions; violin_right's jaw 8.8 mm from the chin cup (unchanged).
+
+
 ### Open problems (after round 6)
 
 * 7th position: the fingers now stand side by side in order (no index under the middle in the flagged frames), but the hand still

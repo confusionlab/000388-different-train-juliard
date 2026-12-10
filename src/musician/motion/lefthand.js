@@ -27,6 +27,11 @@ export const CELLO_LH = {
   klTwist: 8,                   // deg: knuckle line turned about the board normal (pinky end towards the bass side)
   approach: 62,                 // deg: end phalanx angle to the board for a stopping finger
   hoverCurl: { mcpFlex: 42, pipFlex: 62, dipFlex: 30 },
+  flatPad: { from: 0.45, to: 0.9, deg: 12, dip: -5, w: 1 },   // round 7: flat-pad requests realised flatter (_styleTarget)
+  // round 7 (cello 48-53 s, barred fifths: the wrist bent back 40-70 deg): the wrist held straighter (sd 16 deg, was 25) and the heel
+  // of the hand only 4 mm off the upper bout, softly (2 mm; was 8 mm at 0.5 mm) - the hand comes over instead of breaking the wrist
+  wristFlexSd: 16, heelClear: 0.004, heelSd: 0.002,
+  forget: 0,                    // round 7 (experimental, off): pull towards history-free targets (solveJoint FORGET; forgetMode posture | canon) - did not make the hand path-independent, see docs
   thumbPhi: 12,                 // deg: around the neck from the back centre towards the treble side
   thumbAtFinger: 1.6,           // thumb opposite this finger's place (between 1 and 2, nearer 2)
   vibHand: 1.6,                 // hand travel / stop travel in vibrato
@@ -38,6 +43,8 @@ export const CELLO_LH = {
   tpRise: 10,                   // deg: hand axis rising away from the board (forearm coming over the treble edge from behind)
   tpLean: 8,                    // deg: hand axis leaning down the strings (elbow higher up the neck than the hand)
   tpPole: [0.9, -0.3, 0.0],     // elbow pole (rig world: +x the player's left, -y forward, +z up) in thumb position
+  tpDome: { h: 0.040, sd: 0.003 },                              // round 7: palm centre above the board in thumb position (m)
+  tpCurl: { curl: { mcpFlex: 50, pipFlex: 90, dipFlex: 45 }, w: 1.2 },   // round 7: free fingers arched in thumb position
   tpFollow: 0.8,                // share of the hand axis taken from the forearm direction in thumb position (straight wrist)
 };
 
@@ -66,7 +73,9 @@ export const VIOLIN_LH = {
   bands: { mcp: [25, 70], pip: [40, 95], dip: [5, 40], s: 10, w: 1.5 },
   indexBase: { gap: 0.0015, sd: 0.007, fade: [8, 11] },
   hoverSd: 8,
-  wristFlexSd: 15,
+  // round 7: wrist straighter (sd 10 deg, was 15; whole takes had 15-20 deg mean) with more joint-solve iterations (14, was 8) so the
+  // stops keep their accuracy (window 3-7 s: flexion 16 -> 11 deg, stop p95 0.13 -> 0.12 mm; with 8 iterations p95 0.56 mm)
+  wristFlexSd: 10, jit: 14,
   follow: 0.8,
   high: { from: 7, to: 12, kn: 0.015, ka: -0.006, gamma: 15 },
   hoverCurl: { mcpFlex: 45, pipFlex: 65, dipFlex: 30 },
@@ -74,8 +83,26 @@ export const VIOLIN_LH = {
   thumbHigh: { from: 7, to: 11, phi: -10, dy: 0.016 },
   thumbAtFinger: 1.5,
   vibHand: 1.0,
+  highHand: { from: 6, to: 10, h: 0.036, rise: 0.004, out: 0.040, sd: 0.003 },   // round 7: knuckles over the board in high positions (solveJoint)
+  // round 7: lifted fingers in high positions - open rounded posture (curl), their hover place weighed x freeK / prepK, the end
+  // phalanx's lowest skin at least `clear` above the board's top
+  highOpen: { curl: { mcpFlex: 20, pipFlex: 45, dipFlex: 15 }, w: 0.8, freeK: 0.05, prepK: 0.3, clear: 0.026, sd: 0.002 },
+  highPole: null,               // round 7 (tested, off): { from, to, dir } the elbow further under / to the right in high positions (performer.js) - violin_left: 49 crossed frames
+  thumbHighSoft: 2000,          // round 7: thumb place weight (1/m) at full thumbHigh (2000 below 5th position); violin keeps 2000 (400 let the thumb wander 5-7 cm off the neck at 41-44 s), viola 200
+  thumbVLim: 7,                 // round 7: deg per frame per thumb joint (12: the thumb popped 15-22 deg entering / leaving high positions)
   phiArm: 20,                   // round 6: joint solve - elbow swivel pulled (deg sd) towards the arm solver's own wrist-aware choice
   pad: 0.003,
+};
+
+// viola (round 7): the bigger instrument's hand reaches the high positions with a lower, softer knuckle target and a softer thumb
+// place (window 9-10.6 s: the violin's 36 mm / 3 mm put the thumb 45 mm off its place at the heel and the wrist at 41 deg; this:
+// stops p95 0.28 mm, wrist 14 deg, thumb -0.8 mm on the built neck (round 6: -4.3), lifted fingers open). The viola's solve is
+// bistable in high positions (small changes flip it between a bent wrist and a thumb far off its place): judge on full takes.
+export const VIOLA_LH = {
+  ...VIOLIN_LH,
+  highHand: { from: 6, to: 10, h: 0.020, rise: 0, out: 0.1, sd: 0.008 },
+  highOpen: { ...VIOLIN_LH.highOpen, clear: 0.022 },
+  thumbHighSoft: 200,
 };
 
 export class LeftHand {
@@ -83,6 +110,7 @@ export class LeftHand {
     // LH_STYLE (JSON) overrides style fields for experiments
     this.rig = rig; this.inst = inst; this.style = { ...style, ...(process.env.LH_STYLE ? JSON.parse(process.env.LH_STYLE) : {}) }; this.sd = sd;
     this.ibLocal = rig.json.palm?.[sd]?.index_base_radial || null;     // radial side of the index base (hand-bone frame)
+    this.palmC = rig.json.palm?.[sd]?.centre || null;                   // palm centre (hand-bone frame)
     this.fingers = ['index', 'middle', 'ring', 'pinky'].map((f) => new Chain(rig, sd, f));
     this.thumb = new Chain(rig, sd, 'thumb');
     const b = (n) => rig.bone(`${n}_${sd}`);
@@ -334,10 +362,13 @@ export class LeftHand {
       } else if (this.style.follow && !(ctx.rest > 0.5)) {
         // violin / viola (round 5): the wrist straight - the hand's axis continues the forearm from the elbow the arm reaches
         // (Galamian, Flesch: no bend at the wrist either way); a flexed wrist read as a clenched fist in the hands lab
+        // round 7: in high positions the hand's own lean over the board (high.gamma) counts more than the forearm's line
+        const st = this.style, hi = st.high ? smooth(clamp((L.pos - st.high.from) / (st.high.to - st.high.from), 0, 1)) : 0;
+        const fol = lerp(st.follow, st.high?.follow ?? st.follow, hi);
         for (let pass = 0; pass < 2; pass++) {
           const sol = ctx.arm.solve(ctx.S, base.W, base.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: true });
           const fore = v3.norm(v3.sub(base.K, sol.E)), ax0 = m3.mulv(T.R, this.frameIF(L).axis);
-          base = this.handTarget(L, T, v3.norm(v3.lerp(ax0, fore, this.style.follow * (1 - (ctx.rest || 0)))));
+          base = this.handTarget(L, T, v3.norm(v3.lerp(ax0, fore, fol * (1 - (ctx.rest || 0)))));
         }
       }
     }
@@ -405,7 +436,7 @@ export class LeftHand {
       { const pp = this.palmBoardPen(T, handW); this._palmPen = pp; r.push(pp > 0.0015 ? (pp - 0.0015) / 0.001 : 0); }
       const w = sol.wrist;
       r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      if (ctx.bodyCloud && this.style.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = this.style.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
+      if (ctx.bodyCloud && this.style.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = this.style.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || this.style.heelSd || 0.0005) : 0); }
       // stay near the technique frame, and near the previous frame's solution (temporal coherence: no jitter)
       r.push(...x.slice(0, 3).map((v) => v / regK), ...x.slice(3, 6).map((v) => v / regR));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
@@ -767,14 +798,20 @@ export class LeftHand {
     const mcp = v3.add(mw.p, m3.mulv(mw.R, this.fingers[k].bones[0].lp));
     const side = v3.dot(v3.sub(mcp, tg.target), eaT) >= 0 ? 1 : -1;
     const c = fs.contact || {};
-    const appr = Number.isFinite(c.approach) ? clamp(c.approach, 20, 85) : st.approach;
+    let appr = Number.isFinite(c.approach) ? clamp(c.approach, 20, 85) : st.approach;
+    // round 7: the rig's fingertip is round and rigid (a real pulp flattens and the contact spreads back), so a request for a flat
+    // pad is realised flatter than the brain's angle: from flat `from` the end phalanx goes towards `deg` to the board and the end
+    // joint straightens (fingerEval), so the string meets the pad several mm behind the tip (round 6: 1.2 -> 2.9 mm only)
+    const FA = st.flatPad, fl = Number.isFinite(c.flat) ? c.flat : 0;
+    const fw = FA && fs.down > 0.45 ? smooth(clamp((fl - FA.from) / (FA.to - FA.from), 0, 1)) : 0;
+    if (fw) appr = lerp(appr, Math.min(appr, FA.deg), fw);
     const lean = clamp(Number.isFinite(c.lean) ? c.lean : 0, -1, 1), slant = clamp(Number.isFinite(c.slant) ? c.slant : 0, -1, 1);
     const e = clamp(appr - side * lean * (st.leanDeg ?? 15), 15, 100) * DEG;
     let u = v3.add(v3.scale(eaT, side * Math.cos(e)), v3.scale(n, Math.sin(e)));
     let f = es;
     let a = eaT; if (v3.dot(v3.cross(a, n), eb) < 0) a = v3.neg(a);
     if (slant) { const R = m3.axisAngle(a, slant * (st.slantDeg ?? 15) * DEG); u = m3.mulv(R, u); f = m3.mulv(R, f); }
-    return { u, g: v3.norm(v3.cross(f, u)), n, eb, e: e / DEG, side };
+    return { u, g: v3.norm(v3.cross(f, u)), n, eb, e: e / DEG, side, fw };
   }
   // smallest signed distance (m) of the thumb's proximal / distal phalanx skin to the instrument's built surface (neck, heel,
   // upper bout); soft-min so it moves continuously between surface points
@@ -784,6 +821,11 @@ export class LeftHand {
     if (!ds.length) return 0.02;
     const mn = Math.min(...ds); let a = 0; for (const d of ds) a += Math.exp(-(d - mn) / 0.001);
     return mn - 0.001 * Math.log(a);
+  }
+  // a base knuckle (world) in the instrument's terms: height above the board's top surface and distance beyond its treble edge (m)
+  _knuckleIF(T, p) {
+    const inst = this.inst, q = m3.tmulv(T.R, v3.sub(p, T.p)), y = clamp(q[1], inst.fb.end_y, inst.fb.nut_y), hw = inst.boardHalfWidth(y);
+    return { h: q[2] - inst.boardZ(clamp(q[0], -hw, hw), y), out: q[0] * inst.trebleSign - hw };
   }
   // smallest clearance (m) of a finger's middle / end phalanx skin to the neighbouring free strings it does not play
   _neighbourClear(T, fk, ch, fs) {
@@ -809,9 +851,23 @@ export class LeftHand {
     const drop = LF.map((f, k) => (this.prevDown ? Math.abs(f.down - this.prevDown[k]) > 0.25 : true));
     const SEP = (a, b) => (a > 0.45 && b > 0.45 ? { gap: 0.004, tol: 0.0025 } : { gap: 0.007, tol: 0.0005 });
     const SEP_W = process.env.SEP_OFF ? 0 : 1 / 0.0001;
-    const ST = this._settle ? 1000 : 1;        // settling the first frame: no temporal terms
+    const CANON = !!P.canon;
+    const ST = this._settle || CANON ? 1000 : 1;        // settling the first frame / the canonical solve: no temporal terms
     const VLIM = (+(process.env.LH_VLIM ?? 10)) * DEG * ST, VLIM_DROP = 40 * DEG * ST, NT = st.noTouch ?? 0.0002;
     const PROX_P = (+(process.env.LH_PROXP ?? 30)) * DEG * ST, PROX_L = (+(process.env.LH_PROXL ?? 20)) * DEG * ST;
+    // round 7 (coordinator / [speed]: the left hand was path-dependent - 1 of 64 two-second windows matched the whole take within
+    // 0.5 deg, mostly the thumb, index and pinky). Not a slow drift but separate solutions: two starts of the same passage stayed
+    // 15-48 deg apart after 2 s, and pulls towards fixed postures (tested up to 0.7 x the previous-frame weight) did not merge them.
+    // So each frame first solves the same problem from a CANONICAL seed (technique frame, hover postures, preferred thumb, no temporal
+    // terms; depends only on the state at t) and the warm-started solve is pulled towards that solution with FORGET x each
+    // previous-frame weight: smooth from frame to frame, but it forgets which branch it was in.
+    const FORGET = CANON || this._settle ? 0 : +(process.env.LH_FORGET ?? st.forget ?? 0);
+    const PX_P = (+(process.env.LH_PROXP ?? 30)) * DEG, PX_L = (+(process.env.LH_PROXL ?? 20)) * DEG, PHIPX = (+(process.env.LH_PHIPROX ?? 6)) * DEG;
+    const FMODE = process.env.LH_FMODE ?? st.forgetMode ?? 'posture';
+    const C = FORGET > 0 && FMODE === 'canon' ? this.solveJoint(L, T, ctx, { ...P, canon: true }) : null;
+    const FP = FORGET > 0 && FMODE === 'posture' ? FORGET : 0;      // pulls towards fixed history-free postures instead
+    this._canon = C;
+    if (C && process.env.LH_CDBG) console.error("CANON " + JSON.stringify({ x6: C.x6.map((v) => +v.toFixed(4)), th: C.th.map((a) => a.map((v) => +v.toFixed(3))), tt: C.tt.map((v) => +v.toFixed(3)), e: +C.e.toFixed(3) }));
     const sty = LF.map((fs, k) => this._styleTarget(k, fs, targets[k], T, base));
     this._sty = sty;
     const hov = this.fingers.map((ch) => ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 }));
@@ -819,8 +875,19 @@ export class LeftHand {
     const thPref = this.thumb.fromAnat({ cmcFlex: 10 + 15 * tw, cmcAbd: 15 + 15 * tw, mcpFlex: 24 - 14 * tw, ipFlex: 30 - 20 * tw, cmcRoll: 0 });
     const padTol = targets.map((tg) => (tg.down > 0.45 ? 0.0025 : 0));
     const B = st.bands || BANDS;
+    // round 7: high-position hand over the board (see frameEval); weight 0 below `from`, 1 from `to` (semitones of finger 1)
+    const HH = st.highHand ? { ...st.highHand, ...(process.env.LH_HH ? JSON.parse(process.env.LH_HH) : {}) } : null;
+    const hiW = HH ? smooth(clamp((L.pos - HH.from) / (HH.to - HH.from), 0, 1)) * (1 - (P.rest || 0)) : 0;
+    this._hiW = hiW;
+    // round 7: thumb position (cello): palm dome and arched free fingers (tpDome, tpCurl)
+    const TPD = st.tpDome && wtp > 0 ? st.tpDome : null;
+    const hovTP = st.tpCurl && wtp > 0 ? this.fingers.map((ch) => ch.fromAnat({ ...st.tpCurl.curl, mcpAbd: 0 })) : null;
+    const HO = st.highOpen && hiW > 0 ? { ...st.highOpen, ...(process.env.LH_HO ? JSON.parse(process.env.LH_HO) : {}) } : null;
+    const hovOpen = HO ? this.fingers.map((ch) => ch.fromAnat({ ...HO.curl, mcpAbd: 0 })) : null;
     const band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
     const hinge = (d, lim, s) => Math.sign(d) * Math.max(0, Math.abs(d) - lim) / s;
+    // LH_ABL=group,group (debug): residual groups scaled to 0 - thumb, sep, style, ntc, palm, wrist, bands, hover, board
+    const ABL = new Set((process.env.LH_ABL || '').split(',').filter(Boolean)), ab = (g) => (ABL.has(g) ? 0 : 1);
 
     const frameEval = (x6, commit) => {
       const hp = this.handPose(base, x6.slice(0, 3), x6.slice(3, 6));
@@ -831,25 +898,48 @@ export class LeftHand {
       const k0 = v3.add(metaW[0].p, m3.mulv(metaW[0].R, this.fingers[0].bones[0].lp)), k3 = v3.add(metaW[3].p, m3.mulv(metaW[3].R, this.fingers[3].bones[0].lp));
       const lat = v3.norm(v3.sub(k3, k0));
       const r = [];
+      // round 7 (coordinator review of m9: 7th position read as a compact curled clump): in high positions the hand comes OVER
+      // the board - every base knuckle at least `h` above the board's top and at most `out` beyond its treble edge. With the
+      // knuckles beside the neck at board height (measured 45-60 mm out, 0 mm up) the fingers had to curl 85-95 deg at the PIP
+      // to reach the strings, and lifted fingers had no room above the string.
+      if (HH && hiW > 0) {
+        // the knuckles' MEAN height (HH.mean; full takes: holding every knuckle up starved the short pinky stopping at semitone 18,
+        // violin 41-44 s), each knuckle's distance beyond the edge
+        let hs = 0;
+        for (const k of [0, 1, 2, 3]) {
+          const p = k === 0 ? k0 : k === 3 ? k3 : v3.add(metaW[k].p, m3.mulv(metaW[k].R, this.fingers[k].bones[0].lp));
+          const kh = this._knuckleIF(T, p); hs += kh.h / 4;
+          r.push(HH.mean ? 0 : hiW * Math.max(0, HH.h + (HH.rise || 0) * k / 3 - kh.h) / HH.sd, hiW * Math.max(0, kh.out - HH.out) / HH.sd);
+        }
+        r.push(HH.mean ? hiW * Math.max(0, HH.h - hs) / HH.sd : 0);
+      }
+      // round 7 (lab m9e f280-288: in thumb position the hand lay flat over the board, palm centre 4 mm above it): the hand is a dome
+      // over the thumb - the palm centre at least tpDome.h above the board's top
+      if (TPD && wtp > 0 && this.palmC) {
+        const kh = this._knuckleIF(T, v3.add(handW.p, m3.mulv(handW.R, this.palmC)));
+        r.push(wtp * Math.max(0, TPD.h - kh.h) / TPD.sd);
+      }
       if (KN && ibW > 0) {
         const hk = [[0, k0], [3, k3]].map(([, p]) => { const q = m3.tmulv(T.R, v3.sub(p, T.p)); const hw = this.inst.boardHalfWidth(q[1]); return q[2] - this.inst.boardZ(clamp(q[0], -hw, hw), q[1]); });
         r.push(ibW * ((hk[0] + hk[1]) / 2 - KN.h) / KN.sdH, ibW * (hk[1] - hk[0] - KN.rise) / KN.sdRise);
       }
       if (ibW > 0) { const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, this.ibLocal)), T.p)), d = this.inst.neckDist(q); this._ibGap = d; r.push(d !== null ? ibW * (d - IB.gap) / IB.sd : 0); }
       // rest position (round 6): the hand around the neck keeps its palm / index base / web out of the board edge (it was 5-7 mm in)
-      { const thr = lerp(0.0015, -0.0005, P.rest || 0); for (const pp of this.palmBoardVec(T, handW)) r.push(pp > thr ? (pp - thr) / 0.001 : 0); }
+      { const thr = lerp(0.0015, -0.0005, P.rest || 0); for (const pp of this.palmBoardVec(T, handW)) r.push(ab('palm') * (pp > thr ? (pp - thr) / 0.001 : 0)); }
       const w = sol.wrist;
-      r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(ab('wrist') * w.flex / wFlex, ab('wrist') * w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
       // anatomical wrist range (round 6): deviation beyond 15 deg and flexion beyond 45 deg are steeply penalised (the 7th-position frame
       // reached -51 deg deviation with the knuckles low beside the board)
-      r.push(hinge(w.dev, (+(process.env.LH_DEVMAX ?? 15)) * DEG, 2 * DEG), hinge(w.flex, (+(process.env.LH_FLEXMAX ?? 45)) * DEG, 2 * DEG));
-      if (ctx.bodyCloud && st.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = st.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
+      r.push(hinge(w.dev, (+(process.env.LH_DEVMAX ?? 15)) * DEG, 2 * DEG), hinge(w.flex, (+(process.env.LH_FLEXMAX ?? st.flexMax ?? 45)) * DEG, 2 * DEG));
+      if (ctx.bodyCloud && st.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = st.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || st.heelSd || 0.0005) : 0); }
       r.push(...x6.slice(0, 3).map((v) => v / regK), ...x6.slice(3, 6).map((v) => v / regR));
       r.push(...x6.slice(0, 3).map((v, i) => (v - this.prevX[i]) / (0.004 * ST)), ...x6.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG * ST)));
       r.push(Math.sqrt(ctx.poleWeight ?? 1.2) * x6[6] / (40 * DEG), (x6[6] - phi0) / ((+(process.env.LH_PHIPROX ?? 6)) * DEG * ST));
       // and towards the swivel the arm solver itself would pick for the start pose (its wrist-aware search; without it the cello's
       // wrist flexed 38 deg mean)
       r.push(phiArm !== null ? (x6[6] - phiArm) / (PHI_ARM * DEG) : 0);
+      r.push(FP * (x6[6] - (phiBase ?? 0)) / PHIPX);
+      for (let i = 0; i < 7; i++) r.push(C ? FORGET * (x6[i] - C.x6[i]) / (i < 3 ? 0.004 : i < 6 ? 4 * DEG : PHIPX) : 0);
       return { hp, sol, handW, metaW, lat, r };
     };
     const fingerEval = (k, fc, th) => {
@@ -861,41 +951,54 @@ export class LeftHand {
       const wPos = tg.down > 0.45 ? 1 / 0.0001 : fs.yielded ? 1 / 0.002 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const r = [];
       const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
-      r.push((sp[0] - tg.target[0]) * wPos, (sp[1] - tg.target[1]) * wPos, (sp[2] - tg.target[2]) * wPos);
+      // round 7: in high positions a lifted finger is not pulled onto a hover point next to the knuckles (that curled it into the
+      // clump): its place counts less, an open rounded posture more, and it stays clearly above the strings (highOpen)
+      const lo = HO && tg.down < 0.45 && !fs.yielded ? hiW * (1 - tg.down / 0.45) : 0;
+      const wP = (tg.down > 0.45 ? wPos : wPos * ab('hover')) * (lo ? lerp(1, fs.role === 'free' ? HO.freeK : HO.prepK, lo) : 1);
+      r.push((sp[0] - tg.target[0]) * wP, (sp[1] - tg.target[1]) * wP, (sp[2] - tg.target[2]) * wP);
+      if (HO) { let rc = 0; if (lo) { const q = m3.tmulv(T.R, v3.sub(sp, T.p)), hw = this.inst.boardHalfWidth(clamp(q[1], this.inst.fb.end_y, this.inst.fb.nut_y)); const h = q[2] - this.inst.boardZ(clamp(q[0], -hw, hw), clamp(q[1], this.inst.fb.end_y, this.inst.fb.nut_y)); rc = lo * Math.max(0, HO.clear - h) / HO.sd; } r.push(rc); }
       const u = v3.neg(ch.axis3(fk[2])), wd = 0.3 + tg.down;
-      r.push((v3.dot(u, S.n) - v3.dot(S.u, S.n)) * (st.elevW ?? +(process.env.LH_ELEVW ?? 12)) * wd, (v3.dot(u, S.eb) - v3.dot(S.u, S.eb)) * (st.slantW ?? 3) * wd);
+      r.push(ab('style') * (v3.dot(u, S.n) - v3.dot(S.u, S.n)) * (st.elevW ?? +(process.env.LH_ELEVW ?? 12)) * (1 + (st.flatPad?.w ?? 0) * S.fw) * wd, ab('style') * (v3.dot(u, S.eb) - v3.dot(S.u, S.eb)) * (st.slantW ?? 3) * wd);
       r.push(v3.dot(m3.mulv(fk[1].R, ch.c.local[2].flex), S.g) * 2);
       const an = ch.anat(th);
-      r.push(((an.dipFlex - (st.dipRatio ?? 0.55) * an.pipFlex) * DEG) * 0.6 * tg.down);
+      r.push(((an.dipFlex - (1 - S.fw) * (st.dipRatio ?? 0.55) * an.pipFlex - S.fw * (st.flatPad?.dip ?? 0)) * DEG) * (0.6 + 1.4 * S.fw) * tg.down);
       r.push(th[1] * 0.4);
-      for (const j of [0, 2, 3]) r.push((th[j] - hov[k][j]) * 0.25 * (1 - tg.down) + (th[j] - hov[k][j]) * 0.03);
+      const pxF = FP / (tg.down > 0.45 ? PX_P : PX_L);
+      const post = (j, hj, wo) => { r.push((th[j] - hj) * Math.max(wo * (1 - tg.down) + 0.03, pxF)); };
+      // pull to the canonical solution (round 7, see FORGET)
+      { const wc = C ? FORGET / (tg.down > 0.45 ? PX_P : PX_L) : 0; for (let j = 0; j < 4; j++) r.push(wc ? (th[j] - C.th[k][j]) * wc : 0); }
+      if (hovTP && tg.down < 0.45) { const wt = wtp * (1 - tg.down / 0.45), wo = lerp(0.25, st.tpCurl.w, wt); for (const j of [0, 2, 3]) post(j, lerp(hov[k][j], hovTP[k][j], wt), wo); }
+      else if (lo) { const wo = lerp(0.25, HO.w, lo); for (const j of [0, 2, 3]) post(j, lerp(hov[k][j], hovOpen[k][j], lo), wo); }
+      else for (const j of [0, 2, 3]) post(j, hov[k][j], 0.25);
       const kb = (1 + wtp) * (B.w ?? 1), dipLo = B.dip[0] + 15 * wtp * (tg.down > 0.45 ? 1 : 0);
-      r.push(kb * band(an.mcpFlex, B.mcp[0], B.mcp[1], B.s), kb * band(an.pipFlex, B.pip[0], B.pip[1], B.s), kb * band(an.dipFlex, dipLo, B.dip[1], B.s), band(Math.abs(an.mcpAbd), 0, 15, 8));
-      r.push(this._boardPen(T, ch.skinPoints(fk), padTol[k]) / 0.0015);
-      if (tg.down > 0.45) { const c = this._neighbourClear(T, fk, ch, fs); r.push(c < NT ? (NT - c) / 0.0002 : 0); } else r.push(0);
+      r.push(ab('bands') * kb * band(an.mcpFlex, B.mcp[0], B.mcp[1], B.s), ab('bands') * kb * band(an.pipFlex, B.pip[0], B.pip[1], B.s), ab('bands') * kb * band(an.dipFlex, dipLo, B.dip[1], B.s), ab('bands') * band(Math.abs(an.mcpAbd), 0, 15, 8));
+      r.push(ab('board') * this._boardPen(T, ch.skinPoints(fk), padTol[k]) / (0.0015 - 0.001 * S.fw));
+      if (tg.down > 0.45) { const c = this._neighbourClear(T, fk, ch, fs); r.push(ab('ntc') * (c < NT ? (NT - c) / 0.0002 : 0)); } else r.push(0);
       if (restW && this.instCloud) { let pen = 0; for (const w of ch.skinPoints(fk)) { const d = this.instCloud.sdf(m3.tmulv(T.R, v3.sub(w, T.p)), 0.01); if (d !== null && 0.002 - d > pen) pen = 0.002 - d; } r.push(restW * pen / 0.001); } else r.push(0);
       const pf = prevF[k], vl = drop[k] ? VLIM_DROP : VLIM, px = tg.down > 0.45 ? PROX_P : PROX_L;
       for (let j = 0; j < 4; j++) { const d = th[j] - pf[j]; r.push(d / px, hinge(d, vl, 0.5 * DEG)); }
       return { fk, r, sp };
     };
-    const pairEval = (k, lat, fkA, fkB) => { const g = SEP(targets[k].down, targets[k + 1].down); return this._sepVec(lat, this.fingers[k], fkA, this.fingers[k + 1], fkB, g.gap, g.tol).map((v) => v * SEP_W); };
+    const pairEval = (k, lat, fkA, fkB) => { const g = SEP(targets[k].down, targets[k + 1].down); return this._sepVec(lat, this.fingers[k], fkA, this.fingers[k + 1], fkB, g.gap, g.tol).map((v) => v * SEP_W * ab('sep')); };
     const thHigh = this.instCloud ? (this._thumbHigh || 0) : 0;
     // the thumb travelling into / out of thumb position (cello) moves fast: its per-frame limit grows with the change of tpw
-    const thLim = Math.min(40, 12 + 300 * Math.abs(tw - (this._prevTw ?? tw))) * DEG;
+    const thLim = Math.min(st.tpThumbLim ?? 40, (st.thumbVLim ?? 12) + 300 * Math.abs(tw - (this._prevTw ?? tw))) * DEG;
     // the thumb's place on the spec's neck section can lie inside the BUILT neck (viola: ~8 mm): moved out along the neck normal
     // onto the real surface (smooth SDF of the built mesh)
     const thTarget = (() => { if (!this.instCloud || tw > 0.05 || process.env.LH_THPROJ === "0") return thumbT.target; const q = m3.tmulv(T.R, v3.sub(thumbT.target, T.p)), d = this.instCloud.sdf(q, 0.012); return d !== null && d < 0 ? v3.madd(thumbT.target, thumbT.n, -d) : thumbT.target; })();
     const thumbEval = (fc, th) => {
       const ch = this.thumb, fk = ch.fk(fc.handW, th);
       const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
-      const r = v3.sub(sp, thTarget).map((v) => v * 2000);
+      // round 7: from 5th position up the thumb's place (0.5 mm scale) gives way to its resting contact on the built surface (below):
+      // the viola's place lies 7-12 mm off what the hand can reach there, and pulling to it pressed the thumb 4 mm into the neck
+      const r = v3.sub(sp, thTarget).map((v) => v * lerp(st.thumbW ?? 2000, st.thumbHighSoft ?? 2000, thHigh) * ab('thumb'));
       r.push(tw > 0 && thumbT.es ? v3.dot(ch.axis3(fk[2]), thumbT.es) * 3 * tw : 0);
-      for (let j = 0; j < 5; j++) r.push((th[j] - thPref[j]) * 0.08, (th[j] - prevT[j]) / (3 * DEG) * 0.05, hinge(th[j] - prevT[j], thLim * ST, 0.5 * DEG));
+      for (let j = 0; j < 5; j++) r.push((th[j] - thPref[j]) * Math.max(st.thumbPrefW ?? 0.08, FP * 0.05 / (3 * DEG)), C ? (th[j] - C.tt[j]) * FORGET * 0.05 / (3 * DEG) : 0, (th[j] - prevT[j]) / (3 * DEG) * 0.05, hinge(th[j] - prevT[j], thLim * ST, 0.5 * DEG));
       r.push(this._boardPen(T, ch.skinPoints(fk)) / 0.0015);
       r.push(tw > 0.05 ? this._edgeHookT(T, fk, ch) * tw / 0.0015 : 0);
       // high positions (violin / viola, user feedback): the thumb's side RESTS against the instrument at the neck heel / body
       // junction - touching (1 mm) the real built surface, not into it
-      if (thHigh > 0.05) { const c = this._thumbInst(T, fk); r.push(thHigh * Math.max(0, 0.0005 - c) / 0.0002, thHigh * (c - 0.001) / (+(process.env.LH_THUMBSD ?? 0.002))); } else r.push(0, 0);
+      if (thHigh > 0.05 && !ABL.has('thumb')) { const c = this._thumbInst(T, fk); r.push(thHigh * Math.max(0, 0.0005 - c) / 0.0002, thHigh * (c - 0.001) / (+(process.env.LH_THUMBSD ?? 0.002))); } else r.push(0, 0);
       return { fk, r, sp };
     };
     const split = (x) => ({ x6: x.slice(0, 7), th: [0, 1, 2, 3].map((k) => this.fingers[k].clampP(x.slice(7 + 4 * k, 11 + 4 * k))), tt: this.thumb.clampP(x.slice(23, 28)) });
@@ -910,14 +1013,17 @@ export class LeftHand {
     const ssq = (r) => { let s = 0; for (const v of r) s += v * v; return s; };
 
     // the swivel: the previous frame's, else the arm solver's own choice at the start pose
-    const phi0 = Number.isFinite(this.prevPhi) ? this.prevPhi : (() => { const hp = this.handPose(base, this.prevX.slice(0, 3), this.prevX.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })();
-    let x = [...this.prevX.slice(0, 6), phi0, ...prevF.flat(), ...prevT];
+    const phi0 = CANON ? null : Number.isFinite(this.prevPhi) ? this.prevPhi : (() => { const hp = this.handPose(base, this.prevX.slice(0, 3), this.prevX.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })();
+    const X0 = CANON ? [0, 0, 0, 0, 0, 0] : this.prevX;
+    const phiBase = CANON || (st.phiArm ?? 0) > 0 ? (() => { const hp = this.handPose(base, X0.slice(0, 3), X0.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })() : null;
+    // canonical seed: the technique frame, the arm's own swivel, hover postures, the preferred thumb (history-free)
+    let x = CANON ? [...X0, phiBase, ...hov.flat(), ...thPref] : [...this.prevX.slice(0, 6), phi0, ...prevF.flat(), ...prevT];
     const PHI_ARM = +(process.env.LH_PHIARM ?? st.phiArm ?? 0);
-    const phiArm = PHI_ARM > 0 ? (() => { const hp = this.handPose(base, this.prevX.slice(0, 3), this.prevX.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })() : null;
+    const phiArm = PHI_ARM > 0 ? phiBase : null;
     x = (() => { const s = split(x); return [...s.x6, ...s.th.flat(), ...s.tt]; })();
     let E = evalAll(x, false), r = flat(E), e = ssq(r), lam = 1e-3;
     const nX = x.length, m = r.length;
-    const iters = +(process.env.LH_JIT ?? 8);
+    const iters = CANON ? +(process.env.LH_CIT ?? st.canonIt ?? 14) : +(process.env.LH_JIT ?? st.jit ?? 8);
     let nIt = 0;
     for (let it = 0; it < iters; it++) {
       nIt++;
@@ -967,6 +1073,7 @@ export class LeftHand {
       }
       if (!ok) break;
     }
+    if (CANON) { const sp = split(x); return { x6: sp.x6, th: sp.th, tt: sp.tt, e }; }
     // the committed pose (the arm solved finely)
     E = evalAll(x, true);
     const sol = E.fc.sol, handW = E.fc.handW;
@@ -992,6 +1099,8 @@ export class LeftHand {
       ch.c.names.forEach((nm, j) => { locals[nm] = lr[j]; });
       report.push({ finger: 0, inst_mm: thHigh > 0.5 ? +(this._thumbInst(T, fk) * 1000).toFixed(2) : null, hook_mm: tw > 0.3 ? +(this._edgeHookT(T, fk, ch) * 1000).toFixed(1) : 0, pen_mm: this._boardPen(T, ch.skinPoints(fk)) * 1000, err_mm: v3.dist(E.Th.sp, thTarget) * 1000, anat: ch.anat(E.tt), th: E.tt, contact: E.Th.sp, target: thumbT.target });
     }
+    // knuckles in the instrument's terms (metrics: high-position hand over the board)
+    this._knuck = [0, 1, 2, 3].map((k) => { const mw = E.fc.metaW[k]; return this._knuckleIF(T, v3.add(mw.p, m3.mulv(mw.R, this.fingers[k].bones[0].lp))); });
     this.prevX = E.x6.slice(0, 6); this.prevPhi = E.x6[6];
     this.prev = { f: E.th, t: E.tt };
     this.prevDown = LF.map((f) => f.down);

@@ -23,7 +23,7 @@ export class Metrics {
     this.worst = [];
     this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
     this.prevDown = null;
-    this.d.cross = []; this.d.thumbInst = []; this.d.cft = []; this.d.apprErr = []; this.d.cftFlat = []; this.d.ntc = []; this.crossFrames = 0; this.crossLifted = 0; this.crossPressed = 0;
+    this.d.cross = []; this.d.thumbInst = []; this.d.cft = []; this.d.apprErr = []; this.d.cftFlat = []; this.d.ntc = []; this.crossFrames = 0; this.d.hiKnH = []; this.d.hiKnOut = []; this.d.hiLiftPip = []; this.d.hiLift = []; this.d.hiPressPip = []; this.crossLifted = 0; this.crossPressed = 0;
   }
   add(i, t, S, fr) {
     const L = fr.report.left;
@@ -47,6 +47,13 @@ export class Metrics {
         fs2.forEach((f, k) => { const c = Math.max(f.cross || 0, (f.sepPen || 0) > 3.5 ? f.sepPen : 0); cr = Math.max(cr, c); if ((f.cross || 0) > 0.5 || (f.sepPen || 0) > 3.5) { if (k > 0 && f.down > 0.45 && fs2[k - 1].down > 0.45) crP = 1; else crL = 1; } });
         this.d.cross.push(cr); if (crL || crP) this.crossFrames++; this.crossLifted += crL; this.crossPressed += crP;
         if (crL || crP) this.worst.push({ frame: i, t: +t.toFixed(3), crossed_mm: +cr.toFixed(1), kind: crL ? 'lifted' : 'pressed', order: fs2.map((f) => +(f.cross || 0).toFixed(1)), pen: fs2.map((f) => +(f.sepPen || 0).toFixed(1)) }); }
+      // round 7: high positions (violin / viola from 6th position): base knuckles above the board's top / beyond its treble edge (mm),
+      // the PIP flexion of lifted and of pressing fingers (an open hand vs a curled clump)
+      if (L.hiW > 0.5 && L.knuckles) {
+        this.d.hiKnH.push(L.knuckles.reduce((a, q) => a + q[0], 0) / 4); this.d.hiKnOut.push(Math.max(...L.knuckles.map((q) => q[1])));
+        for (const f of L.fingers) if (f.f > 0) (f.down < 0.3 ? this.d.hiLiftPip : f.down > 0.99 ? this.d.hiPressPip : []).push(f.anat.pipFlex);
+        this._hi = true;
+      } else this._hi = false;
       this.d.wristFlex.push(Math.abs(L.wrist_deg.flex)); this.d.wristDev.push(Math.abs(L.wrist_deg.dev)); this.d.wristTwist.push(Math.abs(L.wrist_deg.twist));
       this.d.shortL.push(L.short_mm);
     }
@@ -104,7 +111,7 @@ export class Metrics {
       const c = handInstrument(this.rig, fr.pose, 'l', fr.props.instrument, this.specs.instrument, S.left);
       this.d.penString.push(c.string * 1000); this.d.penBoard.push(c.board * 1000);
       c.stringByFinger.forEach((v, f) => this.d.penStringFinger[f].push(v * 1000));
-      if (isFinite(c.liftClear)) this.d.liftClear.push(c.liftClear * 1000);
+      if (isFinite(c.liftClear)) { this.d.liftClear.push(c.liftClear * 1000); if (this._hi) this.d.hiLift.push(c.liftClear * 1000); }
       const o = fingerOverlap(this.rig, fr.pose, 'l');
       this.d.fingerOverlap.push(o.depth * 1000);
       if (o.depth > 0.002) this.worst.push({ frame: i, t: +t.toFixed(3), overlap_mm: +(o.depth * 1000).toFixed(1), pair: o.pair, phal: o.phal });
@@ -128,7 +135,7 @@ export class Metrics {
       pops: { left: this.pops.left, right: this.pops.right, left_musical_drops: this.pops.leftMusical, by_bone: Object.fromEntries(Object.entries(this.pops.bones).sort((a, b) => b[1] - a[1]).slice(0, 12)) },
       bow_gap_mm: s.bowGap, bow_contact_from_bridge_mm: s.bowBridge, bow_frames_within_5mm_of_bridge: this.d.bowBridge.filter((v) => v < 5).length, bow_sounding_point_err_mm: s.bowSP, bow_skew_deg: s.bowSkew, bow_slip_mps: s.bowSlip,
       wrist_right_deg: { flex: s.wristFlexR, dev: s.wristDevR },
-      thumb_to_instrument_high_mm: s.thumbInst, contact_from_tip_mm: s.cft, contact_style_angle_err_deg: s.apprErr, neighbour_string_clearance_mm: s.ntc, contact_vs_flat: flatBins(this.d.cftFlat), reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
+      thumb_to_instrument_high_mm: s.thumbInst, high_position: { knuckle_height_mm: s.hiKnH, knuckle_out_mm: s.hiKnOut, lifted_pip_deg: s.hiLiftPip, pressed_pip_deg: s.hiPressPip, lifted_clearance_mm: s.hiLift }, contact_from_tip_mm: s.cft, contact_style_angle_err_deg: s.apprErr, neighbour_string_clearance_mm: s.ntc, contact_vs_flat: flatBins(this.d.cftFlat), reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
     };
     return { headline, worst: this.worst.slice(0, 400) };
   }
