@@ -9,6 +9,7 @@
 // It is replaced by the instrument agent's files as soon as they are loaded (loadSpec prefers them).
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { v3, clamp, lerp } from './math.js';
 import * as IJ from '../instrument.js';
 
@@ -107,7 +108,7 @@ export function provisionalBow(kind) {
 
 // ------------------------------------------------------------------------------------------------ loader
 export function loadSpec(kind, dir = null) {
-  const d = dir || path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../../../tools/musician/instruments');
+  const d = dir || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../tools/musician/instruments');
   const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(d, f), 'utf8')); } catch { return null; } };
   const spec = read(`${kind}.json`) || provisionalSpec(kind);
   const bow = read(`${kind}_bow.json`) || provisionalBow(kind);
@@ -241,6 +242,8 @@ export class Bow {
     this.b = b;
     this.L = b.hair_length;
     this.width = b.hair_width;
+    this.thickness = b.hair_thickness || 0.0008;
+    this.frog = b.frog || {};
   }
   // stick centre (BF) at x
   stickAt(x) { const [z, r] = lin(this.b.stick, x); return { p: [x, 0, z], r }; }

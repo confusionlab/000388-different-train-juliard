@@ -169,8 +169,13 @@ mesh_obj("hair", [(0, -w / 2, 0), (L, -w / 2, 0), (L, w / 2, 0), (0, w / 2, 0), 
          [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (2, 6, 7, 3)], (0.95, 0.95, 0.9), BF)
 st = bow["stick"]
 tube("stick", [(p[0], 0, p[1]) for p in st], [p[2] for p in st], (0.35, 0.18, 0.08), BF, 10)
-fr = bow["frog"]; fl = fr.get("length", 0.045); fh = st[0][1] - st[0][2]
-mesh_obj("frog", [(-fl, -0.008, 0), (0, -0.008, 0), (0, 0.008, 0), (-fl, 0.008, 0), (-fl, -0.008, fh), (0, -0.008, fh), (0, 0.008, fh), (-fl, 0.008, fh)],
+fr = bow["frog"]
+x0 = fr["back"][0] if "back" in fr else -fr.get("length", 0.045); x1 = fr["ferrule"][0] if "ferrule" in fr else 0.0
+hw = fr.get("half_width", 0.008); zb = fr.get("bottom_z", 0.0)
+def stick_bottom(x):
+    p = min(st, key=lambda q: abs(q[0] - x)); return p[1] - p[2]
+fh = stick_bottom(x1)
+mesh_obj("frog", [(x0, -hw, zb), (x1, -hw, zb), (x1, hw, zb), (x0, hw, zb), (x0, -hw, stick_bottom(x0)), (x1, -hw, fh), (x1, hw, fh), (x0, hw, stick_bottom(x0))],
          [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], (0.08, 0.08, 0.08), BF)
 
 # markers
@@ -237,7 +242,7 @@ def views(dbg):
         "lh_front": (K + ez * 0.32 + ex * 0.10 + ey * 0.02, K, 70),          # from the audience, a little to the treble side
         "lh_side": (K + ex * 0.33 + ez * 0.06, K, 70),                       # from the treble side (the player's left for the cello)
         "lh_top": (K + ey * 0.30 + ez * 0.10, K - ey * 0.02, 60),            # down the neck from the scroll
-        "lh_under": (K - ex * 0.05 - ez * 0.32 + ey * 0.03, K, 70),           # from behind the neck (thumb)
+        "lh_under": (K + ex * 0.16 - ez * 0.22 + ey * 0.10, K - ez * 0.04, 60),   # from behind the neck on the treble side (thumb)
         "rh_front": (rh + Vector((0.05, -0.38, 0.05)), rh, 60),
         "rh_side": (rh + Vector((-0.38, -0.05, 0.08)), rh, 60),
         "wide": (Vector((0.6, -2.3, 1.0)), Vector((0.0, -0.3, 0.8)), 45),

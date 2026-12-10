@@ -795,6 +795,142 @@ every semitone on every string, strings clear the board, bow levels clear their 
 * Strings have no vibration yet (the rings and slots are there); the bow hair does not deflect under force (the motion layer
   owns the contact).
 
+## Motion (`src/musician/motion/*.js`, `tools/musician/bake.mjs`)
+
+The motion layer turns MusicianState(t) + the instrument / bow spec + a body base pose into MetaHuman bone transforms and prop
+transforms, frame by frame. It makes no musical decisions; all contacts are computed on the real MetaHuman skin.
+
+```
+node tools/musician/bake.mjs --score tools/musician/scores/cello_demo.json [--player cellist] [--kind cello] [--fps 30] [--t0 a --t1 b]
+                             [--name <name>] [--demo]        # --demo: the built-in stand-in state (demo_state.js) instead of the brain
+  -> T:\unreal\musician\motion\bake\<name>\<kind>_anim.json     Unreal anim JSON (ue_anim.py / hands lab format), 30 fps
+                                          <kind>_props.json    instrument + bow actor transforms (cm, quat), checks, hold info
+                                          <kind>_metrics.json  metrics over all frames + the worst frames
+                                          <kind>_qa.json       QA file for bl_qa.py
+blender -b -P tools/musician/bl_qa.py -- <bake>\<kind>_qa.json --frames 30,100 --views lh_front,lh_side,lh_under,rh_front,rh_side,grip_z,wide
+        [--head T:/unreal/metahuman/body/cellist_C_mh_head.fbx]    -> <bake>\qa\qa_<frame>_<view>.png (Workbench, ~0.2 s each)
+python tools/musician/qa_sheet.py <bake>\qa 30,100 [views]           -> contact sheets
+```
+
+### Rig file (per character): `tools/musician/bl_rig_extract.py` -> `tools/musician/rigs/<character>.json`
+
+`blender -b -P tools/musician/bl_rig_extract.py -- <character> --fbx T:/unreal/metahuman/body/<mh>_mh_body.fbx`. One script for
+every MetaHuman (all share the 341-bone body skeleton). Contents (rig frame = the FBX armature space in metres: +x the character's
+left, -y forward, +z up; Unreal = (x, -y, z) x 100, quaternion (-x, y, -z, w)):
+bone rest transforms (all 341), the skin of both hands and wrists (5492 vertices each with normals and 4 weights, for skinning in
+JS), per phalanx the rigid vertex set (weight >= 0.85 on the phalanx or its bulge / side helpers), pad centre / normal / width /
+thickness, fingertip, nail direction and the end phalanx's palmar profile, palm centre / normal, the radial side of the index base,
+body capsules and landmarks (sternum, inner knees, collarbone tops). The cellist's: 979 KB. The MetaHuman "half" helper bones are
+skinned at half the joint's rotation (as the MetaHuman rig logic does).
+
+Measured on the cellist (cellist_C): upper arm 0.240 m, forearm 0.227 m (shoulder-wrist 0.467 m); index 39 / 20 / 20 mm (MCP-PIP,
+PIP-DIP, DIP-tip), rest curl of the index MCP / PIP / DIP 20 / 12 / 4 deg.
+
+### Modules
+
+| module | what |
+|---|---|
+| `math.js` | vectors, 3x3 (columns), quaternions |
+| `rig.js` | rig file, FK, linear-blend skinning of the hands, phalanx vertex sets, anatomical finger frames, Unreal conversion |
+| `spec.js` | instrument / bow geometry: the instrument agent's spec through `src/musician/instrument.js` (stops on the pressed string, board, neck sections); a provisional spec only if none is published |
+| `body.js` | base pose (torso, head, legs) from an existing anim JSON + a 7 deg forward lean over the instrument + breathing and sway |
+| `hold.js` | the cello hold from the body |
+| `chain.js` | finger / thumb chains: anatomical parameters and limits, FK, soft support point of a phalanx's skin, damped least squares |
+| `arm.js` | two-bone arm IK with a hinge elbow, wrist-aware swivel, forearm twist to the twist bones; clavicle protraction for reach |
+| `lefthand.js` | the left hand |
+| `bow.js` | bow placement and the bow hold |
+| `performer.js` | the per-frame order: base pose -> hold -> bow -> trunk reach -> left arm / hand -> clavicle -> right arm / bow hand |
+| `metrics.js` | metrics |
+| `demo_state.js` | a stand-in state with the contract's shape (used with `--demo`) |
+
+### Cello hold
+
+The back's chest contact (the spec's `chest_contact`, moved 7 cm to the bass side) lies on the sternum 18 mm forward of the skin
+(clothes); the endpin stands 44 cm in front of the body; the neck passes 10.5 cm to the left of the skull centre (head clearance).
+Solved per take (4 unknowns: endpin length, endpin x, lean, side lean): cellist_C gets a 13 cm endpin, the string line 25 deg from
+vertical, 10 deg to her left. The endpin length differs from the Unreal mesh's (33 cm): `props.hold` gives the length and the IF
+points of the button and tip so the endpin can be set in Unreal (the instrument mesh needs a separate endpin part).
+
+### Left hand
+
+1. Hand frame from the neck at the hand's position: the knuckle centre beyond the played string on the treble side (48 mm + 0.3 x the
+   string's distance from the treble string) and above the board (20 mm + 0.3 x that distance), the knuckle line along the string,
+   the hand axis tilted over the board (22 deg + 9 deg per string from the treble side). This is the technique formula
+   (thumb behind the neck, round hand, fingers square to the string, elbow out and forward). From the finger geometry: with MCP 45 /
+   PIP 75 / DIP 30 deg the pad lies ~55 mm palmar of the MCP, which fixes the knuckles ~50 mm out and ~20 mm up.
+2. The frame is refined per frame (6 DOF, Gauss-Newton, regularised 12 mm / 14 deg to the formula and 4 mm / 4 deg to the previous
+   frame) with the arm and all fingers solved inside: pads on their stops, comfortable joints (MCP 25-65, PIP 35-95, DIP 5-50 deg,
+   abduction within 15), thumb on its place, wrist near neutral, no reach shortfall.
+3. Fingers: the stopping pad's skin (the soft support point of the end phalanx's real vertices towards the board, 0.35 mm
+   temperature) on the top of the pressed string at the stop, 4 mm towards the nut from where the sounding length starts (the pad's
+   contact patch); end phalanx 62 deg to the board; finger plane across the string; DIP ~0.55 x PIP when pressing. Lifted fingers
+   hover over their next stop (the brain's hover height), relaxed curl (MCP 42 / PIP 62 / DIP 30). `down` between 0.5 and 1 lies
+   between touching the free string and pressing it (guide fingers, drops).
+4. Thumb: behind the neck opposite between fingers 1 and 2 (`neckPoint`, 12 deg towards the treble side of the back), pad lightly on
+   the neck; in thumb position (`thumb.slide`) it travels around the treble edge of the board and lies across strings s and s+1 at
+   its stop, end phalanx across the strings, resting (down 0.5) or pressing (1); the hand frame comes over the board.
+5. Vibrato: the vibrating finger's stop moves by the pitch offset (0.5 x cents x sin(phase)); the hand moves 1.6 x as far along the
+   string; kept fingers move with the hand; the joints absorb the roll.
+
+### Bow
+
+Placement: at the sounding point the strings' circles give the hair line's angle for the level (tangent to the arc at a string,
+the chord for a double stop, smooth in between) and the hair is pushed out until it touches the outermost circle (it cannot cut a
+neighbour); the ribbon's string-facing surface touches; tilt about the hair axis with the lower edge as the contact; square to
+the string + the planned skew. **u is the bow position at the instrument's centre line**: the contact on a string sits at
+u + s / L (s = signed distance of the contact from the centre line along the hair), so crossings are pure rotations and the hair
+never slides along its axis except by the planned speed. (With u as the literal contact coordinate every crossing would slide the
+bow 16-20 mm.) Out of reach (see open problems), the bow is let off square about the contact by up to 10 deg so the frog comes
+back towards the body; reported as `bow_skew_deg`.
+
+Hold (cello): the hand placed by pedagogy — hanging over the stick's outer side, palm towards the player, knuckle line along the
+stick, slanted to the tip; the fingers fall onto the stick wherever they meet it (soft-min distance to the stick surface = 0, a
+weak preference for where around the stick, posture priors), the stick across the index's middle phalanx and the other fingers'
+end joints; the thumb bent with its tip in the corner of the frog and the stick. Refined at a canonical stroke (mid bow, middle
+strings) within 8 mm / 14 deg. Per frame: fingers flex at the frog and extend with 7 deg of pronation towards the tip, a small
+refinement (8 mm / 10 deg, 4 mm / 4 deg per frame) for the wrist and the contacts. Bow arm: elbow out to the right, higher towards
+the A string (the cello's arm levels run the other way from the violin's); trunk turn (up to 14 deg) and lean (7 deg) and clavicle
+protraction (20 deg) when the hand is far.
+
+### Results
+
+Bake `cello_demo_r3` (the brain's `cello_demo.json`, 64 s, 1926 frames at 30 fps, real cello + bow specs, cellist_C, 85 ms per
+frame in Node):
+
+| metric (all frames) | mean | p95 | max |
+|---|---|---|---|
+| stop error of the sounding finger (pad skin vs the stop on the real string, 1276 frames) | 0.043 mm | 0.11 mm | 5.4 mm (one transient) |
+| stop error of every pressing finger (1942 finger-frames) | 0.063 mm | 0.52 mm | 5.4 mm |
+| thumb contact (neck / thumb position) | 0.41 mm | 2.0 mm | 21 mm |
+| bow grip contacts (worst finger per frame) | 3.0 mm | 17 mm | 82 mm (out of reach) |
+| bow arm reach shortfall | 1.2 mm | 5.9 mm | 46 mm |
+| extra bow skew for reach | 0.9 deg | 6.1 deg | 6.5 deg |
+| left wrist flexion / deviation | 24 / 9 deg | 53 / 17 deg | 131 / 114 deg (thumb position) |
+| right wrist flexion / deviation | 26 / 9 deg | 49 / 22 deg | 60 / 32 deg |
+| finger angular velocity (fastest finger joint) | 6.8 deg/frame | 26 deg/frame | 83 deg/frame |
+
+The bow hair touches the string by construction (support function: 0 gap, 0 penetration), at the planned sounding point, square
++ planned skew (+ the reach skew above); no axial slip by construction (u at the centre line).
+
+### Open problems
+
+* **Arm length of the cellist.** cellist_C's arm is 0.467 m shoulder to wrist (violin_right 0.621, viola_right 0.579, violin_left
+  0.607). With a 4/4 cello the strings near the bridge are ~0.55 m from her right shoulder: the bow arm is straight at the tip and
+  on the A string near the frog, the wrist extends 25-50 deg, and the hand leaves the stick by up to 8 cm in the worst frames. A
+  longer-armed body (or a 7/8 cello) is the real fix; the motion layer compensates with trunk turn / lean, clavicle protraction
+  and up to 6.5 deg of bow skew.
+* **Thumb position** is rough: the thumb reaches its place across the strings, but the hand frame there is a first guess (the wrist
+  bends up to 130 deg in the two thumb-position passages). Needs its own technique frame.
+* **Finger pops**: 207 of 1926 frames have a finger joint moving > 15 deg in one frame (half in fast detache / spiccato, where some
+  is real; the rest is solver switching in the bow hand). Temporal coherence terms halved them; a final smoothing pass for lifted
+  fingers is next.
+* **Collisions** are not yet checked against the skin (strings / board / neighbour fingers / body); only the knees against the
+  cello's outline (right knee touches, left 4.5 cm off at the 12 deg leg-turn limit).
+* **Violin and viola** (left hand on the shoulder-held instrument, Franco-Belgian hold, rest / play transitions) are not built yet;
+  the rig files for violin_right, viola_right and violin_left exist.
+* The endpin length (13 cm) differs from SM_Cello's 33 cm endpin (`props.hold`); the bow hold's finger flex at bow changes
+  (measured leads) is not modelled yet; the twist bones are keyed but Unreal's post-process may override them.
+
 ## Status
 
 See `T:\unreal\musician\PROGRESS.md`.

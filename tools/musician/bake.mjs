@@ -54,7 +54,21 @@ const keyed = P.keyedBones();
 const metrics = new Metrics(rig, specs, P);
 
 const bones = Object.fromEntries(keyed.map((n) => [n, { q: [], p: [] }]));
-const props = { instrument: { p: [], q: [], if_to_component: [] }, bow: { p: [], q: [], bf_to_component: [] } };
+const props = { instrument: { static_mesh: specs.spec.unreal?.static_mesh || null, p: [], q: [], if_to_component: [] }, bow: { static_mesh: specs.bow.unreal?.static_mesh || null, p: [], q: [], bf_to_component: [] } };
+// actor transform of a static mesh: component cm <- (IF / BF m <- mesh local cm). M = 100 S R_T A must be a proper rotation.
+const actorTf = (T, meshTo) => {
+  if (!meshTo) return null;
+  const A = [[meshTo[0], meshTo[1], meshTo[2]], [meshTo[4], meshTo[5], meshTo[6]], [meshTo[8], meshTo[9], meshTo[10]]];   // columns
+  const a = [meshTo[12], meshTo[13], meshTo[14]];
+  const S = (v) => [v[0], -v[1], v[2]];
+  const Mc = A.map((col) => S(m3.mulv(T.R, col)).map((x) => x * 100));
+  const p = S(v3.add(m3.mulv(T.R, a), T.p)).map((x) => x * 100);
+  // normalise (A carries the 0.01 cm -> m scale)
+  const Mn = Mc.map((c) => v3.norm(c));
+  return { p, q: quat.fromM3(Mn), det: v3.dot(v3.cross(Mn[0], Mn[1]), Mn[2]) };
+};
+const checks = [];
+let holdInfo = null;
 const qa = { rig: rigPath, fbx: rig.json.fbx, fps, t0, frames: nF, spec: specs.spec, bow: specs.bow, blender: {}, instrument: [], bowT: [], debug: [] };
 const blenderBones = new Set();
 const blender = {};
@@ -98,7 +112,13 @@ for (let i = 0; i < nF; i++) {
   }
   // props
   const TI = fr.props.instrument;
+  if (!holdInfo && P._hold) holdInfo = { endpin_length_m: +P._hold.endpinLength.toFixed(4), endpin_tip_if: P._hold.endpinTipIF.map((x) => +x.toFixed(5)), endpin_button_if: P._hold.endpinButtonIF, lean_deg: +P._hold.lean.toFixed(2), side_deg: +P._hold.side.toFixed(2), spec_endpin_tip_if: specs.spec.body.endpin };
   props.instrument.if_to_component.push(toUEMatrix(TI).map((x) => +x.toFixed(5)));
+  const ai = actorTf(TI, specs.spec.unreal?.mesh_to_if);
+  if (ai) { props.instrument.p.push(ai.p.map((x) => +x.toFixed(4))); props.instrument.q.push(ai.q.map((x) => +x.toFixed(6))); }
+  if (fr.props.bow) { const ab = actorTf(fr.props.bow, specs.bow.unreal?.mesh_to_bf); if (ab) { props.bow.p.push(ab.p.map((x) => +x.toFixed(4))); props.bow.q.push(ab.q.map((x) => +x.toFixed(6))); } }
+  if (i % 150 === 0) checks.push({ frame: i, component: Object.fromEntries(['hand_l', 'index_03_l', 'middle_03_l', 'hand_r', 'index_02_r', 'head'].map((n) => [n, toUEPos(pose.p.get(n)).map((x) => +x.toFixed(3))])),
+    instrument_bridge_top: toUEPos(TI.p).map((x) => +x.toFixed(3)), bow_hair_start: fr.props.bow ? toUEPos(fr.props.bow.p).map((x) => +x.toFixed(3)) : null });
   qa.instrument.push([...TI.R.flat(), ...TI.p].map((x) => +x.toFixed(6)));
   if (fr.props.bow) {
     props.bow.bf_to_component.push(toUEMatrix(fr.props.bow).map((x) => +x.toFixed(5)));
@@ -112,14 +132,14 @@ const ms = (Date.now() - T0) / nF;
 
 const anim = { fps, frames: nF, first_frame: 0, player, scale: 1.0, source: 'musician engine (tools/musician/bake.mjs)', bones, bone_scale: {},
   rest: Object.fromEntries(rig.bones.map((b) => [b.name, { parent: b.parent, p: toUEPos(b.p).map((x) => +x.toFixed(4)), q: toUEQuat(b.R).map((x) => +x.toFixed(6)) }])) };
-fs.writeFileSync(path.join(outDir, `${player}_body_anim.json`), JSON.stringify(anim));
+fs.writeFileSync(path.join(outDir, `${kind}_anim.json`), JSON.stringify(anim));
 const propsOut = { fps, frames: nF, units: 'cm, Unreal component space of the MetaHuman (actor at the origin)', instrument_spec: specs.spec.provisional ? 'provisional' : `tools/musician/instruments/${kind}.json`,
   note: 'if_to_component / bf_to_component: column-major 4x4 taking IF / BF metres to component cm (includes the y mirror). Actor transforms p/q need the spec unreal.mesh_to_if.',
-  props };
-fs.writeFileSync(path.join(outDir, `${player}_props.json`), JSON.stringify(propsOut));
-fs.writeFileSync(path.join(outDir, `${player}_qa.json`), JSON.stringify(qa));
+  props, checks, hold: holdInfo, markers: { instrument: { bridge_top_if: [0, 0, 0] }, bow: { hair_start_bf: [0, 0, 0], hair_end_bf: [specs.bowGeo.L, 0, 0] } } };
+fs.writeFileSync(path.join(outDir, `${kind}_props.json`), JSON.stringify(propsOut));
+fs.writeFileSync(path.join(outDir, `${kind}_qa.json`), JSON.stringify(qa));
 const rep = metrics.summary();
 rep.ms_per_frame = +ms.toFixed(2);
-fs.writeFileSync(path.join(outDir, `${player}_metrics.json`), JSON.stringify(rep, null, 1));
+fs.writeFileSync(path.join(outDir, `${kind}_metrics.json`), JSON.stringify(rep, null, 1));
 console.log(`baked ${nF} frames (${ms.toFixed(1)} ms/frame) -> ${outDir}`);
 console.log(JSON.stringify(rep.headline, null, 1));

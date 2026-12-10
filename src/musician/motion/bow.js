@@ -66,7 +66,8 @@ export class BowPlacer {
     // contact point exactly on the support line
     const q = [cx, cy, cz];
     const off = h0 - v3.dot(m, [cx, 0, cz]);
-    let contact = v3.madd(q, m, off);
+    // the ribbon's string-facing surface (hair_thickness / 2 below its centre line) touches the string
+    let contact = v3.madd(q, m, off + (this.bow.thickness || 0) / 2);
     // lift: out along the normal
     const lift = (B.lift || 0) + (1 - clamp(B.contact ?? 1, 0, 1)) * 0.0;
     contact = v3.madd(contact, m, lift);
@@ -148,7 +149,7 @@ export class BowHand {
     if (g.frog && g.x < 0.002) {
       // the frog block under the stick: half width (along BF y) ~ 8.5 mm cello / 6.8 mm violin; the pad on its +-y face, a little
       // below the stick
-      const hw = this.kind === 'cello' ? 0.0085 : 0.0068;
+      const hw = this.bow.frog?.half_width || (this.kind === 'cello' ? 0.0085 : 0.0068);
       const sy = Math.sin(ps) >= 0 ? 1 : -1;
       return { p: [g.x, sy * hw, st.p[2] - st.r - 0.004], n: [0, sy, 0] };
     }
@@ -195,6 +196,7 @@ export class BowHand {
           r = v3.sub(sp, tgt).map((v) => v * 3000);
         }
         for (let j = 0; j < ch.nP; j++) r.push((th[j] - pref[j]) * 0.35);
+        if (this.prev?.[name]) for (let j = 0; j < ch.nP; j++) r.push((th[j] - this.prev[name][j]) / (3 * DEG) * 0.05);
         return r;
       };
       const th0 = this.prev?.[name] || pref;
@@ -344,6 +346,7 @@ export class BowHand {
       const w = sol.wrist;
       r.push(w.flex / (30 * DEG), w.dev / (15 * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
       r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / (10 * DEG)));
+      if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, Rh };
     };
     let x = this.prevX ? this.prevX.slice() : [0, 0, 0, 0, 0, 0];

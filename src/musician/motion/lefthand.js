@@ -45,6 +45,9 @@ export class LeftHand {
     this.prev = null;
   }
 
+  // thumb position weight (cello): 0 thumb behind the neck .. 1 thumb across the strings
+  tpw(L) { const th = L.thumb || {}; if (!th.stop) return 0; return smooth(clamp(th.slide ?? (th.mode === 'thumbpos' ? 1 : 0), 0, 1)); }
+
   // IF quantities of the hand frame for a state (continuous in the state)
   frameIF(L) {
     const inst = this.inst, st = this.style, ts = inst.trebleSign;
@@ -69,11 +72,21 @@ export class LeftHand {
     const g = (st.gamma0 + st.gammaSlope * (dA / 0.012)) * DEG;
     const axis = v3.norm(v3.sub(v3.scale(n, Math.cos(g)), v3.scale(ea, Math.sin(g))));
     let kl = m3.mulv(m3.axisAngle(n, -ts * st.klTwist * DEG), v3.neg(es));
+    // thumb position: the hand comes over the board, knuckles above the strings, the hand axis across towards the bass side
+    const w = this.tpw(L);
+    if (w > 0) {
+      const ths = L.thumb.stop;
+      const tc = inst.stop(clamp(ths.string + 0.5, 0, inst.n - 1), ths.semis, 0).centre;
+      const Ktp = v3.add(v3.add([tc[0], P[1], inst.boardZ(tc[0], P[1])], v3.scale(n, 0.056)), v3.scale(ea, 0.006));
+      const axTp = v3.norm(v3.add(v3.scale(ea, -0.85), v3.scale(n, 0.5)));
+      return { K: v3.lerp(K, Ktp, w), axis: v3.norm(v3.lerp(axis, axTp, w)), kl, n, es, ea, dm, semis };
+    }
     return { K, axis, kl, n, es, ea, dm, semis };
   }
   // stop travel of the vibrating finger (m along the string, + towards the nut) for the current pitch deviation
   vibTravel(L) {
-    const f = L.fingers[L.vibrato.finger - 1];
+    const f = L.fingers[L.vibrato.finger - 1] || (L.thumb?.stop ? { string: L.thumb.stop.string, semis: L.thumb.stop.semis } : null);   // finger 0 = thumb (thumb position)
+    if (!f) return 0;
     const d = this.inst.stopDist(f.string, f.semis);
     const c = (L.vibrato.cents / 2) * Math.sin(L.vibrato.phase);          // cents is the peak-to-peak extent
     return d - d * Math.pow(2, -c / 1200);                               // pitch up -> stop towards the bridge (d smaller)
@@ -139,7 +152,7 @@ export class LeftHand {
       const fin = this.solveFingers(L, T, handW, this.metaFrom(handW), targets, thumbT, iters, commit);
       const r = [];
       for (const f of fin.report) {
-        if (f.finger === 0) { r.push(f.err_mm / 3); continue; }
+        if (f.finger === 0) { r.push(f.err_mm / (thumbT.w > 0.5 ? 0.5 : 3)); continue; }
         const w = f.down > 0.45 ? 1 / 0.3 : 1 / 4;                  // mm scale: pressing pads 0.3 mm, hovering 4 mm
         r.push(f.err_mm * w);
         // comfort: MCP 25..65, PIP 35..95, DIP 5..50 (deg), abduction within +-15
@@ -148,8 +161,9 @@ export class LeftHand {
       }
       const w = sol.wrist;
       r.push(w.flex / (25 * DEG), w.dev / (14 * DEG), Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      // stay near the technique frame
+      // stay near the technique frame, and near the previous frame's solution (temporal coherence: no jitter)
       r.push(...x.slice(0, 3).map((v) => v / 0.012), ...x.slice(3, 6).map((v) => v / (14 * DEG)));
+      if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, hp };
     };
     let x = this.prevX ? this.prevX.slice() : [0, 0, 0, 0, 0, 0];
@@ -190,7 +204,19 @@ export class LeftHand {
     const d = inst.stopDist(s, L.pos + (st.thumbAtFinger - 1)) - vib;
     const y = Math.max(inst.stringPoint(s, d)[1], inst.spec.neck.heel_y + 0.01);
     const { p, n } = inst.neckSurface(y, inst.trebleSign * st.thumbPhi * DEG);
-    return { target: v3.add(m3.mulv(T.R, p), T.p), n: m3.mulv(T.R, n) };
+    const w = this.tpw(L);
+    if (w <= 0) return { target: v3.add(m3.mulv(T.R, p), T.p), n: m3.mulv(T.R, n), w: 0 };
+    // across strings s and s+1 at the thumb's stop: resting on the strings (down 0.5) .. pressing them to the board (1)
+    const ths = L.thumb.stop, sm = clamp(ths.string + 0.5, 0, inst.n - 1);
+    const sp = inst.stop(sm, ths.semis, 0);
+    const freeTop = v3.madd(sp.free, sp.n, sp.radius), hFree = v3.dot(v3.sub(freeTop, sp.top), sp.n);
+    const dn = clamp(L.thumb.down ?? 1, 0, 1);
+    const tp = v3.madd(sp.top, sp.n, dn >= 0.5 ? hFree * (1 - (dn - 0.5) * 2) : hFree + 0.006 * (1 - dn * 2));
+    // travel around the treble edge of the board between the two places
+    const ea = v3.norm(v3.perp([inst.trebleSign, 0, 0], sp.n));
+    const q = v3.add(v3.lerp(p, tp, w), v3.add(v3.scale(ea, 0.022 * Math.sin(Math.PI * w)), v3.scale(sp.n, 0.01 * Math.sin(Math.PI * w))));
+    const nn = v3.norm(v3.lerp(n, sp.n, w));
+    return { target: v3.add(m3.mulv(T.R, q), T.p), n: m3.mulv(T.R, nn), w, es: m3.mulv(T.R, sp.dir) };
   }
 
   // fingers and thumb from the hand's world transform
@@ -217,6 +243,7 @@ export class LeftHand {
         r.push(((an.dipFlex - 0.55 * an.pipFlex) * DEG) * 0.6 * tg.down);
         r.push(th[1] * 0.4);
         for (const j of [0, 2, 3]) r.push((th[j] - hov[j]) * 0.25 * (1 - tg.down) + (th[j] - hov[j]) * 0.03);
+        if (prevF?.[k]) { const wt = tg.down > 0.45 ? 0 : 1 / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }
         return r;
       };
       const th0 = prevF?.[k] || hov;
@@ -229,11 +256,15 @@ export class LeftHand {
     });
     // thumb: pad lightly on the neck
     const ch = this.thumb;
-    const pref = ch.fromAnat({ cmcFlex: 10, cmcAbd: 15, mcpFlex: 18, ipFlex: 18, cmcRoll: 0 });
+    const tw = thumbT.w || 0;
+    const pref = ch.fromAnat({ cmcFlex: 10 + 15 * tw, cmcAbd: 15 + 15 * tw, mcpFlex: 24 - 14 * tw, ipFlex: 30 - 20 * tw, cmcRoll: 0 });
     const resid = (fk, th) => {
       const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
       const r = v3.sub(sp, thumbT.target).map((v) => v * 2000);
+      // in thumb position the end phalanx lies across the strings
+      if (tw > 0 && thumbT.es) r.push(v3.dot(ch.axis3(fk[2]), thumbT.es) * 3 * tw);
       for (let j = 0; j < 5; j++) r.push((th[j] - pref[j]) * 0.08);
+      if (this.prev?.t) for (let j = 0; j < 5; j++) r.push((th[j] - this.prev.t[j]) / (3 * DEG) * 0.05);
       return r;
     };
     const prevT = this.prev?.t;
