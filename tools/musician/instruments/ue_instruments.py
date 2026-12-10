@@ -69,7 +69,9 @@ def mat4(cm):           # column-major 16 -> rows
 
 
 def inv_rigid(M):
-    Rt = [[M[c][r] for c in range(3)] for r in range(3)]
+    """inverse of [s R | t] (uniform scale s: the Unreal matrices carry the cm -> m factor 0.01)"""
+    sc = math.sqrt(sum(M[r][0] ** 2 for r in range(3)))
+    Rt = [[M[c][r] / (sc * sc) for c in range(3)] for r in range(3)]
     t = [M[r][3] for r in range(3)]
     ti = [-sum(Rt[r][k] * t[k] for k in range(3)) for r in range(3)]
     return [Rt[0] + [ti[0]], Rt[1] + [ti[1]], Rt[2] + [ti[2]], [0, 0, 0, 1]]
@@ -205,7 +207,7 @@ def m_pbrtex(TX):
     g = G("M_MI_PBRTex", unreal.MaterialShadingModel.MSM_CLEAR_COAT)
     uv = g.mul(g.uv(), g.append(g.scalar("UVScaleU", 1.0), g.scalar("UVScaleV", 1.0)))
     b = g.tex("BaseTex", TX["T_Ebony_D"], ST.SAMPLERTYPE_COLOR, uv)
-    r = g.tex("RoughTex", TX["T_Ebony_R"], ST.SAMPLERTYPE_LINEAR_GRAYSCALE, uv)
+    r = g.tex("RoughTex", TX["T_Ebony_R"], ST.SAMPLERTYPE_MASKS, uv)
     n = g.tex("NormalTex", TX["T_Ebony_N"], ST.SAMPLERTYPE_NORMAL, uv)
     g.out(g.mul((b, "RGB"), g.vector("Tint", (1, 1, 1))), MP.MP_BASE_COLOR)
     g.out(g.sat(g.add(g.mul((r, "R"), g.scalar("RoughMul", 1.0)), g.scalar("RoughAdd", 0.0))), MP.MP_ROUGHNESS)
@@ -226,7 +228,7 @@ def m_string(TX):
     # rosin: white dusting between URosin0 and URosin1 (where the bow plays), broken up by noise
     r0, r1 = g.scalar("URosin0", 0.0), g.scalar("URosin1", 0.0)
     rw = g.sat(g.mul(g.sub(u, r0), g.sub(r1, u)))
-    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_LINEAR_GRAYSCALE, g.append(g.mul(u, 0.35), g.mul(v, 2.0)))
+    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_MASKS, g.append(g.mul(u, 0.35), g.mul(v, 2.0)))
     ra = g.mul(g.mul(g.sat(g.mul(rw, 40.0)), g.scalar("Rosin", 0.0)), g.sat(g.add(g.mul((nz, "R"), 1.6), -0.25)))
     col = g.lerp(g.vector("Color", (0.66, 0.66, 0.68)), (0.78, 0.75, 0.68), ra)
     g.out(col, MP.MP_BASE_COLOR)
@@ -262,7 +264,7 @@ def m_silk(TX):
 def m_hair(TX):
     g = G("M_MI_BowHair")
     uv = g.uv(); u = g.mask(uv, "r"); v = g.mask(uv, "g")
-    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_LINEAR_GRAYSCALE, g.append(g.mul(v, 23.7), g.mul(u, 0.7)))
+    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_MASKS, g.append(g.mul(v, 23.7), g.mul(u, 0.7)))
     var = g.add(0.86, g.mul((nz, "R"), 0.28))
     g.out(g.mul(g.vector("Color", (0.80, 0.76, 0.66)), var), MP.MP_BASE_COLOR)
     g.out(g.scalar("Roughness", 0.42), MP.MP_ROUGHNESS); g.out(0.45, MP.MP_SPECULAR)
@@ -285,14 +287,14 @@ def m_body(TX):
     orm = g.tex("ORM", TX["T_Ebony_R"], ST.SAMPLERTYPE_MASKS, uv)
     lp = g.node(E.MaterialExpressionLocalPosition)
     bx = g.mul(g.mask(lp, "r"), 0.01); by = g.mul(g.mask(lp, "g"), -0.01); bz = g.mul(g.mask(lp, "b"), 0.01)
-    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_LINEAR_GRAYSCALE, g.append(g.mul(bx, 9.0), g.mul(by, 9.0)))
-    nz2 = g.tex("NoiseTex2", TX["T_Noise"], ST.SAMPLERTYPE_LINEAR_GRAYSCALE, g.append(g.mul(bx, 41.0), g.mul(by, 37.0)))
+    nz = g.tex("NoiseTex", TX["T_Noise"], ST.SAMPLERTYPE_MASKS, g.append(g.mul(bx, 9.0), g.mul(by, 9.0)))
+    nz2 = g.tex("NoiseTex2", TX["T_Noise"], ST.SAMPLERTYPE_MASKS, g.append(g.mul(bx, 90.0), g.mul(by, 14.0)))   # streaky along the strings
     rb = g.vector("RosinBox", (0.03, 0.0, 0.0)); rxh, ry0, ry1 = g.mask(rb, "r"), g.mask(rb, "g"), g.mask(rb, "b")
-    fx = g.sat(g.div(g.sub(rxh, g.op(E.MaterialExpressionAbs, ("",), bx)), g.mul(rxh, 0.45)))
+    fx = g.sat(g.div(g.sub(rxh, g.op(E.MaterialExpressionAbs, ("",), bx)), g.mul(rxh, 0.9)))
     fy = g.sat(g.mul(g.div(g.sub(by, ry0), g.sub(ry1, ry0)), g.div(g.sub(ry1, by), g.sub(ry1, ry0))))
-    fy = g.sat(g.mul(fy, 6.0))
+    fy = g.sat(g.mul(fy, 2.5))
     fz = g.sat(g.mul(g.sub(bz, g.scalar("RosinZMin", 9.0)), 400.0))
-    rosin = g.mul(g.mul(g.mul(fx, fy), fz), g.mul(g.scalar("Rosin", 0.6), g.sat(g.add(g.mul((nz, "R"), 1.4), g.mul((nz2, "R"), 0.6)))))
+    rosin = g.mul(g.mul(g.mul(fx, fy), fz), g.mul(g.scalar("Rosin", 0.35), g.sat(g.add(g.mul((nz2, "R"), 0.7), 0.35))))
     def wear(name):
         w = g.vector(name, (9.0, 9.0, 0.01))
         d = g.op(E.MaterialExpressionDistance, ("A", "B"), g.append(bx, by), g.mask(w, "rg"))
@@ -302,12 +304,12 @@ def m_body(TX):
     wm = g.mul(wm, g.scalar("Wear", 0.8))
     base = g.mul((alb, "RGB"), g.vector("Tint", (1, 1, 1)))
     base = g.lerp(base, g.mul(base, (1.45, 1.30, 1.05)), wm)                       # varnish rubbed thin: lighter, more honey
-    base = g.lerp(base, (0.62, 0.58, 0.50), g.mul(rosin, 0.55))
+    base = g.lerp(base, (0.50, 0.44, 0.36), g.mul(rosin, 0.45))
     g.out(base, MP.MP_BASE_COLOR)
     rough = g.mx((orm, "G"), g.scalar("BaseRoughMin", 0.45))
-    g.out(g.lerp(rough, 0.85, rosin), MP.MP_ROUGHNESS)
+    g.out(g.lerp(rough, 0.7, rosin), MP.MP_ROUGHNESS)
     g.out(g.mul((orm, "B"), g.scalar("MetalAmount", 1.0)), MP.MP_METALLIC)
-    g.out(g.lerp(g.scalar("ClearCoat", 1.0), 0.15, rosin), MP.MP_CUSTOM_DATA0)
+    g.out(g.lerp(g.scalar("ClearCoat", 1.0), 0.45, rosin), MP.MP_CUSTOM_DATA0)
     g.out(g.lerp(g.scalar("CoatRough", 0.07), 0.35, wm), MP.MP_CUSTOM_DATA1)
     g.out((nrm, "RGB"), MP.MP_NORMAL)
     return g.done()
@@ -337,7 +339,7 @@ def body_instance(kind, spec, parent):
     else:
         wa, wb = (0.042 * K / 0.475, heel - 0.018 * K / 0.475, 0.030 * K / 0.475), (-0.070 * K / 0.475, 0.035 * K / 0.475, 0.040 * K / 0.475)   # upper treble bout, chin
     vec = {"RosinBox": (xh, yb + 0.006 * K, ye + 0.02 * K), "WearA": wa, "WearB": wb, "Tint": (1, 1, 1)}
-    sc.update({"RosinZMin": pz - 0.035 * K, "WearZMin": pz - 0.06 * K, "Rosin": 0.6, "Wear": 0.8})
+    sc.update({"RosinZMin": pz - 0.035 * K, "WearZMin": pz - 0.06 * K, "Rosin": 0.0, "Wear": 0.5})     # rosin haze off until tuned (it read as stains)
     tex["NoiseTex"] = unreal.load_asset(f"{TEXD}/T_Noise"); tex["NoiseTex2"] = tex["NoiseTex"]
     return instance(f"MI_MI_Body_{kind.capitalize()}", parent, sc, vec, tex)
 
@@ -434,7 +436,7 @@ def make_materials(TX):
     M = {}
     pbr = m_pbrtex(TX)
     M["string"] = m_string(TX); M["silk"] = m_silk(TX); M["hair"] = m_hair(TX); M["body"] = m_body(TX)
-    M["M_Ebony"] = instance("MI_MI_Ebony", pbr, {"ClearCoat": 0.35, "CoatRough": 0.18, "RoughMul": 1.0, "UVScaleU": 1.0, "UVScaleV": 1.0},
+    M["M_Ebony"] = instance("MI_MI_Ebony", pbr, {"ClearCoat": 0.12, "CoatRough": 0.25, "RoughMul": 1.15, "RoughAdd": 0.08, "UVScaleU": 1.0, "UVScaleV": 1.0},
                             textures={"BaseTex": TX["T_Ebony_D"], "RoughTex": TX["T_Ebony_R"], "NormalTex": TX["T_Ebony_N"]})
     M["M_BowEbony"] = M["M_Ebony"]
     for k in ("cello", "violin", "viola"):
@@ -502,8 +504,8 @@ def stage(meshes):
     pp = EAS.spawn_actor_from_class(unreal.PostProcessVolume, V(0, 0, 0)); pp.set_actor_label("Post")
     pp.set_editor_property("unbound", True)
     st = pp.settings
-    for k, v in dict(auto_exposure_method=unreal.AutoExposureMethod.AEM_MANUAL, auto_exposure_bias=-9.0,
-                     auto_exposure_apply_physical_camera_exposure=False, bloom_intensity=0.0, vignette_intensity=0.0,
+    for k, v in dict(auto_exposure_method=unreal.AutoExposureMethod.AEM_MANUAL,
+                     auto_exposure_apply_physical_camera_exposure=False, bloom_intensity=0.0, vignette_intensity=0.0, auto_exposure_bias=-8.3,
                      motion_blur_amount=0.5).items():          # 180 deg shutter: the strings' vibration blurs (nothing else moves)
         try: st.set_editor_property("override_" + k, True)
         except Exception: pass
@@ -532,7 +534,7 @@ def stage(meshes):
         except Exception as ex: log("WPO in ray tracing flag:", ex)
         acts[name] = a
     # bows: lying horizontally in front of their instruments, hair down, stick up (BF +x along world +Y, +z world up)
-    bowpos = {"cello_bow": (-30, -70, 60), "violin_bow": (-30, 20, 125), "viola_bow": (-30, 90, 40)}
+    bowpos = {"cello_bow": (-10, -200, 45), "violin_bow": (-10, 175, 135), "viola_bow": (-10, 175, 35)}   # beside the instruments
     for name, (x, y, z) in bowpos.items():
         if name not in meshes: continue
         a = EAS.spawn_actor_from_object(meshes[name], V(x, y, z), R(0, 0, 0))
@@ -541,6 +543,10 @@ def stage(meshes):
     rect("Fill", (-280, 260, 140), (0, 0, 70), 160, 160, 3500, 6000)
     rect("Rim", (220, 140, 260), (0, 0, 80), 60, 140, 7000, 6500)
     rect("Rim2", (200, -220, 200), (0, -45, 80), 60, 140, 6000, 6500)
+    # soft close-up keys near the cello's bridge / tail and the violin
+    rect("KeyCello", (-95, -110, 105), (0, -45, 55), 70, 70, 2600, 5000)
+    rect("KeyCelloNut", (-70, 10, 175), (0, -45, 130), 50, 50, 1400, 5200)
+    rect("KeyViolin", (-80, -5, 150), (0, 45, 100), 50, 50, 1500, 5200)
     return acts
 
 
@@ -598,7 +604,7 @@ def shot_sequence(name, cam):
     return p
 
 
-def write_queue(jobs, res=(1600, 1200), spatial=256):
+def write_queue(jobs, res=(1600, 1200), spatial=8):
     sub_ = unreal.get_editor_subsystem(unreal.MoviePipelineQueueSubsystem)
     queue = sub_.get_queue(); queue.delete_all_jobs()
     for j in jobs:
@@ -611,15 +617,21 @@ def write_queue(jobs, res=(1600, 1200), spatial=256):
         out.output_directory = unreal.DirectoryPath(j["out"]); out.file_name_format = "{sequence_name}"
         out.output_resolution = unreal.IntPoint(res[0], res[1]); out.override_existing_output = True
         out.use_custom_playback_range = True; out.custom_start_frame, out.custom_end_frame = 0, 1
-        pt = cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPass_PathTracer)
-        try: pt.reference_motion_blur = True
-        except Exception: pass
+        if j.get("deferred"):
+            cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPassBase)
+        else:
+            pt = cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPass_PathTracer)
+            try: pt.reference_motion_blur = True
+            except Exception: pass
         cfg.find_or_add_setting_by_class(unreal.MoviePipelineImageSequenceOutput_PNG)
         aa = cfg.find_or_add_setting_by_class(unreal.MoviePipelineAntiAliasingSetting)
-        aa.spatial_sample_count = int(j.get("spatial", spatial)); aa.temporal_sample_count = 1; aa.override_anti_aliasing = False
+        # 32 temporal x 8 spatial: the world ticks per temporal sample, so the strings' vibration (time-driven offset) fills its blur
+        aa.spatial_sample_count = int(j.get("spatial", spatial)); aa.temporal_sample_count = int(j.get("temporal", 32)); aa.override_anti_aliasing = False
         aa.render_warm_up_frames = True; aa.render_warm_up_count = 32; aa.engine_warm_up_count = 32
         cv = cfg.find_or_add_setting_by_class(unreal.MoviePipelineConsoleVariableSetting)
-        for k, v in {**mh_render.CVARS["pathtraced"], "r.PathTracing.MaxBounces": 12}.items(): cv.add_or_update_console_variable(k, float(v))
+        for k, v in {**mh_render.CVARS["pathtraced"], "r.PathTracing.MaxBounces": 12, "r.PathTracing.MaxPathIntensity": 6,
+                     "r.RayTracing.Geometry.StaticMeshes.WPO": 1, "r.RayTracing.Geometry.StaticMeshes.WPO.Culling": 0}.items():
+            cv.add_or_update_console_variable(k, float(v))
         go = cfg.find_or_add_setting_by_class(unreal.MoviePipelineGameOverrideSetting); go.cinematic_quality_settings = True
     name = "Q_INST_" + time.strftime("%m%d_%H%M%S")
     for old in EAL.list_assets(QDIR, recursive=False) if EAL.does_directory_exist(QDIR) else []:
@@ -699,6 +711,7 @@ try:
         ep = specs["cello"]["body"]["endpin_part"]["unreal"]
         rel = vadd(ep["u_button"], vmul(ep["u_axis"], ENDPIN_M * 100))
         e = EAS.spawn_actor_from_object(meshes["cello_endpin"], V(0, 0, 0), R(0, 0, 0)); e.set_actor_label("cello_endpin")
+        e.static_mesh_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
         e.attach_to_actor(acts["cello"], "", unreal.AttachmentRule.KEEP_RELATIVE, unreal.AttachmentRule.KEEP_RELATIVE, unreal.AttachmentRule.KEEP_RELATIVE, False)
         e.set_actor_relative_location(V(*rel), False, False); e.set_actor_relative_rotation(R(0, 0, 0), False, False)
         acts["cello_endpin"] = e
@@ -720,11 +733,12 @@ try:
         W = lambda p: world_if(c, sp, p)
         nut = vmul(vadd(sp["strings"][1]["nut"], sp["strings"][2]["nut"]), 0.5)
         tail = vmul(vadd(sp["strings"][1]["tailpiece"], sp["strings"][2]["tailpiece"]), 0.5)
-        shots["CelloBridge"] = camera("Cam_CelloBridge", W([0.13, 0.15, 0.27]), W([0.0, 0.0, -0.038]), 85, 8)
-        shots["CelloBridgeSide"] = camera("Cam_CelloBridgeSide", W([0.27, -0.16, 0.06]), W([0.0, 0.0, -0.04]), 100, 8)
-        shots["CelloNut"] = camera("Cam_CelloNut", W(vadd(nut, [0.07, -0.09, 0.13])), W(vadd(nut, [0.0, 0.004, 0.0])), 100, 8)
+        shots["CelloBridge"] = camera("Cam_CelloBridge", W([0.17, -0.14, 0.13]), W([0.0, 0.0, -0.045]), 85, 8)
+        shots["CelloBridgeProfile"] = camera("Cam_CelloBridgeProfile", W([0.30, 0.0, -0.03]), W([0.0, 0.0, -0.042]), 100, 11)
+        shots["CelloNut"] = camera("Cam_CelloNut", W(vadd(nut, [0.06, -0.11, 0.09])), W(vadd(nut, [0.0, 0.004, 0.003])), 100, 11)
+        shots["CelloPress"] = camera("Cam_CelloPress", W([0.26, 0.485, 0.010]), W([0.0, 0.485, -0.003]), 100, 16)
         shots["CelloTail"] = camera("Cam_CelloTail", W(vadd(tail, [0.13, 0.13, 0.17])), W(vadd(tail, [0.0, -0.02, -0.01])), 85, 8)
-        shots["CelloVibration"] = camera("Cam_CelloVibration", W([0.30, 0.10, 0.11]), W([0.0, 0.09, 0.0]), 70, 8)
+        shots["CelloVibration"] = camera("Cam_CelloVibration", W([0.02, 0.26, 0.32]), W([0.0, 0.24, 0.0]), 85, 11)
         if "cello_endpin" in acts:
             eb = W(sp["body"]["end_button"]); et = acts["cello_endpin"].get_actor_location()
             tgt = [0.5 * (eb[0] + et.x), 0.5 * (eb[1] + et.y), 0.5 * (eb[2] + et.z) + 4]
@@ -745,7 +759,9 @@ try:
     shots = {k: v for k, v in shots.items() if v is not None}
     LES.save_current_level()
     for nm, cam in shots.items():
-        jobs.append({"name": nm, "sequence": shot_sequence(nm, cam), "out": OUTR})
+        jobs.append({"name": nm, "sequence": shot_sequence(nm, cam), "out": OUTR, "spatial": 16 if nm in ("CelloVibration", "CelloPress") else 8})
+    if "CelloVibration" in shots:      # the same shot rasterised (Lumen, 32 temporal samples): the offset is certain to animate there
+        jobs.append({"name": "CelloVibrationLumen", "sequence": f"{SEQD}/SEQ_Inst_CelloVibration", "out": OUTR + "/lumen", "spatial": 1, "deferred": True})
     LES.save_current_level()
     report["queue"] = write_queue(jobs)
     report["shots"] = list(shots)

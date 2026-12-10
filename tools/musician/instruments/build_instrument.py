@@ -213,8 +213,11 @@ Z_BTN = 0.0 if KIND == "cello" else Z_MID
 log("tail region: edge y %.4f (from %.4f / %.4f), rib y %.4f (from %.4f / %.4f), plate edge z %.4f, back edge z %.4f, button z %.4f" % (Y_EDGE, ye1, ye2, Y_RIB, yr1, yr2, ZT_EDGE, ZB_EDGE, Z_BTN))
 def top_hit_side(x, y):
     sides = (1,) if "chin_cut_y" in PR else (-1, 1)          # violin / viola: the chinrest sits on the bass side (-x); read the treble side
-    zs = [min([z for z in hits_down(sg * x, y) if z > Z_MID] or [None]) if any(z > Z_MID for z in hits_down(sg * x, y)) else None for sg in sides]
-    zs = [z for z in zs if z is not None and z < ZT_EDGE + 0.012 * (K / 0.475) ** 0.5]
+    zs = []
+    for sg in sides:            # the hit nearest the plate's edge height (not a chinrest above it, not a Meshy tail gut below it)
+        h = [z for z in hits_down(sg * x, y) if z > Z_MID]
+        if h: zs.append(min(h, key=lambda z: abs(z - (ZT_EDGE + 0.002 * K / 0.475))))
+    zs = [z for z in zs if abs(z - ZT_EDGE) < 0.012 * (K / 0.475) ** 0.5]
     return sum(zs) / len(zs) if zs else ZT_EDGE
 _ps_cache = {}
 def plate_side(x, y):
@@ -276,7 +279,7 @@ def classify(v):
             if z >= glue(y) - 0.0002: return "board"
         elif z >= pc(y) + 0.010 * K or z >= board_bottom(y) - 0.002 * K: return "board"
     if abs(y - yb) <= max(0.005, 0.009 * K) and abs(x) <= 0.065 * K and z >= plate_at(x, y) + 0.0004: return "bridge"
-    if tail_y + 0.008 * K <= y <= yb - 0.009 * K and abs(x) <= 0.045 * K and z >= pc(y) + 0.03 * K: return "tail_strings"
+    if tail_y + 0.004 * K <= y <= yb - 0.009 * K and abs(x) <= 0.05 * K and z >= pc(y) + 0.008 * (K / 0.475) ** 0.7: return "tail_strings"
     # round 2: the Meshy tailpiece, its string ends and tuners, the saddle, the tail gut, the end button / endpin socket
     y_lo = max(Y_EDGE - 0.0005, PR.get("chin_cut_y", -1.0))
     if y_lo <= y <= Y_TOP + 0.008 * K / 0.475 and abs(x) <= tail_hw(min(max(y, Y_BOT), Y_TOP)) + 0.004 * (K / 0.475) ** 0.5 + (0.004 if y > Y_FRET - 0.03 * K else 0):
@@ -408,6 +411,9 @@ REF = {}
 REF["rib"] = [ref_uv((sg * (PR["cut_rib_x"] + 0.02), Y_RIB - 0.03, Z_MID), (0, 1, 0)) for sg in (-1, 1)]
 REF["plate"] = [ref_uv((sg * (HW_S + 0.012), Y_EDGE + PR["saddle"]["depth"] * 0.5, 1.0), (0, 0, -1)) for sg in (-1, 1)]
 REF["tail"] = [ref_uv((sg * (TP["w_top"] / 2 + 0.012), 0.5 * (Y_TOP + Y_BOT), 1.0), (0, 0, -1)) for sg in (-1, 1)]
+if "chin_cut_y" in PR:
+    _cz = D["body"]["chinrest"]
+    REF["chin"] = [ref_uv((_cz[0] * FIX["scale_x"], _cz[1], 1.0), (0, 0, -1))]
 REF["feet"] = [ref_uv((sg * D["bridge"]["feet_halfspan"] * 1.25, yb + 0.012 * K, 1.0), (0, 0, -1)) for sg in (-1, 1)]
 fixed_tex = 0
 for f in bm.faces:
@@ -415,14 +421,16 @@ for f in bm.faces:
     if abs(c.x) < HW_S + 0.008 and Y_EDGE - 0.003 < c.y < Y_EDGE + PR["saddle"]["depth"] + 0.006 and c.z > Z_MID: zone = "plate"
     elif abs(c.x) < PR["cut_rib_x"] + 0.016 and c.y < Y_RIB + 0.0025 and ZB_EDGE < c.z < ZT_EDGE: zone = "rib"
     elif abs(c.y - yb) < 0.012 * K and abs(c.x) < D["bridge"]["feet_halfspan"] * 1.15 and c.z > Z_MID: zone = "feet"
+    elif "chin_cut_y" in PR and c.y < PR["chin_cut_y"] + 0.004 and abs(c.x) < tail_hw(min(max(c.y, Y_BOT), Y_TOP)) + 0.009 and c.z > ZT_EDGE + 0.002: zone = "chin"
     elif Y_BOT - 0.004 < c.y < Y_TOP + 0.008 and abs(c.x) < tail_hw(min(max(c.y, Y_BOT), Y_TOP)) + 0.008 and c.z > Z_MID and any(v[mv] for v in f.verts): zone = "tail"
     if zone is None: continue
     u = sum((l[uvl0].uv for l in f.loops), Vector((0, 0))) / len(f.loops)
     px = texel(u); val = float(max(px))
     refs = sorted([r for r in REF[zone] if r is not None], key=lambda r: -float(max(texel(r))))[:1]
+    if zone == "chin": refs = [r for r in REF["chin"] if r is not None]
     if not refs: continue
     rv = float(max(texel(refs[0])))
-    if val < 0.55 * rv:
+    if val < 0.55 * rv or (zone == "chin" and val > 1.6 * rv):
         r_ = refs[0] if c.x < 0 or len(refs) == 1 else refs[1]
         for l in f.loops: l[uvl0].uv = r_ + Vector(((l.vert.co.x - c.x) * 0.02, (l.vert.co.y - c.y) * 0.02))
         fixed_tex += 1

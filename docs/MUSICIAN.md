@@ -223,55 +223,96 @@ A review stage in the MetaHuman project `DifferentTrains_MH` (the main project i
 Each set: dark grey cyc (a closed cylinder, 12 m across, its floor at z = 0), a black seat under the pelvis, key / fill / two rim
 rect lights, manual exposure (EV 9.6), no bloom, vignette or motion blur; the character's blueprint (`BP_MHC_<character>`, body
 animated by an AnimSequence imported from the anim JSON); the instrument and the bow as separate static-mesh actors keyed every
-frame from `props.json`; six follow cameras.
+frame from `props.json` (plus the cello endpin part); interim clothes; seven follow cameras.
 
-One command (Windows PowerShell):
+One command (Windows PowerShell; the `[motion]` agent runs it itself after each round):
 
 ```
-powershell -ExecutionPolicy Bypass -File tools/musician/unreal/handslab.ps1 -Round r01 [-Bake interim|latest|<dir>] [-Placements cello,violin]
-    [-Frames 200-499] [-Cams Wide,LeftHand] [-Quality final] [-Res 1280x720] [-Temporal 8] [-Character "violin=violin_right"] [-Shaders]
+powershell -ExecutionPolicy Bypass -File tools/musician/unreal/handslab.ps1 -Round r03 -Bake latest
+powershell -ExecutionPolicy Bypass -File tools/musician/unreal/handslab.ps1 -Round r03 -Bake latest -Stills "360,900"     # path-traced stills
+    options: [-Bake interim|latest|latest:<prefix>|<dir>] [-Placements cello,violin] [-Frames 200-499|all] [-Cams Wide,LeftHand]
+             [-Quality final|review|pathtraced] [-Res 1280x720] [-Temporal 8] [-Clothes on|off] [-Spp 256] [-Character "violin=violin_right"]
+             [-MinFrames 300] [-Shaders] [-SkipBuild] [-SkipRender] [-SkipEncode] [-NoClaim]
 ```
 
 | step | script | what it does |
 |---|---|---|
-| interim bake | `bl_props_interim.py` (Blender, on a `bl_retarget.py` blend) | Until the motion bakes exist: the current procplay performance. Static meshes of the full-resolution cello / violin and bows with the real strings and hair ribbon (the same functions as `tools/unreal/blender_export_players.py`), written in the frames of the source rig's `instrument` / `bow` bones, and their per-frame transforms in the MetaHuman's component space (`R_ue = S Rmw^T Rw S`, `P_ue = 100 S Rmw^T (Pw - t_mw)`, `S = diag(1, -1, 1)`, exactly the mapping `bl_retarget.py` uses for the bones). Markers (bridge top, nut, hair frog / tip) and checks at frames 200 and 660. |
-| build | `hl_build.py` via `tools/unreal/metahuman/mh.ps1 -NoGpu` | Imports the anim JSON (`hl_common.import_anim`, the `ue_anim.py` method), imports / reuses the prop meshes (materials `/Game/DT/Players/<player>/MI_*`), builds the stage, `SEQ_HandsLab_<score>_<placement>` (body, props, cameras) and one copy per camera `..._<Cam>`, writes the render queue (`/Game/Musician/Render/Q_HL_*`, path in `T:\unreal\musician\unreal\render_queue.txt`) and `build.json` with every check. About 30 s. |
-| render | `tools/unreal/metahuman/mh_render.ps1 -Queue ...` | Movie Render Queue `-game` run, Lumen `final` settings, 1280 x 720, temporal samples 8 for iteration. Waits for the shared `gpu.lock` before claiming the MH slot. |
-| media | `hl_encode.py` (venv python, ffmpeg, Pillow) | `<placement>_<Cam>.mp4` (camera and anim frame number burnt in), `<placement>_grid.mp4` (all six cameras, synchronised, 3 x 2), `contact_sheet.jpg` (cameras x 6 frames, the check frames included). |
+| interim bake | `bl_props_interim.py` (Blender, on a `bl_retarget.py` blend) | Before the motion bakes existed: the procplay performance. Static meshes of the full-resolution cello / violin and bows with the real strings and hair ribbon, written in the frames of the source rig's `instrument` / `bow` bones, and their per-frame transforms in the MetaHuman's component space (`R_ue = S Rmw^T Rw S`, `P_ue = 100 S Rmw^T (Pw - t_mw)`, `S = diag(1, -1, 1)`, the mapping `bl_retarget.py` uses for the bones). |
+| build | `hl_build.py` via `tools/unreal/metahuman/mh.ps1 -NoGpu` | Imports the anim JSON (`hl_common.import_anim`, the `ue_anim.py` method), the prop meshes, the stage, the cello endpin part, the interim clothes, the cameras (`hl_cams.py`), `SEQ_HandsLab_<score>_<placement>` and one copy per camera `..._<Cam>`, the render queue (`/Game/Musician/Render/Q_HL_*`, path in `T:\unreal\musician\unreal\render_queue.txt`) and `build.json` with every check. About 1 min for a 64 s take. |
+| render | `tools/unreal/metahuman/mh_render.ps1 -Queue ...` | Movie Render Queue `-game` run, Lumen `final`, 1280 x 720, temporal samples 8 (clips); path tracer 1920 x 1080, 256 spp, denoised (stills). Waits for the shared `gpu.lock` before claiming the MH slot. |
+| media + review | `hl_encode.py` (venv python, ffmpeg, Pillow) | `<placement>_<Cam>.mp4` (camera and anim frame burnt in) and `<placement>_grid.mp4` (all seven cameras, 4 x 2, synchronised), both with the score's audio; `contact_sheet.jpg`; `index.html` (the review page); `T:\unreal\musician\renders\index.html` (all rounds). |
 
-Output: `T:\unreal\musician\renders\<round>\`. The chain writes CLAIM / DONE lines for the MH project into
-`T:\unreal\musician\PROGRESS.md` itself and waits while any other Unreal process has the project open.
+Output: `T:\unreal\musician\renders\<round>\` - open `index.html` first: the grid MP4 with audio, the contact sheet, the stills, the
+`build.json` checks per placement (bones vs bake, mesh bounds, bow-on-string share, endpin floor check, clothes, per-camera visibility)
+and the bake's `metrics.json` headline. The chain writes CLAIM / DONE lines for the MH project into `T:\unreal\musician\PROGRESS.md`
+itself, waits while any other Unreal process has the project open, and holds a lab lock (`T:\unreal\musician\unreal\handslab.lock`) so
+two runs (the `[motion]` agent's and ours) queue instead of colliding. Logs: `T:\unreal\musician\unreal\logs\handslab.log` (chain),
+`hl.log` (build), `T:\unreal\metahuman\logs\render_hl_<round>.log` (render).
 
-**Inputs.** `-Bake interim`: cello = `T:\unreal\metahuman\anim\cellist_body_anim.json` (read-only) +
-`T:\unreal\musician\unreal\bake\interim\cellist_interim_props.json`; violin test = the `violin_left` procplay clip retargeted onto the
-cellist's MetaHuman body (`bl_retarget.py -- violin_left --mh cellist_C --action violin_left_procplay --work T:/unreal/musician/unreal/work/rt`)
-+ `violin_interim_props.json`. `-Bake <dir>` or `latest` (newest folder under `T:\unreal\musician\motion\bake`): `<kind>_anim.json` +
-`<kind>_props.json` per placement (kind = cello / violin / viola).
+**Inputs.** `-Bake <dir>`: every `<name>_anim.json` + `<name>_props.json` pair in the folder is a placement (`cello`, `violin`, `viola`, or
+any other name such as `violin_left`); the character is the anim JSON's `"player"` (`cellist`, `violin_right`, `viola_right`, `violin_left`),
+the cameras follow the instrument (`<name>` up to the first `_`: cello or the violin family). `-Bake latest` (the default): the folder
+named in `T:\unreal\musician\motion\bake\LATEST.txt` if present (`[motion]` writes it after a real bake), else the newest folder whose
+pairs are complete (props parse, files untouched for 20 s) and at least `-MinFrames` (300) long, so short test bakes are skipped;
+`latest:<prefix>` restricts the folder name. `-Bake interim` keeps round 1's procplay sets (cello, violin = `violin_right`, violin_cb).
 
-**Characters.** Any MetaHuman built under `/Game/MH/built/MHC_<name>` can play a placement (`-Character "violin=violin_right"`, or
-`handslab.json` "placements"); the blueprint and body mesh paths follow that layout unless `handslab.json` "characters" names them.
-The anim JSON must be made for that character's skeleton (its fitted body). The violin test set uses the cellist's body today
-because no violin MetaHuman exists yet.
+**Characters.** Any MetaHuman built under `/Game/MH/built/MHC_<name>` can play a placement; blueprint and body mesh follow that layout
+unless `handslab.json` "characters" names them. Known placements keep their stage offsets (cello 0, violin 20 m, violin_cb 40 m), others
+get 60 m + 20 m each. `-Character "violin=violin_right"` overrides.
 
-**Cameras** (`handslab.json` "cameras", per instrument): each follows a target computed per frame from the imported animation (the
-editor's own evaluation of the AnimSequence) and the props, smoothed by a centred moving average, at a fixed offset in the player's
-frame (forward = the way she faces, left = from her right to her left clavicle, up): Wide (pelvis-head midpoint, constant), LeftHand
-(index / middle / ring tips, 65 mm), LeftHandThumb (thumb tip blended with the middle knuckle, from behind the neck, 50 mm), BowContact
-(the closest point between the hair and the string line bridge-nut, 85 mm), BowHand (index / middle middle joints and thumb tip, 65 mm),
-Side (spine_05, from her right, 40 mm). Focus distance keyed per frame. Keys cover the render range plus 20 frames.
+**Cameras** (`hl_cams.py`, `handslab.json` "cameras", one set for the cello and one for the violin family; `hl_cams.py <props.json>` runs
+the same computation stand-alone on a bake, with forward kinematics of the anim JSON, which matches the bake's checks to 0.0009 cm):
+
+| camera | target | placement |
+|---|---|---|
+| Wide | pelvis-head midpoint (constant) | player frame, 3.3 m in front, 38 mm |
+| LeftHand | 55 % the active stops (else the four fingertips) + 45 % the hand (wrist, index / middle knuckles) | instrument frame: in front of the top, to the hand's side, a little towards the bridge; 60 mm |
+| LeftHandThumb | the thumb's contact on the neck (25 % towards the middle knuckle) | instrument frame: behind the neck (-z), below, on the side away from the head (cello) / the hand's side (violin); 50 mm |
+| Fingerboard | camera fixed to the instrument 13 cm above the strings 5 cm behind the bridge (violin 9 / 4 cm), looking down the strings at 62 % of the way to the active stops | 32 mm, f/8: shows which string each finger stops |
+| BowContact | hair-string contact; off the string: the last on-string contact, held in the instrument frame | player frame, 85 mm |
+| BowHand | 50 % the frog (spec `frog.thumb`) + 50 % the right hand's grip joints; off the string: held as above | player frame, 65 mm |
+| Side | spine_05 (constant) | from her right, 40 mm |
+
+* Stops: from the motion bake's finger contacts (`<name>_qa.json` debug.contacts: fingers 1-4 then the thumb). A finger stops when its
+  contact is within 0.6 string spacings of a string across and at most 1.5 mm above the string's axis, on the board. Against the brain's
+  own states (`role` stop/keep, `down` > 0.5) for `cello_demo_r4b`: the same set of fingers on 85 % of the frames, "some finger stops" on
+  89 %; the rest are fingers landing or lifting.
+* Bow on the string: the hair line (`bf_to_component`, hair length from the bow spec) against each string's axis (`if_to_component`, spec
+  bridge / nut points). Gap to contact <= 2.5 mm -> on, >= 6 mm -> off, smoothed over 60 ms. Agrees with the brain's `bow.contact`
+  on 98.5 % of the frames of `cello_demo_r4b` (85 % of the take on the string, 40 on/off changes; the rest are spiccato lifts). Off
+  the string the bow cameras hold the last on-string target in the instrument frame (they ride with the instrument and never drop to the
+  knee in rests) and blend back when the bow returns.
+* Framing by visibility (`auto`): the configured offset direction and its rotations up to 60 deg (yaw / pitch steps of 20 deg) are scored
+  once per render on ~120 sampled frames: the camera at least 4 cm clear of the body capsules (head, neck, torso, arms, legs) and its
+  line of sight to the target clear of the body capsules (minus the target's own forearm), the instrument's body slab (bouts from the
+  spec) and the neck capsule. The best direction is kept for the whole take (no cuts or swings); per frame the camera only slides along
+  its line to the target if it would be inside the body ("boom" shortening, counted in `build.json`).
+* Smoothing: a critically damped follow run forwards and then backwards over the take (zero lag, no overshoot); `follow` / `pos_follow`
+  = time constant in seconds (0.2-0.4 s for the close-ups). Focus distance keyed per frame.
+
+**Audio.** `props.json` `"audio"` (+ `"audio_t0"`, the score time of frame 0) is muxed into every clip and the grid. Without it the wav
+is looked up by the score name in `T:\unreal\musician\brain\audio\` (`<score>_<player>.wav`, `<score>_<kind>.wav`, `<score>.wav`;
+score = the bake folder name minus a trailing `_rNN`). The review page names the file used.
+
+**Cello endpin.** The instrument agent's `SM_CelloEndpin` (spec `body.endpin_part`) is attached to the cello actor at relative location
+`u_button + u_axis * props.hold.endpin_length_m * 100` (cm, no rotation), so it slides with the hold's length; `build.json` "endpin"
+reports the tip's height above the floor over the take and warns if `SM_Cello` still carries its own spike.
+
+**Interim clothes** (`-Clothes on`, default; until the `[characters]` garments land): a second copy of the character's own body mesh
+on a SkeletalMeshActor that plays the same AnimSequence (its own track in the sequence), with `M_HL_Garment`: masked, pushed 6 mm out
+along the normal (World Position Offset), regions from the pre-skinned (bind pose) position so the hems follow the skeleton exactly:
+a blue-grey top with sleeves ending at 62 % of the shoulder-elbow line, dark trousers from 7 cm above the pelvis joint, dark shoes
+below the ankle, nothing above the neckline (2 cm under neck_01) and nothing on the forearms or hands, so a sleeve can never hide the
+wrist. The hem positions come from the anim JSON's `rest` block (component-space bind pose of that body; `MI_HL_Garment_<character>`).
 
 **Checks** (`build.json`): (1) the bake's `checks` bone positions against the imported AnimSequence evaluated in Unreal (frame index,
-axes, units, root offset; a constant offset would be reported and added to the props); (2) the imported mesh bounds against the bake's
-`ue_bounds_cm` (FBX axes and units). Round 1 (interim bake): bones within 0.0003 cm at frames 200 and 660 for both sets, mesh bounds
-within 0.0005 cm, so the instrument and bow actors stand exactly where the bake put them relative to the hands.
-Round 2 (`[motion]` bake `cello_demo_r3`, 1926 frames, `SM_Cello` / `SM_CelloBow` of the instrument agent, their own materials): bones
-within 0.0008 cm at all 13 check frames. With motion bakes the BowContact camera aims from the per-frame `if_to_component` /
-`bf_to_component` matrices (string centre line = IF y axis from the bridge, hair = BF x axis over `markers.bow.hair_end_bf`). Interim
-meshes (with a `mesh` block) get the main build's instances; assets without it keep their own materials.
+axes, units, root offset; a constant offset is reported and added to the props); (2) the imported mesh bounds against the bake's
+`ue_bounds_cm`; (3) bow / stop statistics, endpin, clothes and per-camera visibility as above. Round 1 (interim bake): bones within
+0.0003 cm, mesh bounds within 0.0005 cm. Round 2 (`cello_demo_r3`): bones within 0.0008 cm at all 13 check frames.
 
-Known limits: the MetaHumans wear no garments in the lab (their garment caches are simulated for one performance); `SM_Cello` carries
-its 33 cm endpin while the motion hold asks for about 13 cm, so the spike runs through the floor until the instrument agent splits the
-endpin off (`props.hold.endpin_length_m`); during rests the bow cameras follow the bow / hand off the string.
+Known limits: the interim clothes are a skin-tight shell (no folds, no skirt); the body capsules used for framing are coarse (11 cm
+head, 14 cm torso), so a camera can still graze a shoulder in an unusual pose; stops come from the motion bake's QA file (without it the
+LeftHand camera frames the fingertip bones).
 
 ## The brain (`src/musician/plan/*.js`, `src/musician/tracks.js`)
 
