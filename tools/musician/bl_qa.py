@@ -32,14 +32,17 @@ body = max((o for o in bpy.data.objects if o.type == "MESH"), key=lambda o: len(
 for o in list(bpy.data.objects):
     if o.type == "MESH" and o is not body:
         bpy.data.objects.remove(o)
-if opt("--head"):
+HEAD = opt("--head") or d["fbx"].replace("_mh_body.fbx", "_mh_head.fbx")
+if HEAD != "none" and os.path.exists(HEAD):
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.fbx(filepath=opt("--head"), automatic_bone_orientation=False, ignore_leaf_bones=False)
+    bpy.ops.import_scene.fbx(filepath=HEAD, automatic_bone_orientation=False, ignore_leaf_bones=False)
     hn = [o for o in bpy.data.objects if o not in before]
     harm = next(o for o in hn if o.type == "ARMATURE")
     for pb in harm.pose.bones:
         if pb.name in arm.pose.bones:
             c = pb.constraints.new("COPY_TRANSFORMS"); c.target = arm; c.subtarget = pb.name
+    for o in hn:
+        if o.type == "MESH": o.color = (0.86, 0.66, 0.56, 1)
 body.color = (0.86, 0.66, 0.56, 1)
 
 def mat(name, rgb):
@@ -178,6 +181,33 @@ fh = stick_bottom(x1)
 mesh_obj("frog", [(x0, -hw, zb), (x1, -hw, zb), (x1, hw, zb), (x0, hw, zb), (x0, -hw, stick_bottom(x0)), (x1, -hw, fh), (x1, hw, fh), (x0, hw, stick_bottom(x0))],
          [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)], (0.08, 0.08, 0.08), BF)
 
+# the real built meshes (instrument agent's build), placed through mesh_to_if / mesh_to_bf; the spec-drawn stand-ins are hidden
+REAL = opt("--real", "1") != "0"
+def append_real(blend, objname, parent, m2f, color):
+    if not os.path.exists(blend): return None
+    with bpy.data.libraries.load(blend) as (src, dst):
+        dst.objects = [n for n in src.objects if n == objname]
+    o = dst.objects[0] if dst.objects else None
+    if not o: return None
+    sc.collection.objects.link(o)
+    M = np.array(m2f, float).reshape(4, 4).T          # column-major
+    o.parent = parent; o.matrix_parent_inverse = Matrix.Identity(4); o.matrix_basis = Matrix(M.tolist())
+    o.color = (*color, 1)
+    return o
+if REAL:
+    kind = spec["kind"]; K = kind.capitalize()
+    oi = append_real(f"T:/unreal/musician/instrument/{kind}/{kind}_built.blend", f"SM_{K}", IF, spec["mesh_to_if"], (0.55, 0.27, 0.1))
+    ob = append_real(f"T:/unreal/musician/instrument/{kind}_bow/{kind}_bow_built.blend", f"SM_{K}Bow", BF, bow["mesh_to_bf"], (0.4, 0.2, 0.08)) if bow.get("mesh_to_bf") else None
+    if oi:
+        for n in ("fingerboard", "neck", "body", "bridge", "endpin"):
+            if n in bpy.data.objects: bpy.data.objects[n].hide_render = True
+    if ob:
+        for n in ("stick", "frog"):
+            if n in bpy.data.objects: bpy.data.objects[n].hide_render = True
+    # the endpin as the hold solved it (the mesh has its own 33 cm endpin)
+    if d.get("hold") and d["hold"].get("endpin_tip_if"):
+        tube("endpin_solved", [d["hold"]["endpin_button_if"], d["hold"]["endpin_tip_if"]], [0.0045, 0.0045], (0.2, 0.6, 1.0), IF, 8)
+
 # markers
 def sphere(name, r, color):
     bpy.ops.mesh.primitive_uv_sphere_add(radius=r, segments=12, ring_count=8)
@@ -232,6 +262,7 @@ def views(dbg):
     rh = dbg.get("gripR") or list(arm.matrix_world @ arm.pose.bones["hand_r"].head)
     rh = Vector(rh)
     G = {}
+    HP = Vector(arm.matrix_world @ arm.pose.bones["head"].head)
     if d.get("bowT"):
         Mb = np.array(d["bowT"][cur][:9]).reshape(3, 3).T
         bx, by, bz = (Vector(Mb[:, k].tolist()) for k in range(3))
@@ -246,6 +277,12 @@ def views(dbg):
         "rh_front": (rh + Vector((0.05, -0.38, 0.05)), rh, 60),
         "rh_side": (rh + Vector((-0.38, -0.05, 0.08)), rh, 60),
         "wide": (Vector((0.6, -2.3, 1.0)), Vector((0.0, -0.3, 0.8)), 45),
+        "front": (Vector((0.0, -2.2, 1.05)), Vector((0.0, -0.25, 0.85)), 50),
+        "left": (Vector((2.2, -0.3, 1.0)), Vector((0.0, -0.25, 0.8)), 45),
+        "right": (Vector((-2.2, -0.3, 1.0)), Vector((0.0, -0.25, 0.8)), 45),
+        "head": (HP + Vector((0.12, -0.75, 0.05)), HP + Vector((0.05, -0.1, -0.05)), 45),
+        "top": (Vector((0.0, -0.45, 2.6)), Vector((0.0, -0.3, 0.7)), 40),
+        "low": (Vector((0.15, -1.5, 0.5)), Vector((0.0, -0.3, 0.42)), 40),
     }
 
 cur = 0

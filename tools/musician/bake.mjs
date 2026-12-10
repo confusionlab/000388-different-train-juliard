@@ -16,6 +16,7 @@ import { Performer } from '../../src/musician/motion/performer.js';
 import { makeDemoState } from '../../src/musician/motion/demo_state.js';
 import { m3, v3, quat } from '../../src/musician/motion/math.js';
 import { Metrics } from '../../src/musician/motion/metrics.js';
+import { Skin, PointCloud } from '../../src/musician/motion/collide.js';
 
 const argv = process.argv.slice(2);
 const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -49,7 +50,11 @@ if (!has('--demo')) {
 }
 const t0 = +opt('--t0', 0), t1 = +opt('--t1', duration);
 const nF = Math.floor((t1 - t0) * fps) + 1;
-const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: +opt('--base-frame', 200) });
+const skinPath = opt('--skin', rigPath.replace(/\.json$/, '_skin.json'));
+const ptsPath = opt('--points', `tools/musician/motion_data/${kind}_points.json`);
+const skin = fs.existsSync(skinPath) ? new Skin(rig, JSON.parse(fs.readFileSync(skinPath, 'utf8'))) : null;
+const cloud = fs.existsSync(ptsPath) ? (() => { const j = JSON.parse(fs.readFileSync(ptsPath, 'utf8')); return new PointCloud(j.pts, j.nrm); })() : null;
+const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: +opt('--base-frame', 200), skin, cloud });
 const keyed = P.keyedBones();
 const metrics = new Metrics(rig, specs, P);
 
@@ -69,7 +74,7 @@ const actorTf = (T, meshTo) => {
 };
 const checks = [];
 let holdInfo = null;
-const qa = { rig: rigPath, fbx: rig.json.fbx, fps, t0, frames: nF, spec: specs.spec, bow: specs.bow, blender: {}, instrument: [], bowT: [], debug: [] };
+const qa = { rig: rigPath, fbx: rig.json.fbx, hold: null, fps, t0, frames: nF, spec: specs.spec, bow: specs.bow, blender: {}, instrument: [], bowT: [], debug: [] };
 const blenderBones = new Set();
 const blender = {};
 const T0 = Date.now();
@@ -128,6 +133,7 @@ for (let i = 0; i < nF; i++) {
 }
 for (const n of blenderBones) blender[n] = blender[n].map((v, i, a) => v || a.find((x) => x));
 qa.blender = blender;
+qa.hold = holdInfo;
 const ms = (Date.now() - T0) / nF;
 
 const anim = { fps, frames: nF, first_frame: 0, player, scale: 1.0, source: 'musician engine (tools/musician/bake.mjs)', bones, bone_scale: {},

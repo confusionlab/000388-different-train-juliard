@@ -3,7 +3,8 @@
 // arm -> left fingers and thumb -> bow hand grip -> right arm -> right fingers -> legs against the instrument.
 import { v3, m3, DEG, xf } from './math.js';
 import { BasePose, carry } from './body.js';
-import { celloHold } from './hold.js';
+import { celloHold, CELLO_STYLE } from './hold.js';
+import { clearance } from './collide.js';
 import { LeftHand, CELLO_LH } from './lefthand.js';
 import { Arm, reachClavicle } from './arm.js';
 import { FINGERS } from './rig.js';
@@ -18,6 +19,7 @@ export class Performer {
     this.armL = new Arm(rig, 'l'); this.armR = new Arm(rig, 'r');
     this.placer = new BowPlacer(this.inst, this.bowGeo);
     this.bowHand = new BowHand(rig, this.bowGeo, kind, 'r');
+    this.skin = opts.skin || null; this.cloud = opts.cloud || null;     // collision proxies (collide.js)
     this.holdStatic = opts.holdStatic ?? true;      // the cello hold from the base pose at t = 0 (players don't move the cello)
     this._hold = null;
   }
@@ -32,27 +34,48 @@ export class Performer {
     return out;
   }
 
-  // knees against the cello's sides: rotate each leg about its hip-ankle axis until the inner knee point is 4 mm outside the body
-  // outline (through the clothes); computed once from the base pose at t = 0
+  // knees against the cello's sides: each leg turns about its hip-ankle axis (the foot stays planted) until the knee's real skin
+  // (thigh + calf + knee helpers) is KNEE_CONTACT outside the cello's body surface (trousers: light contact). Computed once from
+  // the base pose at t = 0. Without a skin: the inner knee landmark against the spec's body outline.
   legsToCello(T) {
     const rig = this.rig, b0 = this.base.at(0);
-    const pose0 = rig.fk(b0.R, { pelvis: b0.P.pelvis });
+    const locals0 = { ...b0.R };
+    const pose0 = rig.fk(locals0, { pelvis: b0.P.pelvis });
     const out = {};
+    const KNEE_CONTACT = 0.004, MAX = 25;
+    const body = this.cloud ? this.cloud.filter((p) => p[1] > this.inst.spec.body.end_button[1] + 0.01 && p[1] < (this.inst.spec.neck.heel_y || 0.4)) : null;
     for (const sd of ['l', 'r']) {
       const H = pose0.p.get(`thigh_${sd}`), A = pose0.p.get(`foot_${sd}`);
       const axis = v3.norm(v3.sub(A, H));
-      const knee0 = carry(rig, pose0, `calf_${sd}`, rig.body.landmarks[`knee_inner_${sd}`]);
-      const gap = (ang) => {
-        const k = v3.add(H, m3.mulv(m3.axisAngle(axis, ang), v3.sub(knee0, H)));
-        const q = m3.tmulv(T.R, v3.sub(k, T.p));
-        const hw = this.inst.halfBodyWidth(q[1]);
-        return hw > 0 ? Math.abs(q[0]) - hw - 0.004 : 0.05;
-      };
-      // search the rotation (both directions, up to 12 deg) that brings the gap to zero with the smallest angle
-      let best = null;
-      for (let a = -12; a <= 12; a += 0.25) { const g = gap(a * DEG); if (Math.abs(g) < 0.0015 && (!best || Math.abs(a) < Math.abs(best))) best = a; }
-      if (best === null) { let mn = Infinity; for (let a = -12; a <= 12; a += 0.25) { const g = Math.abs(gap(a * DEG)); if (g < mn) { mn = g; best = a; } } }
-      out[sd] = { axis, ang: best * DEG, gap0: gap(0), gap: gap(best * DEG) };
+      let gap;
+      if (this.skin && body) {
+        const pts = this.skin.world(pose0, this.skin.of([`thigh_${sd}`, `calf_${sd}`])).filter((q) => q.p[2] > 0.25);   // above the shin's middle
+        gap = (ang) => {
+          const Rr = m3.axisAngle(axis, ang);
+          const moved = pts.map((q) => v3.add(H, m3.mulv(Rr, v3.sub(q.p, H))));
+          const c = clearance(moved, body, T, 0.06, 0.002);
+          return c.n ? c.soft - KNEE_CONTACT : 0.05;
+        };
+      } else {
+        const knee0 = carry(rig, pose0, `calf_${sd}`, rig.body.landmarks[`knee_inner_${sd}`]);
+        gap = (ang) => {
+          const k = v3.add(H, m3.mulv(m3.axisAngle(axis, ang), v3.sub(knee0, H)));
+          const q = m3.tmulv(T.R, v3.sub(k, T.p));
+          const hw = this.inst.halfBodyWidth(q[1]);
+          return hw > 0 ? Math.abs(q[0]) - hw - 0.004 : 0.05;
+        };
+      }
+      // the knee moves towards the instrument if there is a gap, away if it is inside: f(a) = gap at a degrees in that direction
+      const g0 = gap(0);
+      const towards = gap(2 * DEG) < g0 ? 1 : -1;
+      const dir = g0 > 0 ? towards : -towards;
+      const f = (a) => gap(dir * a * DEG);
+      let lo = 0, hi = null;
+      for (let a = 1; a <= MAX; a += 1) { if ((f(a) > 0) !== (g0 > 0)) { hi = a; break; } lo = a; }
+      let mag = MAX;
+      if (hi !== null) { for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if ((f(m) > 0) === (g0 > 0)) lo = m; else hi = m; } mag = (lo + hi) / 2; }
+      const ang = dir * mag;
+      out[sd] = { axis, ang: ang * DEG, gap0: g0, gap: gap(ang * DEG) };
     }
     return out;
   }
@@ -67,7 +90,7 @@ export class Performer {
     // instrument
     if (!this._hold || !this.holdStatic) {
       const p0 = this.holdStatic ? rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }) : pose;
-      this._hold = celloHold(rig, p0, this.inst);
+      this._hold = celloHold(rig, p0, this.inst, CELLO_STYLE, { skin: this.skin, cloud: this.cloud });
     }
     const T = this._hold.T;
     if (!this._legs) this._legs = this.legsToCello(T);
@@ -110,7 +133,7 @@ export class Performer {
       const need = v3.dist(shR, Wt) - 0.86 * (this.armR.L1 + this.armR.L2);
       const s = need > 0 ? Math.tanh(need / 0.07) : 0;
       if (s > 0) {
-        const turn = 14 * s, lean = 7 * s;
+        const turn = 12 * s, lean = 4 * s;
         const apply = (sg) => {
           const loc = { ...locals };
           for (const bn of ['spine_03', 'spine_04', 'spine_05']) {
@@ -144,6 +167,29 @@ export class Performer {
           if (!best || d < best.d) best = { d, b2, T2, sg };
         }
         bp = best.b2; Tb = best.T2; report.reachSkew = best.sg * ang / DEG;
+      }
+    }
+    // ---------------- head guard: the head stays clear of the neck / pegbox / pegs (the trunk's reach and sway move it; the cello
+    // does not move). If the real head skin comes within headClear of the instrument, the neck joints tilt the head away along
+    // the surface normal (shared 60 / 40 by neck_01 / neck_02), smooth in the shortfall.
+    report.headClear_mm = null;
+    if (this.skin && this._hold.landmarks) {
+      const up = this._hold.landmarks.upper, need = CELLO_STYLE.headClear;
+      for (let it = 0; it < 3; it++) {
+        const pts = this.skin.world(pose, ['head']).filter((_, i) => i % 2 === 0);
+        const cl = clearance(pts, up, T, 0.04, 0.002);
+        report.headClear_mm = +(cl.min * 1000).toFixed(1);
+        if (!cl.worst || cl.soft >= need) break;
+        const ql = m3.tmulv(T.R, v3.sub(cl.worst.p, T.p)), nb = up.nearest(ql, 0.05);
+        const nW = nb ? m3.mulv(T.R, up.N[nb.i]) : v3.norm(v3.sub(pose.p.get('head'), cl.worst.p));
+        const piv = pose.p.get('neck_01'), lever = v3.dist(cl.worst.p, piv);
+        const ax = v3.norm(v3.cross(v3.sub(cl.worst.p, piv), nW));
+        const ang = Math.min(12 * DEG, (need - cl.soft + 0.002) / Math.max(lever, 0.08));
+        for (const [bn, share] of [['neck_01', 0.6], ['neck_02', 0.4]]) {
+          const bb = rig.bone(bn), pb = pose.R.get(bb.parent);
+          locals[bn] = m3.tmul(pb, m3.mul(m3.axisAngle(ax, ang * share), pose.R.get(bn)));
+          pose = rig.fk(locals, localP);
+        }
       }
     }
     // ---------------- left arm + hand
