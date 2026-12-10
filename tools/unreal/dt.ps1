@@ -68,13 +68,20 @@ elseif ($Cmd -eq "build") {
   }
   if ($doMH) {
     # the MetaHuman cellist (assets ported by tools/unreal/metahuman/port_main.py): actor + SEQ_MH_cellist, then the garment caches
+    # + the other players' MetaHumans when ported (Content/MH/built/MHC_<p>): carriage variant BP_MHC_<p>_Clothed, head accessory if any
     $mhps = "$here/metahuman/mh.ps1"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $mhps ue_mh_scene.py -Project $cfg.project -Timeout 900 -Set "DT_SRC=$($cfg.src);MH_SKIN=mh;MH_HAT=1"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $mhps ue_cloth.py -Project $cfg.project -Timeout 900 -Set "DT_SRC=$($cfg.src);MH_CLOTH_STEPS=scene"
-    $mhl = Get-Content "T:/unreal/metahuman/logs/mh.log" -Tail 60 | Select-String "SCENE (OK|FAILED)|CLOTH (OK|FAILED)|train motion:" | Select-Object -Last 3
+    $mhBuilt = Join-Path (Split-Path -Parent $cfg.project) "Content/MH/built"
+    $mhPlayers = @(@{p = "cellist"; set = "MH_SKIN=mh;MH_HAT=1" }, @{p = "violin_right"; set = "MH_SKIN=clothed;MH_HAT=0" },
+                   @{p = "violin_left"; set = "MH_SKIN=clothed;MH_HAT=0" }, @{p = "viola_right"; set = "MH_SKIN=clothed;MH_HAT=1" })
+    foreach ($m in $mhPlayers) {
+      if (-not (Test-Path (Join-Path $mhBuilt "MHC_$($m.p)"))) { continue }
+      & powershell -NoProfile -ExecutionPolicy Bypass -File $mhps ue_mh_scene.py -Project $cfg.project -Timeout 900 -Set "DT_SRC=$($cfg.src);MH_PLAYER=$($m.p);$($m.set)"
+      & powershell -NoProfile -ExecutionPolicy Bypass -File $mhps ue_cloth.py -Project $cfg.project -Timeout 900 -Set "DT_SRC=$($cfg.src);MH_PLAYER=$($m.p);MH_CLOTH_STEPS=scene"
+    }
+    $mhl = Get-Content "T:/unreal/metahuman/logs/mh.log" -Tail 200 | Select-String "SCENE (OK|FAILED)|CLOTH (OK|FAILED)|train motion:" | Select-Object -Last 12
     $mhl | ForEach-Object { $_.Line }
   }
-  Note "build stages $Stages : $((Get-Content $cfg.log -Tail 1))$(if ($doMH) { ' + MetaHuman cellist' })"
+  Note "build stages $Stages : $((Get-Content $cfg.log -Tail 1))$(if ($doMH) { ' + MetaHuman players' })"
 }
 elseif ($Cmd -eq "shaders") {
   # compile every material into the derived data cache (the -game render does not wait for shaders) and list materials that fail
