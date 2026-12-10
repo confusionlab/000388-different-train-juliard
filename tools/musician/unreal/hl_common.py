@@ -204,6 +204,11 @@ def xform(p, q, v):
     return (r.x, r.y, r.z)
 
 
+def mat_pt(m, v):
+    """column-major 4x4 (16 numbers) applied to a point"""
+    return tuple(m[r] * v[0] + m[4 + r] * v[1] + m[8 + r] * v[2] + m[12 + r] for r in range(3))
+
+
 def closest_between_segments(a0, a1, b0, b1):
     """closest points of segments a0-a1 and b0-b1 -> (pa, pb)"""
     d1, d2, r = sub(a1, a0), sub(b1, b0), sub(a0, b0)

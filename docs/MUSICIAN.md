@@ -261,6 +261,14 @@ Side (spine_05, from her right, 40 mm). Focus distance keyed per frame. Keys cov
 axes, units, root offset; a constant offset would be reported and added to the props); (2) the imported mesh bounds against the bake's
 `ue_bounds_cm` (FBX axes and units). Round 1 (interim bake): bones within 0.0003 cm at frames 200 and 660 for both sets, mesh bounds
 within 0.0005 cm, so the instrument and bow actors stand exactly where the bake put them relative to the hands.
+Round 2 (`[motion]` bake `cello_demo_r3`, 1926 frames, `SM_Cello` / `SM_CelloBow` of the instrument agent, their own materials): bones
+within 0.0008 cm at all 13 check frames. With motion bakes the BowContact camera aims from the per-frame `if_to_component` /
+`bf_to_component` matrices (string centre line = IF y axis from the bridge, hair = BF x axis over `markers.bow.hair_end_bf`). Interim
+meshes (with a `mesh` block) get the main build's instances; assets without it keep their own materials.
+
+Known limits: the MetaHumans wear no garments in the lab (their garment caches are simulated for one performance); `SM_Cello` carries
+its 33 cm endpin while the motion hold asks for about 13 cm, so the spike runs through the floor until the instrument agent splits the
+endpin off (`props.hold.endpin_length_m`); during rests the bow cameras follow the bow / hand off the string.
 
 ## The brain (`src/musician/plan/*.js`, `src/musician/tracks.js`)
 

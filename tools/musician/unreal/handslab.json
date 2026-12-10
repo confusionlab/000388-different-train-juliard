@@ -13,10 +13,10 @@
   },
   "cameras": {
     "cello": {
-      "Wide":          {"target": "body",      "smooth": 0,  "offset": [330, 40, 5],    "focal": 30, "fstop": 8},
+      "Wide":          {"target": "body",      "smooth": 0,  "offset": [330, 40, 5],    "focal": 38, "fstop": 8},
       "LeftHand":      {"target": "fingers_l", "smooth": 12, "offset": [42, 50, 8],     "focal": 65, "fstop": 5.6},
-      "LeftHandThumb": {"target": "thumb_l",   "smooth": 12, "offset": [-22, 46, -2],   "focal": 50, "fstop": 5.6},
-      "BowContact":    {"target": "contact",   "smooth": 4,  "offset": [40, -14, 22],   "focal": 85, "fstop": 5.6},
+      "LeftHandThumb": {"target": "thumb_l",   "smooth": 12, "offset": [-18, 30, -16],   "focal": 50, "fstop": 5.6},
+      "BowContact":    {"target": "contact",   "smooth": 4,  "offset": [30, -25, 40],   "focal": 85, "fstop": 5.6},
       "BowHand":       {"target": "frog",      "smooth": 8,  "offset": [38, -34, 14],   "focal": 65, "fstop": 5.6},
       "Side":          {"target": "chest",     "smooth": 0,  "offset": [25, -320, -5],  "focal": 40, "fstop": 8}
     },

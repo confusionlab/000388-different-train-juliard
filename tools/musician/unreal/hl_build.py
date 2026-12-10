@@ -85,7 +85,7 @@ def globals_():
     pp.set_actor_label("Post")
     pp.set_editor_property("unbound", True)
     st = pp.settings
-    ev = float(JOB.get("ev", 9.6))
+    ev = float(JOB.get("ev", 8.9))
     for k, v in dict(auto_exposure_method=unreal.AutoExposureMethod.AEM_MANUAL, auto_exposure_bias=-ev,
                      auto_exposure_apply_physical_camera_exposure=False, bloom_intensity=0.0, vignette_intensity=0.0,
                      film_grain_intensity=0.0, scene_fringe_intensity=0.0, motion_blur_amount=0.0).items():
@@ -131,6 +131,8 @@ def build_placement(pl, spec, out_dir, report):
     # ---- conventions check at the bake's known frames
     conv = []
     for c in props.get("checks", []):
+        if c["frame"] >= n_anim:
+            continue
         got = poser.bones(c["frame"], list(c["component"]))
         d = {b: sub(got[b], tuple(c["component"][b])) for b in c["component"]}
         mean = tuple(sum(v[i] for v in d.values()) / len(d) for i in range(3))
@@ -157,7 +159,8 @@ def build_placement(pl, spec, out_dir, report):
             sm = unreal.load_asset(path)
         if sm is None:
             raise RuntimeError(f"missing static mesh {path} for {p}")
-        mats = assign_materials(sm, pd.get("mesh", {}).get("player", props.get("player", chname)), p)
+        # interim meshes (bl_props_interim.py: "mesh" block) reuse the main build's instances; the instrument agent's assets keep their own
+        mats = assign_materials(sm, props.get("player", chname), p) if pd.get("mesh") else "own"
         got = mesh_bounds(sm)
         exp = pd.get("mesh", {}).get("ue_bounds_cm")
         err = max(abs(a - b) for u, v in zip(got, exp) for a, b in zip(u, v)) if exp else None
@@ -189,6 +192,15 @@ def build_placement(pl, spec, out_dir, report):
             return mul(add(add(B["index_02_r"], B["middle_02_r"]), B["thumb_03_r"]), 1 / 3)
         if kind == "hand_r":
             return B["hand_r"]
+        if kind == "contact" and "if_to_component" in tr["instrument"] and "bf_to_component" in tr["bow"]:
+            # motion bakes: IF / BF metres -> component cm per frame; string centre line = IF y axis from the bridge (origin) towards
+            # the nut, hair = BF x axis from the hair start over the hair length (markers.bow.hair_end_bf)
+            Mi, Mb = tr["instrument"]["if_to_component"][f], tr["bow"]["bf_to_component"][f]
+            hl = (mk.get("bow", {}).get("hair_end_bf") or [0.62, 0, 0])
+            s0, s1 = mat_pt(Mi, (0, 0, 0)), mat_pt(Mi, (0, 0.6, 0))
+            h0, h1 = mat_pt(Mb, (0, 0, 0)), mat_pt(Mb, hl)
+            pa, pb = closest_between_segments(s0, s1, h0, h1)
+            return mul(add(pa, pb), 0.5)
         if kind == "contact" and "bridge_top" in mk.get("instrument", {}) and "hair_frog" in mk.get("bow", {}):
             ip, iq = tr["instrument"]["p"][f], tr["instrument"]["q"][f]
             bp, bq = tr["bow"]["p"][f], tr["bow"]["q"][f]
