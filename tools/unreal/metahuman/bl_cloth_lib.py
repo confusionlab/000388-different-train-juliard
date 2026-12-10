@@ -11,7 +11,10 @@ from mathutils.bvhtree import BVHTree
 
 # Player: env MH_PLAYER (default cellist, whose files keep their round-1..4 paths); the other players live in cloth\<player>\
 PLAYER = os.environ.get("MH_PLAYER", "cellist")
-WORK = r"T:\unreal\metahuman\cloth" if PLAYER == "cellist" else os.path.join(r"T:\unreal\metahuman\cloth", PLAYER)
+BASE_WORK = r"T:\unreal\metahuman\cloth" if PLAYER == "cellist" else os.path.join(r"T:\unreal\metahuman\cloth", PLAYER)
+# MH_CLOTH_DIR: a separate work folder (work/, cache/, qa/, abc/, logs/) for a variant, e.g. garments simulated on a [motion] bake
+# (cloth_sim_all.ps1 -Bake: T:\unreal\metahuman\cloth\motion\<player>_<bake>); the deployed folders above stay untouched
+WORK = os.environ.get("MH_CLOTH_DIR") or BASE_WORK
 SRC_BLEND = r"T:\unreal\metahuman\anim\%s_retarget.blend" % PLAYER
 GARMENT_BLEND = os.path.join(WORK, "work", "garments.blend")
 CACHE = os.path.join(WORK, "cache")
@@ -21,12 +24,21 @@ BODY_NAME = "mh_%s_body" % PLAYER
 SRC_ARM_NAME = PLAYER
 INSTR_NAME = PLAYER + "_instrument"
 BOW_NAME = PLAYER + "_bow"
-SHOES_BLEND = os.path.join(WORK, "work", "shoes_tights.blend")
-BENCH_NPZ = os.path.join(WORK, "work", "bench_retarget.npz")
+def _work_file(name):                      # variant folders fall back to the player's own work files (bench, shoes)
+    p = os.path.join(WORK, "work", name)
+    return p if os.path.exists(p) else os.path.join(BASE_WORK, "work", name)
+SHOES_BLEND = _work_file("shoes_tights.blend")
+BENCH_NPZ = _work_file("bench_retarget.npz")
 T0 = 60                      # sim frame of animation frame 0 (rest -> seated transition in front of it)
 T_POSE = 40                  # sim frame where the seated frame-0 pose is reached
-N_ANIM = 1700
+N_ANIM = 1700                # the procplay take; a [motion] bake writes its own length to <work>/work/take.json (bl_motion_anim.py)
 FPS = 30
+TAKE = {}
+if os.path.exists(os.path.join(WORK, "work", "take.json")):
+    TAKE = json.load(open(os.path.join(WORK, "work", "take.json")))
+    N_ANIM = int(TAKE["n_anim"])
+if os.environ.get("MH_NANIM"):
+    N_ANIM = int(os.environ["MH_NANIM"])
 
 _t0 = time.time()
 
@@ -213,6 +225,19 @@ def pc2_read(path):
 
 
 # ------------------------------------------------------------------ actions (Blender 5 slotted actions or legacy)
+def shift_all_actions(dt):
+    """shift every object action in the file by dt frames, each action once (MetaHuman rig, source rig, a keyed instrument / bow)"""
+    seen = []
+    for ob in bpy.data.objects:
+        ad = ob.animation_data
+        if ad is None or ad.action is None or ad.action.name in seen: continue
+        seen.append(ad.action.name)
+        for fc in fcurves_of(ad.action):
+            for kp in fc.keyframe_points:
+                kp.co.x += dt; kp.handle_left.x += dt; kp.handle_right.x += dt
+    return seen
+
+
 def fcurves_of(action):
     try:
         out = []

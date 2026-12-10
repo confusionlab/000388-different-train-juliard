@@ -339,3 +339,29 @@ renders (hair floating at standing height; first builds left the bindings unassi
 Head accessories go through the hat pipeline (`bl_glasses.py` -> `<p>_hat_ue.fbx`, `ue_accessory.py`, `ue_mh_scene.py -Set MH_HAT=1`).
 Port to the main project: `ue_port_deps.py` (all built players) + `port_main.py` + `dt.ps1 build` (MetaHuman step loops over the ported
 players) - prepared, not run yet.
+
+### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
+
+One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
+retarget) and writes everything into a variant folder, so the deployed garments are never touched:
+
+```
+powershell -ExecutionPolicy Bypass -File tools/unreal/metahuman/cloth_sim_all.ps1 -Player violin_right -Bake latest [-Tag _s1] [-Import]
+```
+
+`-Bake latest | <bake name> | <folder>` (latest = `T:\unreal\musician\motion\bake\LATEST.txt`); the anim JSON is the bake's
+`<name>_anim.json` whose `"player"` is `-Player`. Stages: `bl_motion_anim.py` (anim JSON -> action on `mh_<p>` in a copy of
+`anim/<p>_retarget.blend` = `anim/<p>_motion_<bake>.blend`; instrument and bow are the instrument agent's built meshes, keyed per frame
+from the bake) -> build -> four sims (waits) -> `bl_cloth_fix.py` (tag `<Tag>f`) -> `bl_cloth_export.py --check 50 --qa <3 frames> --abc`
+-> with `-Import` `ue_cloth.py` (steps import, materials; 7-9 min) into `/Game/MH/<p>/cloth_<bake>/` (the script claims and releases the MH
+project in `T:\unreal\musician\PROGRESS.md` as `[characters-cloth]` and waits while another agent holds a claim; it does not touch the
+carriage scene, whose body still plays the procplay retarget). Work folder `T:\unreal\metahuman\cloth\motion\<p>_<bake>\` (env
+`MH_CLOTH_DIR`; work, cache, logs, qa, abc; chain log `logs\chain<tag>.log`); the take length comes from `work\take.json` (bakes: cello
+1926, violin 2191 frames; the procplay take 1700). `-Body <fbx>|none`: the cellist defaults to the longer-armed `cellist_E_mh_body.fbx`
+and her round-3/4 sim settings. `-Frames N`: the first N frames only (a 150-frame test runs in 4 min). `-Out <folder>` runs the same
+chain (`-Post`) on the deployed retarget scene in another folder. Run it detached (`Start-Process powershell -ArgumentList ...`).
+
+Bones come from the bake's `<name>_qa.json` `"blender"` block when present (pose bases of 111 bones incl. the half / twist helpers), else
+from the anim JSON's local rotations (translations only for the pelvis, so a body with other bone lengths keeps its own); both paths
+reproduce the bake's own `checks` joint positions to 0.001 cm on violin_right, and the instrument / bow placements of the two paths agree
+exactly.

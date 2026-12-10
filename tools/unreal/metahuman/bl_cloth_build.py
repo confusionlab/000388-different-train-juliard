@@ -929,7 +929,7 @@ def shift_action(ob, dt):
     for fc in fcurves_of(act):
         for kp in fc.keyframe_points:
             kp.co.x += dt; kp.handle_left.x += dt; kp.handle_right.x += dt
-shift_action(arm, T0); shift_action(src_arm, T0)
+log("shifted actions", shift_all_actions(T0))      # rig, source rig, a keyed instrument / bow ([motion] bakes)
 act = arm.animation_data.action
 for fc in fcurves_of(act):
     path = fc.data_path; idx = fc.array_index

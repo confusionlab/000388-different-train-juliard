@@ -47,7 +47,9 @@ SETTINGS["g_jsleeve_r"] = SETTINGS["g_jsleeve_l"]
 # dress (bl_suit_build.py style "dress"): crepe / jersey skirt; the bodice uses the cellist's bodice settings (g_bodice)
 SETTINGS["g_dskirt"] = dict(quality=10, mass=0.25, air_damping=1.0, tension_stiffness=15, compression_stiffness=15, shear_stiffness=5,
                             bending_stiffness=1.2, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
-                            pin_stiffness=1.0, colliders=["c_skin"], dist=0.004, self=False)
+                            pin_stiffness=1.0, colliders=["c_skin", "c_jacket"], dist=0.004, self=False)
+# round 2: the skirt also collides with the bodice (its skinned copy c_jacket): the bodice runs ~12 cm under the waistband and the skirt,
+# pulled in by gravity and its 0.45 hip pins, fell through it (viola_right: dark bodice patches poking through under the waistband)
 cfg = dict(SETTINGS[NAME])
 for kv in A:
     if kv.startswith("--set="):                     # --set=key:value,key:value  (quick tuning)

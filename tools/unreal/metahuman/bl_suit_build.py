@@ -43,6 +43,7 @@ P = dict(
     j_vtop_below_neck=0.075, j_button_above_pelvis=0.175, j_v_half=0.050, j_cut_half=0.085, j_button_band=0.010,
     j_front_pin=0.11,
     s_cols=40, s_ease_top=0.030, s_ease_elbow=0.028, s_ease_hem=0.019, s_hem_above_wrist=0.012,
+    s_elbow_band=0.09, s_elbow_goal=0.04,   # inner-elbow pin relief: half-length of the band along the arm (m), goal weight there
     lap_width=0.074, lap_collar=0.040, lap_rows=8, lap_stand=0.028, lap_notch_frac=0.86,
     sh_off=0.0035, sh_margin=0.055, sh_collar_stand=0.032, sh_collar_fall=0.040, sh_collar_gap=0.022, sh_cols=120,
     cuff_len=0.050, cuff_past=0.010, cuff_ease=0.0055,
@@ -50,6 +51,7 @@ P = dict(
     tie=False,
     style="suit",                   # "suit" | "dress" (viola_right: fitted bodice with wrap-V + collar, 3/4 sleeves, flared skirt, heels)
     d_waist_above_pelvis=0.19, d_hem_below_knee=0.10, d_flare=0.42, d_ease_hip=0.022, d_cols_half=48, heel=0.055, d_v_bottom_above_waist=0.11,
+    d_band_fade=0.08,
 )
 P.update(SPEC.get("params", {}))
 REPORT = {"player": PLAYER, "params": P}
@@ -363,6 +365,25 @@ def arm_tree(side, thr=0.6):
     return bvh(VS, FS[(w[FS] > thr).all(1)])
 
 
+def elbow_flex(side):
+    """rest-pose direction (world, unit, perpendicular to the upper arm) towards which this elbow folds over the take, and the smallest
+    elbow angle (deg): the forearm at the most bent sampled frame, carried back into the upper arm's rest frame"""
+    AW = np.array(arm.matrix_world); Rw = AW[:3, :3] / np.linalg.norm(AW[:3, 0])
+    bu, bl, bh = arm.pose.bones["upperarm_" + side], arm.pose.bones["lowerarm_" + side], arm.pose.bones["hand_" + side]
+    best = (181.0, None)
+    for f in range(0, N_ANIM, 10):
+        sc.frame_set(f)
+        u = np.array(bl.head) - np.array(bu.head); fa = np.array(bh.head) - np.array(bl.head)
+        ang = math.degrees(math.acos(np.clip(np.dot(-u, fa) / np.linalg.norm(u) / np.linalg.norm(fa), -1, 1)))
+        if ang < best[0]:
+            Rp = np.array(bu.matrix)[:3, :3]; Rr = np.array(bu.bone.matrix_local)[:3, :3]
+            best = (ang, Rr @ Rp.T @ fa)
+    sc.frame_set(0)
+    ua = (J("lowerarm_" + side) - J("upperarm_" + side)); ua /= np.linalg.norm(ua)
+    d = Rw @ best[1]; d -= ua * d.dot(ua); d /= max(np.linalg.norm(d), 1e-9)
+    return d, best[0]
+
+
 def build_sleeve(side, loop):
     sgn = 1 if side == "l" else -1
     U, E, H = J("upperarm_" + side), J("lowerarm_" + side), J("hand_" + side)
@@ -432,6 +453,20 @@ def build_sleeve(side, loop):
     # pins (the cellist's lesson: weak sleeve pins let the sleeve slide up over a bent elbow and stay bunched -> bare forearm)
     goal = np.where(ring <= 1, 1.0, np.where(ring == 2, 0.7, np.where(s[ring] < 0.45, 0.35, 0.5)))
     goal = np.where(ring >= nring - 3, 1.0, goal)
+    # round 2: relieve the pins on the INNER elbow. The goal is the linear-blend-skinned sleeve, which collapses into the crease of a bent
+    # elbow; pinned there, the cloth was pulled 15-21 mm into the skin and folded into a deep pinch (the string arm of the violins / viola).
+    # Around the elbow ring, on the side the arm folds towards, the goal fades to s_elbow_goal so collisions keep the sleeve outside.
+    fd, fang = elbow_flex(side)
+    ie = int(np.argmin(np.linalg.norm(C - E, axis=1)))
+    dist = np.abs(np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))] - np.r_[0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))][ie])
+    band = 1 - smoothstep(0.5 * P["s_elbow_band"], P["s_elbow_band"], dist)            # per ring, 1 at the elbow
+    dirs = (Vv - C[:, None, :]); dirs /= np.maximum(np.linalg.norm(dirs, axis=2, keepdims=True), 1e-9)
+    inner = smoothstep(0.0, 0.6, (dirs @ fd).reshape(-1))
+    bent = smoothstep(150.0, 110.0, fang)                                               # only for arms that really bend
+    relief = (band[ring] * inner * bent).clip(0, 1)
+    goal = np.where(ring >= nring - 3, goal, goal * (1 - relief) + P["s_elbow_goal"] * relief)
+    REPORT.setdefault("elbow", {})[side] = dict(min_angle_deg=round(fang, 1), flex_dir=np.round(fd, 3).tolist(), relieved=int((relief > 0.5).sum()))
+    log("sleeve", side, "elbow min angle %.0f deg, %d vertices relieved" % (fang, int((relief > 0.5).sum())))
     set_group(ob, "goal", goal)
     # sleeve button positions (outer side near the hem): 3 small buttons
     pk = J("pinky_metacarpal_" + side) - H; pk -= fdir * pk.dot(fdir); pk /= np.linalg.norm(pk)
@@ -790,7 +825,13 @@ for o in CLOTH:
     soft = smooth_field(hard.astype(float), tab, deg, 4, 0.6)
     g0 = get_group(o, "goal")
     Vo = np.array([v.co[:] for v in o.data.vertices]); zz = Vo[:, 2]
-    if o is trousers:
+    if o is trousers and DRESS:
+        # round 2: the waistband ring pinned firmly (1 cm deeper) and the pin fading over d_band_fade below it, not stepping 1.0 -> 0.45 at
+        # one row (that step made a fold line under the waistband of viola_right's skirt)
+        zb = z_top - P["tr_band"] - 0.014
+        g0 = np.where(zz >= zb, 1.0, 0.45 + 0.55 * smoothstep(zb - P["d_band_fade"], zb, zz))
+        g0 = np.where(zz > z_crotch, g0, np.minimum(g0, 0.14))
+    elif o is trousers:
         g0 = np.where(zz >= z_top - P["tr_band"] - 0.004, 1.0, np.where(zz > z_crotch, 0.45, 0.14))
     elif o is jacket:
         dn = np.min(np.linalg.norm(Vo[:, None, :] - neck_loop[0][None, ::3, :], axis=2), 1)
@@ -830,7 +871,7 @@ def shift_action(ob, dt):
     for fc in fcurves_of(ob.animation_data.action):
         for kp in fc.keyframe_points:
             kp.co.x += dt; kp.handle_left.x += dt; kp.handle_right.x += dt
-shift_action(arm, T0); shift_action(src_arm, T0)
+log("shifted actions", shift_all_actions(T0))      # rig, source rig, a keyed instrument / bow ([motion] bakes)
 for fc in fcurves_of(arm.animation_data.action):
     path = fc.data_path; ix = fc.array_index
     if not path.startswith("pose.bones"): continue

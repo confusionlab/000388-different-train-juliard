@@ -8,8 +8,9 @@ import json, os
 import unreal
 from mh_common import ROOT, PV, WORK, EAL, TOOLS, log, ride_coach
 
-DST = f"{ROOT}/{PV}/cloth"
+DST = f"{ROOT}/{PV}/cloth" + os.environ.get("MH_CLOTH_DST", "")            # MH_CLOTH_DST: a variant asset folder suffix (e.g. _musicians_r4)
 CDIR = f"{WORK}/cloth" if PV == "cellist" else f"{WORK}/cloth/{PV}"        # the other players: cloth/<player>/ (bl_suit_build.py)
+CDIR = (os.environ.get("MH_CLOTH_DIR") or CDIR).replace("\\", "/")       # MH_CLOTH_DIR: a variant work folder (cloth_sim_all.ps1 -Bake)
 ABC = f"{CDIR}/abc"
 TEX = f"{WORK}/cloth/tex"                                                  # fabric textures shared by every player
 INFO = f"{CDIR}/cloth_ue.json"

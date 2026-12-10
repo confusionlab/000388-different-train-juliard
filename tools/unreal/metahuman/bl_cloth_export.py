@@ -92,11 +92,7 @@ def export_abc():
     os.makedirs(os.path.join(WORK, "abc"), exist_ok=True)
     groups = GROUPS
     # undo the sim's T0 shift: rig actions back to animation time, caches offset accordingly
-    def shift(ob, dt):
-        for fc in fcurves_of(ob.animation_data.action):
-            for kp in fc.keyframe_points:
-                kp.co.x += dt; kp.handle_left.x += dt; kp.handle_right.x += dt
-    shift(bpy.data.objects[ARM_NAME], -T0); shift(bpy.data.objects[SRC_ARM_NAME], -T0)
+    shift_all_actions(-T0)              # rig, source rig and a keyed instrument / bow ([motion] bakes), each action once
     for nm in SIM:
         for m in bpy.data.objects[nm].modifiers:
             if m.type == "MESH_CACHE": m.frame_start = -float(T0)
