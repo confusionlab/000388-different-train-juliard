@@ -487,6 +487,19 @@ export class BowHand {
     // where the arm falls short the fingers keep the table's grip shape (continuously: the pull to it grows with the shortfall)
     this.prev = th; this.proxW = 4 + 60 * smooth(sol.short / 0.012);
     const fin = this.solveFingers(Tb, handW, 4, false, a.flex + (mod.flex || 0));
+    // frame to frame: no bow finger turns more than 12 deg per frame (round 4: with the per-frame hand give the violin's ring
+    // finger on the frog face flipped between drape branches, 27-35 pop frames per take)
+    if (ctx.dx0 && this.lastFrameTh) {
+      for (const rep of fin.report) {
+        const pv = this.lastFrameTh[rep.name]; if (!pv) continue;
+        const d = rep.th.map((v, i) => v - pv[i]), big = Math.max(...d.map(Math.abs)), lim = 12 * DEG;
+        if (big > lim) {
+          const ch = this.chains[rep.name]; rep.th = ch.clampP(pv.map((v, i) => v + d[i] * lim / big));
+          ch.locals(rep.th).forEach((lr, j) => { fin.locals[ch.c.names[j]] = lr; });
+        }
+      }
+    }
+    this.lastFrameTh = Object.fromEntries(fin.report.map((q) => [q.name, q.th.slice()]));
     this.proxW = 0.05;
     const K = v3.add(m3.mulv(Tb.R, a.K), Tb.p);
     return { locals: { ...ctx.arm.locals(ctx.Rclav, sol, Rh), ...fin.locals }, report: fin.report, sol, K, x, Rh, hb, th, flex: a.flex + (mod.flex || 0) };
