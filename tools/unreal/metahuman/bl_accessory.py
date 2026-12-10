@@ -6,7 +6,7 @@ watch), so in Unreal its transform relative to the bone is the inverse of that b
 items     necklace | earrings | headband | watch_l | watch_r
 -> T:/unreal/metahuman/acc/<p>/<item>_ue.fbx + <item>.json {comp: Face|Body, socket: bone, materials: {slot: params}}, qa/<item>_*.png
 Options (metres): --pearl 0.008 --length 0.40   (necklace: a strand dropped around the neck, PBD)
-                  --band-w 0.028 --band-t 0.010 --lift-top 0.013 --lift-side 0.009 --band-tilt 14 --band-end 100   (headband)
+                  --band-w 0.016 --band-t 0.005 --lift-top 0.009 --lift-side 0.006 --band-tilt -12 --band-end 96   (headband)
                   --watch-style gold|steel_leather --watch-back 0.028 (case centre this far up the forearm from the wrist joint)
 Placement: rays from outside onto the skin surface (head skin = face material 0; body), the dominant skin bone under the piece (vertex
 weights) is the attach socket, so the piece follows the skin it lies on."""
@@ -279,10 +279,10 @@ def headband():
     eL, eR = J("FACIAL_L_Eye"), J("FACIAL_R_Eye")
     cx = (eL[0] + eR[0]) / 2
     o = np.array([cx, (eL[1] + eR[1]) / 2 + 0.085, (eL[2] + eR[2]) / 2 - 0.012])
-    tilt = math.radians(opt("--band-tilt", 14.0))
+    tilt = math.radians(opt("--band-tilt", -12.0))
     up = np.array([0, math.sin(tilt), math.cos(tilt)])                     # tilted back (+y = back of the head)
     ex = np.array([1.0, 0, 0]); nplane = np.cross(ex, up)
-    W_, T_, LT, LS, END = opt("--band-w", 0.028), opt("--band-t", 0.010), opt("--lift-top", 0.013), opt("--lift-side", 0.009), opt("--band-end", 100.0)
+    W_, T_, LT, LS, END = opt("--band-w", 0.016), opt("--band-t", 0.005), opt("--lift-top", 0.009), opt("--lift-side", 0.006), opt("--band-end", 96.0)
     path, nors, lifts = [], [], []
     for ph in np.linspace(-END, END, 81):
         r = math.radians(ph)

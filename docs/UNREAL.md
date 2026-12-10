@@ -337,6 +337,17 @@ bent arms (body hidden there or in the fold). Pitfalls: a groom component withou
 renders (hair floating at standing height; first builds left the bindings unassigned, `ue_dress_stock.py` now assigns them,
 `ue_groom_check.py` lists them); removing a groom from the look file keeps its earlier selection (`"clear_slots": ["Beard", "Mustache"]`).
 Head accessories go through the hat pipeline (`bl_glasses.py` -> `<p>_hat_ue.fbx`, `ue_accessory.py`, `ue_mh_scene.py -Set MH_HAT=1`).
+Round 2 accessories (several rigid meshes per player, each on its own bone): `bl_accessory.py -- <p> necklace|earrings|headband|watch_l`
+models them in the reference pose of the assembled meshes (`body/<p>_built_face.fbx` + `_built_body.fbx`; the body mesh stops at the
+neck seam) and takes the dominant skin bone under the piece as its socket. viola_right: 50 x 8 mm pearls on a 0.40 m strand dropped
+around the neck by position-based dynamics (rests on the neck base / collarbones; socket spine_04, weight 0.90), pearl drop earrings on
+the lobes (Face/head), thin padded headband 1.6 x 0.5 cm, 0.9 / 0.6 cm off the scalp for the groom (Face/head); violin_right gold
+bracelet watch and violin_left steel / leather watch on the left wrist (socket lowerarm_twist_01_l, weight 0.77-0.79).
+`mh.ps1 ue_acc.py -NoLock -Set "MH_PLAYER=<p>"` imports them (per-slot materials, clear-coat pearls), measures the socket-relative
+transform (`<work>/acc/<p>/acc_ue.json`) and attaches them in `SEQ_MH_<p>`; after that `ue_mh_scene.py` and `ue_studio.py` re-spawn
+and re-attach them by themselves (`mh_dress.spawn_acc`, `attach_acc_in_sequence`; `MH_ACC=0` turns them off). violin_left's suit is a
+herringbone tweed: `cloth_tweed_tex.py` textures + `"pattern": "tweed"` in `look/violin_left_cloth_look.json` (mean albedo (0.098,
+0.083, 0.070) from sheet02; round 1's (0.040, 0.028, 0.020) read black in the carriage).
 Port to the main project: `ue_port_deps.py` (all built players) + `port_main.py` + `dt.ps1 build` (MetaHuman step loops over the ported
 players) - prepared, not run yet.
 
