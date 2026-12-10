@@ -220,7 +220,7 @@ export class Performer {
       }
       const Tplay = carryT(this._vh.T);
       T = blendP >= 0.999 ? Tplay : blendHold(carryT(this._vrest), Tplay, blendP, this._fwd);
-      this._Tplay = Tplay;
+      this._Tplay = Tplay; this._Trest = carryT(this._vrest);
       this._legs = this._legs || {};
     }
     for (const sd of ['l', 'r']) {
@@ -288,7 +288,9 @@ export class Performer {
       // the bow in rest position: the forearm on the right thigh, the hand in its hold (bowRestFromHand); between rest and the
       // string an arc (blendHold) - it follows the posture blend, coming over the string as the instrument arrives
       if (!this._bowRest) {
-        this._bowRest = this.bowRestFromHand(B.u, B.level);
+        // round 8: from a fixed bow place (the brain's rest u, the lowest level), not from the bow state of whichever rest the engine
+        // meets first - that made the rest pose depend on where a bake started (windows vs the whole take: 60-128 deg at 26-29 s)
+        this._bowRest = process.env.BOW_REST_FIRST ? this.bowRestFromHand(B.u, B.level) : this.bowRestFromHand(0.74, 0);
       }
       this._kRest = smooth((blendP - 0.15) / 0.85);
       TbPlay = Tb;
@@ -364,6 +366,7 @@ export class Performer {
     const Sh = pose.p.get('upperarm_l');
     // elbow: out to the side (player's left), a little forward and down from the shoulder-wrist line
     // in thumb position the elbow lifts so the forearm comes across over the board
+    const lPoleFor = (L) => {
     const wtp = this.lh.tpw(L);
     let pole = v3.norm(v3.lerp([1.0, -0.25, -0.35], this.lh.style.tpPole, wtp));      // thumb position: elbow raised and forward
     if (!this.cello) {
@@ -375,6 +378,9 @@ export class Performer {
       const HP = this.lh.style.highPole;
       if (HP && L.pos > HP.from) { const k = smooth(clamp01((L.pos - HP.from) / (HP.to - HP.from))) * (1 - lo * (HP.loStr ?? 0.5)); pole = v3.norm(v3.lerp(pole, HP.dir, k)); }
     }
+    return pole;
+    };
+    const pole = lPoleFor(L);
     if (this.cloud && !this._bodyCloud) {
       // the instrument's BODY (ribs, plates, below the neck heel) without the fingerboard's overhang and the space under it: the
       // fingers and knuckles work right above the board (round 3's first version included it and pushed the violin hand off the
@@ -386,7 +392,7 @@ export class Performer {
         return true;
       });
     }
-    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud, rest: this.cello ? 0 : 1 - smooth(blendP) });
+    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleFor: lPoleFor, Tplay: this.cello ? T : this._Tplay, Trest: this.cello ? null : this._Trest, fwd: this._fwd, blendP, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud, rest: this.cello ? 0 : 1 - smooth(blendP) });
     Object.assign(locals, res.locals);
     const sol = res.sol;
     report.left = { pos: L.pos, hiW: this.lh._hiW || 0, knuckles: this.lh._knuck ? this.lh._knuck.map((q) => [+(q.h * 1000).toFixed(1), +(q.out * 1000).toFixed(1)]) : null, heel_mm:res.heel === null || res.heel === undefined ? null : +(res.heel * 1000).toFixed(1), short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat, cross: r.cross_mm, sepPen: r.sep_pen_mm, ovl: r.ovl_mm, cft: r.cft_mm, appr: r.appr_deg, apprT: r.appr_target, flat: r.flat, ntc: r.ntc_mm, yielded: r.yielded, inst: r.inst_mm })) };
@@ -420,7 +426,9 @@ export class Performer {
       report.lead_mm = { hand: +(v3.dist(H.p, Tb.p) * 1000).toFixed(1), wrist: +(v3.dist(Wl.p, Tb.p) * 1000).toFixed(1) };
     }
     const ctxR = { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleUse, poleWeight: poleWR,
-      phi0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.phi : null,
+      // round 8: in rest / the rise (TbPlay) the playing arm is solved without the previous frame's swivel: it is not shown there, and
+      // carrying it through the rest made the rise depend on where the bake started
+      phi0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 && !(TbPlay && !process.env.BOW_REST_PHI0) ? this._phiR.phi : null,
       dx0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.dx : null };
     let rr = this.bowHand.solveTable(TbPlay || Tb, B.u, B.level, ctxR, TbPlay ? { force: 0 } : mod);
     this._phiR = { t, phi: rr.sol.phi, dx: TbPlay ? null : this.bowHand.lastDx };

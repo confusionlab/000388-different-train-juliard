@@ -1710,6 +1710,103 @@ crossed 0, left pops 2; pizz_cello unchanged (stops 0.01 mm).
 High positions (round 6 had no such metric; the 7th-position window measured knuckles 0 mm up / 45-60 out, lifted and pressing PIP
 100-105 deg). Before / after QA strips (Blender, same frames of r9 and r10f): `T:\unreal\musician\motion\work\dev7\look\ba_{vr,vl,va,ce,tp,pz}.jpg`.
 
+### Round 8: a history-free left hand, the lab's LeftHand camera, the bow arm and rest without memory
+
+Work dir `T:\unreal\musician\motion\work\dev8` (`pair.sh` / `run.sh` / `rep.sh`: the same 2 s window from two starts, warm-up 1 s and
+3 s, per bone group; `wc.sh`: `fast/window_check.mjs` for all four players against a whole take; `scripts/grp.mjs`, `pf.mjs`, `popf.mjs`).
+
+**What made the hand path-dependent (measured).** Round 7 matched 0 of 66 two-second windows to the whole take within 1 deg (median
+worst 44-72 deg). Removing all temporal terms and giving the solve 40 iterations did not merge two starts, so it is not slow
+convergence: the joint solve has several near-equal minima (energy ~40 each) and the warm start keeps whichever one the take's history
+reached. A cold solve from the technique frame (round 7's "canonical" solve) does not help as it stands:
+* it was not history-free: the thumb's pull to the previous frame (weight 0.95 /rad, 12x its preferred posture) was not switched off in
+  it - that is why round 7 saw it "differ between runs for the same frame";
+* the technique frame is 20-40 deg (hand rotation) and up to 60 deg (elbow swivel) from the solutions, so the cold solve landed in a
+  different minimum every frame (energies 40 to 5500, 40-60 pop frames per 2 s).
+
+**The fix (`LeftHand.hfBuild`, `hfSeed`, `solveJoint`; style `hf`).**
+1. *Seed table, once per take* (like the bow grip table): the joint solve for synthetic states - all four fingers at their natural places
+   from position p on string s, pressed and lifted; on the cello also thumb position (the thumb walked in over slide 0.25 / 0.5 / 0.75);
+   on the violin / viola also the rest position along the posture blend (the instrument on its arc, `blendHold`) - over p = 0..18
+   semitones x every string, each cell warm-started from its neighbour (pressed and lifted cells from the same pressed cell), so the
+   table lies on one branch. Built in 12-25 s on the first frame; cached by `once_cache.mjs` (field `lh._hfTab`).
+2. *Every frame*: first a solve without any temporal term (`cit` 14 iterations) from the table's seed for the frame's state (bilinear in
+   position x string, each finger by its own `down`, cello thumb position by `tpw`, rest by the posture blend). This solution depends
+   only on the frame's state (bit-exact; two starts give identical values).
+3. These per-frame solutions still jump between neighbouring minima, so the frame's start and target is the mean of the last K = 12 of
+   them (triangular weights; still a function of the state history of the last 12 frames only). The frame solve (`it` 10) starts there,
+   is pulled to it (`pc` x the temporal weights; the thumb `pcT` 3) and keeps the temporal terms at half weight (`ts` 2) with the velocity
+   hinges (thumb hinge scale `thH` 0.2 deg; viola 0.5). The pull dominates, so the previous frame's influence decays within a few frames.
+4. Smaller leaks: the elbow swivel's "own choice" is taken at the technique frame (it was taken at the previous frame's pose).
+
+**Bow arm and rest.** With the left hand fixed the right arm was the next memory: (a) the arm solver's swivel has a pull to the previous
+frame's swivel (`4 ((phi - phi_prev) / 12 deg)^2`, ~45x its static terms): cello windows stayed 1-3 deg off for seconds. Now `centerW` 1
+for the bow arm (`BowHand.centerW`, env `BH_CW`): cello right arm within 0.03 deg. (b) The bow's rest pose was solved from the bow state of
+whichever rest the engine met first (a window met a later rest than the take: 60-128 deg at 26-29 s): now from a fixed bow place (u 0.74,
+level 0; `BOW_REST_FIRST=1` = old). (c) In rest the hidden playing-arm solve kept the previous swivel (the rise differed by 15-37 deg): it
+starts fresh there (`BOW_REST_PHI0=1` = old).
+
+**Tried and not kept** (windows, same 8 hard places): weights alone (temporal x 1/3 .. 1/10, posture / thumb / swivel pulls up to 2 /rad):
+10-77 deg apart; the canonical solution as the output (exact, 30-60 pops per 2 s); the mean without temporal terms (`hf.noT`: exact by
+construction, 14-15 of 15-17 windows within 0.5 deg, but the causal mean lags: finger drops and lifts come 3-5 frames late and count as
+pops, 89-184 per take); the mean gated by each finger's state (`hf.gate`: no lag but 37-41 pops in the cello barre / viola high
+positions); a firmer viola thumb place (800 /m: half the pops, thumb 5.5 mm into the built neck); a deeper heel-clearance search
+(`hf.heelR` 0.05: the cello barre wrist 35-41 deg - see open problems).
+
+**Acceptance (whole takes `T:\unreal\musician\motion\bake\musicians_r11\` vs 2 s windows every 4 s after a 1 s warm-up, all bones).**
+
+| player | windows within 1 deg (round 7) | median worst deg (round 7) | outliers (worst bone) |
+|---|---|---|---|
+| cello | 14 / 15 (0 / 15) | 0.32 (44) | 52 s 43 (hand_l, barred fifths) |
+| violin_right | 15 / 17 (0 / 17) | 0.16 (45) | 12 s 19 (pinky), 32 s 2.1 (hand_r) |
+| violin_left | 13 / 17 (0 / 17) | 0.33 (48) | 12 s 16, 40 s 18, 48 s 13 (lifted ring / pinky), 20 s 5 (bow fingers) |
+| viola_right | 10 / 17 (0 / 17) | 0.44 (72) | 8 s 35, 36 s 59 (hand / pinky), 40-48 s 26-37 (thumb, high positions) |
+
+52 of 66 windows within 1 deg (round 7: 0). Every window converges onto the take, most within the first frames; the outliers are the
+places where the temporal terms still pick a branch (lifted fingers in high positions, the viola thumb, the cello barre).
+
+**Results (`musicians_r11`, LATEST.txt; same takes; engine source copy in `engine_src\`).** Round 7 (`musicians_r10f`) in brackets.
+
+| metric | violin_right | violin_left | viola_right | cello |
+|---|---|---|---|---|
+| stop error, sounding: mean / p95 / max (mm) | 0.05 / 0.22 / 1.6 (0.04 / 0.11 / 6.6) | 0.06 / 0.20 / 1.9 (0.04 / 0.12 / 1.3) | 0.07 / 0.34 / 3.2 (0.07 / 0.41 / 2.6) | 0.05 / 0.16 / 3.5 (0.04 / 0.15 / 1.9) |
+| frames crossed on the real skin | 1 lifted (0) | 1 lifted (0) | 0 (0) | 0 (0) |
+| left-hand pop frames | 8 (5) | 8 (4) | 27 (9) | 42 (22; 35 thumb_01 in / out of thumb position) |
+| left wrist flexion mean (deg) | 11.6 (12.5) | 13.7 (13.0) | 15.8 (14.2) | 9.4 (7.1) |
+| high positions: knuckles above board / beyond edge (mm) | 28.6 / 46.2 (30.5 / 46.9) | 28.9 / 41.8 (25.8 / 48.6) | 6.6 / 45.9 (7.8 / 47.8) | - |
+| high positions: PIP lifted / pressing (deg) | 69 / 90 (72 / 79) | 76 / 91 (67 / 82) | 60 / 85 (63 / 81) | - |
+| thumb to the built instrument from 5th position, mean (mm) | -2.3 (-1.2) | -2.1 (-1.6) | -3.5 (-2.8) | - |
+| ms per frame (bake_par, 6 takes in parallel) | 68 (48) | 71 (49) | 67 (50) | 146 (81) |
+
+The violin_right 6.5 mm transient at 41.97 s is gone (max 1.6 mm). Pizz takes: pizz_violin crossed 0, pops 0; pizz_cello stops 0.00 mm.
+Before / after QA strips (Blender, r10f vs r11, same frames): `T:\unreal\musician\motion\work\dev8\look\ba_{vr,ce,va}.jpg`.
+
+**Lab LeftHand camera (`hl_cams.py`, `handslab.json`).** The camera aimed at a point 55 % of the way from the hand to the stops at a
+fixed 33 cm with a 60 mm lens (frame height ~11 cm), so the raised high-position hand with its lifted index left the frame (m10). New
+target `hand_l_frame`: the box around the wrist, the base knuckles, every fingertip (extrapolated 2.2 cm from the end joint; the thumb
+2.5 cm) and the active stops; `fit` (1.0) sets the boom length per frame so the box's half-diagonal fits the frame height (vertical
+field from the focal length and the 20.25 mm filmback), never shorter than the configured offset, damped like the target. 7th position
+(violin_right 255-315): boom x1.97 (p50). Lab m11a / m11 (lab project, review, 960x540): the whole hand with the lifted fingers in frame;
+strips `look\ue_ba_<player>_LeftHand.jpg` (m10 vs m11a).
+
+### Open problems (after round 8)
+
+* History: 14 of 66 windows still differ by 2-59 deg (above). The fully history-free variant (`hf.noT`) is exact but its causal mean lags
+  the drops; a centred mean (canonical solutions of the next ~6 frames, which needs the performer to evaluate frames ahead) would remove
+  both the lag and the remaining memory.
+* Cello barred fifths (48-53 s): the wrist is bent back again (window flexion 25-29 deg, round 7 ~2-7) - the table's seed there has no
+  barre, and the round-7 "straight wrist" may have relied on the heel-clearance term being blind: `heelClear` drops heel points more than
+  30 mm inside the body (`nearest(q, 0.03)` -> null), so a heel deep in the upper bout counted as clear. With a 50 mm search the heel is
+  respected and the wrist bends 35-41 deg. Needs a real look at the barre hold (hand over the board, heel clear) and a barre cell in the table.
+* Pops: cello 42 (round 7 22; the thumb into / out of thumb position - still needs a planned multi-frame thumb path), viola 27 (9; the
+  thumb in high positions), violins 8 (4-5). One crossed lifted-finger frame in each violin take (round 7: 0).
+* Stop p95 0.20-0.22 mm on the violins (0.11-0.12): the frame solve starts from the mean, not from the previous frame's exact contact.
+* 7th position: ring / pinky still curl low when free (lifted PIP 69-76 deg; pressing fingers now curl more, 90 deg); knuckles 42-46 mm
+  beyond the edge. Not worked on this round.
+* Viola thumb 3.5 mm into the built neck from 5th position (round 7 2.8); viola knuckles only 7 mm above the board in high positions.
+* Cost: 1.4-1.8x per frame (the per-frame canonical solve); the seed table adds 12-25 s per take on the first run after an engine edit.
+* Time chunks (`bake_par --chunk`) should now mostly converge at the seams; not tried this round.
+
 ### Open problems (after round 7)
 
 * **The left hand is path-dependent** (several near-equal solutions, above): windows do not reproduce whole takes; a change early in a
@@ -1947,6 +2044,8 @@ window bake instead. Measured for a 2 s violin_right window (frames 255-315, 7th
 | review: Blender QA, 2 views | 43 s (same tool, 4 processes) | 43 s; each Blender process spends ~15 s importing the body, so under load (other agents' Blender jobs) it took 58-90 s |
 | review: Unreal | lab round in the MH project: queue for the MH slot (15 min for m8), build 49 s, render 6.5 min at 1280x720 / 8 temporal samples, 3 cameras | `--ue`: 59 s total in the lab project (build 24 s, render 31 s at 960x540 / 1 sample, 2 cameras), no MH queue |
 | fix -> visible result | ~2.3 min (Blender) / 8-25 min (Unreal, with the MH queue) | 48 s (Blender) / 63 s (Unreal) |
+
+Update (motion round 8): the left hand is now history-free up to a short memory - 52 of 66 windows match the whole take within 1 deg after a 1 s warm-up (round 7: 0); see "Round 8" under Motion. The paragraph below describes rounds 6 / 7.
 
 Important: **a window is not a frame-exact replica of the whole-take bake.** The left-hand solve is regularised towards the previous frame,
 and the directions its targets do not pin down keep whatever the history gave them. Above all that is the thumb, then the hand frame along the board

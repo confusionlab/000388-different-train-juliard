@@ -74,7 +74,8 @@ async function engineClasses(repo) {
 // fields set lazily on the first frame (performer.js frame(): `if (!this._hold)`, `this._tipSign ?? ...`, `if (!this.bowHand.table)`)
 const FIELDS = ['_hold', '_legs', '_vh', '_vrest', '_fwd', '_tipSign'];
 const BOW_FIELDS = ['ref', 'table'];
-const BOW_AFTER_TABLE = ['lastDx', 'proxW'];        // the bow hand's scratch state as buildTable leaves it (frame 0 starts from it)
+const BOW_AFTER_TABLE = ['lastDx', 'proxW'];
+const LH_FIELDS = ['_hfTab'];                 // the left hand's seed table (lefthand.js hfBuild, motion round 8)        // the bow hand's scratch state as buildTable leaves it (frame 0 starts from it)
 
 export async function attach(P, { repo, argv, files, dir = 'T:/unreal/musician/speed/cache', key: ownKey = null }) {
   // ownKey: a caller that knows exactly what its once-per-take solves depend on (the fingering studio) passes its own key
@@ -90,6 +91,7 @@ export async function attach(P, { repo, argv, files, dir = 'T:/unreal/musician/s
       }
       for (const f of FIELDS) if (f in snap.P) P[f] = snap.P[f];
       for (const f of [...BOW_FIELDS, ...BOW_AFTER_TABLE]) if (f in snap.bow) P.bowHand[f] = snap.bow[f];
+      for (const f of LH_FIELDS) if (snap.lh && f in snap.lh) P.lh[f] = snap.lh[f];
       if (P.cello && !P.holdStatic) delete P._hold;       // a per-frame cello hold is never cached
       st.hit = true;
     } catch (e) { console.warn(`once cache: unreadable ${file} (${e.message}); solving`); }
@@ -103,7 +105,8 @@ export async function attach(P, { repo, argv, files, dir = 'T:/unreal/musician/s
   // after the first frame: store what it computed (only on a miss; written atomically)
   st.save = () => {
     if (st.hit || st.saved) return;
-    const snap = { P: {}, bow: {} };
+    const snap = { P: {}, bow: {}, lh: {} };
+    for (const f of LH_FIELDS) if (P.lh?.[f]) snap.lh[f] = P.lh[f];
     for (const f of FIELDS) if (P[f] !== undefined && P[f] !== null) snap.P[f] = P[f];
     if (P.cello && !P.holdStatic) delete snap.P._hold;
     for (const f of BOW_FIELDS) if (P.bowHand[f] !== undefined) snap.bow[f] = P.bowHand[f];

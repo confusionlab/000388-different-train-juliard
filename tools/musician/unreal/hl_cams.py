@@ -185,7 +185,9 @@ CAPSULES = [("head", "head", 11.0, (0, 0, 9)), ("neck_01", "head", 6.0, None), (
 BONES = sorted({"pelvis", "head", "neck_01", "spine_03", "spine_05", "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r",
                 "lowerarm_l", "lowerarm_r", "hand_l", "hand_r", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r",
                 "index_03_l", "middle_03_l", "ring_03_l", "pinky_03_l", "thumb_03_l", "middle_01_l", "index_01_l",
-                "index_02_r", "middle_02_r", "thumb_03_r", "index_03_r"})
+                "index_02_r", "middle_02_r", "thumb_03_r", "index_03_r",
+                # motion round 8: the whole left hand for the LeftHand camera's framing (hand_l_frame)
+                "index_02_l", "middle_02_l", "ring_02_l", "pinky_02_l", "thumb_02_l", "ring_01_l", "pinky_01_l"})
 RIBS = {"cello": 0.12, "violin": 0.032, "viola": 0.038}
 
 
@@ -400,6 +402,28 @@ class CamRig:
                     tips = mean([bones[f]["index_03_l"], bones[f]["middle_03_l"], bones[f]["ring_03_l"], bones[f]["pinky_03_l"]])
                 out.append(lerp(hand, tips, 0.55))
             return out
+        if kind == "hand_l_frame":
+            # motion round 8 (lab m10: the raised high-position hand left the LeftHand frame, its lifted index above the top edge): the
+            # whole hand - wrist, base knuckles, every fingertip (extrapolated from the end joint along the middle phalanx, 2.2 cm; the
+            # thumb's 2.5 cm) and the active stops - as a box; the target is the box centre, its half-diagonal the extent (self.extent,
+            # used by "fit" to set the boom length)
+            stp = B.stop_track() if B.motion else None
+            out, ext = [], []
+            for f in fr:
+                b = bones[f]
+                pts = [b["hand_l"], b["index_01_l"], b["pinky_01_l"]]
+                for n in ("index", "middle", "ring", "pinky", "thumb"):
+                    p3, p2 = b[n + "_03_l"], b[n + "_02_l"]
+                    pts.append(add(p3, mul(unit(sub(p3, p2)), 2.5 if n == "thumb" else 2.2)))
+                if stp and stp["stops"][f]:
+                    pts += [s["p"] for s in stp["stops"][f]]
+                lo = [min(q[i] for q in pts) for i in range(3)]
+                hi = [max(q[i] for q in pts) for i in range(3)]
+                out.append(tuple(0.5 * (l + h) for l, h in zip(lo, hi)))
+                ext.append(0.5 * norm(sub(hi, lo)))
+            self.extent = getattr(self, "extent", {})
+            self.extent[kind] = ext
+            return out
         if kind == "board_stops":
             # Fingerboard camera's look-at: the string centre line at the stops' mean IF y (held while all fingers are up)
             stp = B.stop_track()
@@ -539,8 +563,19 @@ class CamRig:
             _, o, dev, vis = best
             rep.update({"offset": [round(v, 1) for v in o], "offset_deviation_deg": dev, "visible_share": round(vis, 3)})
             pos, shortened = [], 0
-            for f, t_ in zip(fr, tg_s):
+            # motion round 8: "fit" = the boom length per frame so the target's extent (hand_l_frame) fills the frame's height with this
+            # margin (vertical field from the focal length and the 20.25 mm filmback height hl_build.py sets), never shorter than the
+            # configured offset; damped like the target
+            fit = None
+            if cs.get("fit") and getattr(self, "extent", {}).get(cs["target"]):
+                vhalf = math.atan(0.5 * float(cs.get("sensor_h", 20.25)) / float(cs.get("focal", 50)))
+                ext = damp1(self.extent[cs["target"]], follow, self.fps)
+                fit = [max(1.0, float(cs["fit"]) * e / math.tan(vhalf) / norm(o)) for e in ext]
+                rep["fit_scale_p50_max"] = [round(sorted(fit)[len(fit) // 2], 2), round(max(fit), 2)]
+            for i_, (f, t_) in enumerate(zip(fr, tg_s)):
                 v = self.offset_vec(cs, f, o)
+                if fit:
+                    v = mul(v, fit[i_])
                 p = add(t_, v)
                 if not self.clear_pos(p, f, 2.0):
                     for s in (0.9, 0.8, 0.7, 0.6, 0.5, 0.4):

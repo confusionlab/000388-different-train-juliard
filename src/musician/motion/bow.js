@@ -433,7 +433,7 @@ export class BowHand {
       }
       return { a, hb, Rh, W };
     };
-    const armOpts = (coarse) => ({ ...this.armSd, poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0, coarse });
+    const armOpts = (coarse) => ({ ...this.armSd, poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0, centerW: +(process.env.BH_CW ?? this.centerW ?? 1), coarse });
     // round 4: a small per-frame refinement of the hand within the hold (6 DOF, regularised 5 mm / 10 deg to the table and
     // 1 mm / 1.5 deg to the previous frame). The table is solved on the body at the first frame; near full extension (the tip,
     // the far string) a few cm of trunk sway changed the wrist by 40-60 deg (cello on body E: dev -61, short 23 mm). Now the
@@ -446,6 +446,8 @@ export class BowHand {
     const toX = (d) => { const rv = d.slice(3, 6), Rr = rotv(rv), kc = v3.sub(K0, piv); const sh = v3.sub(m3.mulv(Rr, kc), kc); return [d[0] + sh[0], d[1] + sh[1], d[2] + sh[2], ...rv]; };
     if (this.refine !== false && !process.env.NOREFINE) {
       const prevDx = ctx.dx0 || null;
+      // round 8: centerW (the swivel's pull to the previous frame, arm.js) 4 -> 1: at 4 the bow arm kept its history (cello windows 1-3 deg off the take)
+    const PSC = +(process.env.BH_PREV ?? this.prevScale ?? 1), RIT = +(process.env.BH_RIT ?? this.refineIt ?? 3);
       if (prevDx) dx = prevDx.slice();
       const res = (d) => {
         const dd = toX(d), pl = place(xT.map((v, i) => v + dd[i]));
@@ -468,11 +470,12 @@ export class BowHand {
           r.push(mn * 1000 / 3);
         }
         for (let i = 0; i < 6; i++) r.push(d[i] / (i < 3 ? 0.005 : 10 * DEG));
-        if (prevDx) for (let i = 0; i < 6; i++) r.push((d[i] - prevDx[i]) / (i < 3 ? 0.001 : 1.5 * DEG));
+        // round 8: prevScale (style / BH_PREV) softens the pull to the previous frame's give so the hand forgets its history in ~1 s
+        if (prevDx) for (let i = 0; i < 6; i++) r.push((d[i] - prevDx[i]) / ((i < 3 ? 0.001 : 1.5 * DEG) * PSC));
         return r;
       };
       let cur = res(dx), e = cur.reduce((q, v) => q + v * v, 0);
-      for (let it = 0; it < 3; it++) {
+      for (let it = 0; it < RIT; it++) {
         const J = [];
         for (let j = 0; j < 6; j++) { const h = j < 3 ? 0.0004 : 0.006; const d2 = dx.slice(); d2[j] += h; J.push(res(d2).map((v, i) => (v - cur[i]) / h)); }
         const A2 = J.map((a2) => J.map((b2) => a2.reduce((q, v, i) => q + v * b2[i], 0)));
