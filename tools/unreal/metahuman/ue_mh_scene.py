@@ -48,6 +48,9 @@ try:
     for l in (label, label + "_hatmesh"):
         if l in actors:
             EAS.destroy_actor(actors[l])
+    for l, x in actors.items():
+        if l.startswith(label + "_acc_"):
+            EAS.destroy_actor(x)
     skin, hat = os.environ.get("MH_SKIN", "mh"), os.environ.get("MH_HAT", "1") == "1"
     mh, hat_actor = mh_dress.spawn(skin, old.get_actor_location(), old.get_actor_rotation(), hat=hat, label=label)
     mh.set_folder_path("Players")
@@ -55,6 +58,9 @@ try:
         hat_actor.set_folder_path("Players")
     rig = ride_coach(mh, EAS)                # round 4: train motion - the MetaHuman rides CoachRig like the other players (the hat follows
     ride_coach(hat_actor, EAS)               # her head through the sequence's attach track; garments: mh_cloth.spawn_actors)
+    for x in EAS.get_all_level_actors():      # round 2 accessories (mh_dress.spawn_acc): follow their bones through attach tracks
+        if x.get_actor_label().startswith(label + "_acc_"):
+            x.set_folder_path("Players"); ride_coach(x, EAS)
     log("train motion:", "riding CoachRig" if rig else "no CoachRig in this level")
     comps = {c.get_name(): c for c in mh.get_components_by_class(unreal.SceneComponent)}
     body, face = comps["Body"], comps["Face"]
@@ -96,6 +102,7 @@ try:
     if hat:                                       # the hat follows the head (attach track to Face / 'head')
         hat_actor = next(a for a in EAS.get_all_level_actors() if a.get_actor_label() == label + "_hatmesh")
         mh_dress.attach_hat_in_sequence(seq, ab, hat_actor, n)
+    mh_dress.attach_acc_in_sequence(seq, ab, label, n)       # necklace / earrings / headband / watch (ue_acc.py), if any
     anim = unreal.load_asset(f"{ROOT}/{PV}/anim/A_{PV}_body")
     tr = bb.add_track(unreal.MovieSceneSkeletalAnimationTrack)
     sec = tr.add_section(); sec.set_range(0, n)

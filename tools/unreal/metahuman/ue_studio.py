@@ -79,6 +79,7 @@ try:
         cams = []
         if hm:
             hats.append((mh.get_actor_label(), hm.get_actor_label()))
+        accs.append(mh.get_actor_label())
         for yv in yaws:
             t = math.radians(yv)
             loc = V(c.x - math.sin(t) * dist, c.y + math.cos(t) * dist, c.z)
@@ -92,6 +93,7 @@ try:
         return cams
     cams = []
     hats = []
+    accs = []
     for k, skin in enumerate(skins):
         cams += build_set(skin, 5000.0 * k)
     sky = EAS.spawn_actor_from_class(unreal.SkyLight, V(0, 0, 300)); sky.set_actor_label("Sky")
@@ -128,6 +130,10 @@ try:
     for ml, hl in hats:                                     # the posed head (the -game render runs the body's anim BP): attach the hat
         mb = seq.add_possessable(lab[ml])
         mh_dress.attach_hat_in_sequence(seq, mb, lab[hl], len(cams))
+    for ml in accs:                                         # round 2 accessories follow their bones the same way (ue_acc.py)
+        if any(l.startswith(ml + "_acc_") for l in lab):
+            mb = next((b for b in seq.get_possessables() if str(b.get_display_name()) == ml), None) or seq.add_possessable(lab[ml])
+            mh_dress.attach_acc_in_sequence(seq, mb, ml, len(cams))
     EAL.save_asset(SEQ)
     out = f"{WORK}/renders/studio/{quality}" + ("_" + os.environ["MH_TAG"] if os.environ.get("MH_TAG") else "")
     q = mh_render.write_queue([{"name": "studio", "sequence": SEQ, "map": MAP, "out": out, "frames": (0, len(cams))}], quality, res,

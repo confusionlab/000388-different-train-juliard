@@ -53,6 +53,29 @@ def import_textures():
     return out
 
 
+def import_tweed():
+    """violin_left's herringbone tweed (cloth_tweed_tex.py): colour multiplier (linear), normal (OpenGL -> flip green), roughness"""
+    out = {}
+    for name, kind in (("tweed_color", "color"), ("tweed_normal", "normal"), ("tweed_roughness", "gray")):
+        path = f"{DST}/tex/T_{name}"
+        t = unreal.AssetImportTask()
+        t.filename = f"{TEX}/{name}.png"; t.destination_path = f"{DST}/tex"; t.destination_name = f"T_{name}"
+        t.automated = True; t.replace_existing = True; t.save = False
+        TOOLS.import_asset_tasks([t])
+        tx = unreal.load_asset(path)
+        tx.set_editor_property("srgb", False)
+        if kind == "normal":
+            tx.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+            tx.set_editor_property("flip_green_channel", True)
+        elif kind == "gray":
+            tx.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_GRAYSCALE)
+        else:
+            tx.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
+        EAL.save_asset(path)
+        out[name] = tx
+    return out
+
+
 def import_cache(group, conv):
     path = f"{DST}/GC_{PV}_{group}"
     f = f"{ABC}/{PV}_{group}.abc"
@@ -150,7 +173,7 @@ def _ndotv(m, x, y):
     return a
 
 
-def fabric_material(name, tex_n, tex_r, cloth=False):
+def fabric_material(name, tex_n, tex_r, cloth=False, tex_c=None):
     """opaque woven black fabric, same recipe as the other players' clothes (ue_materials.py M_Player): DefaultLit, near-black base +
     a grazing-angle fuzz term (Fresnel) in the base colour, rough (>= 0.5) with a tiled weave / jacquard normal and roughness map."""
     m, path = _new_material(name)
@@ -178,6 +201,16 @@ def fabric_material(name, tex_n, tex_r, cloth=False):
     f2 = _expr(m, unreal.MaterialExpressionMultiply, -400, -400)
     MEL.connect_material_expressions(f1, "", f2, "A"); MEL.connect_material_expressions(fa, "", f2, "B")
     bc = _vp(m, "BaseColor", (0.014, 0.014, 0.015, 1), -500, -200)
+    if tex_c is not None:                          # woven colour (tweed): BaseColor * 2 * texture (texture mean 0.5 = the BaseColor)
+        ct = _expr(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, -200, parameter_name="ColorTex", texture=tex_c)
+        ct.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        MEL.connect_material_expressions(uv, "", ct, "UVs")
+        two = _expr(m, unreal.MaterialExpressionConstant, -800, -100, r=2.0)
+        c2 = _expr(m, unreal.MaterialExpressionMultiply, -700, -200)
+        MEL.connect_material_expressions(ct, "RGB", c2, "A"); MEL.connect_material_expressions(two, "", c2, "B")
+        cmul = _expr(m, unreal.MaterialExpressionMultiply, -400, -200)
+        MEL.connect_material_expressions(bc, "", cmul, "A"); MEL.connect_material_expressions(c2, "", cmul, "B")
+        bc = cmul
     ad = _expr(m, unreal.MaterialExpressionAdd, -300, -250)
     MEL.connect_material_expressions(bc, "", ad, "A"); MEL.connect_material_expressions(f2, "", ad, "B")
     MEL.connect_material_property(ad, "", unreal.MaterialProperty.MP_BASE_COLOR)
@@ -284,18 +317,22 @@ def build_materials(look):
     out["MI_cloth_crepe"] = mi("MI_cloth_crepe", M_fab, L["crepe"]["s"], L["crepe"]["v"])
     out["MI_cloth_crepe_placket"] = mi("MI_cloth_crepe_placket", M_fab, {**L["crepe"]["s"], "NormalStrength": 0.6}, L["crepe"]["v"])
     sv = dict(L["suiting"]["s"]); vv = dict(L["suiting"]["v"])
-    i = mi("MI_cloth_suiting", M_fab, sv, vv); out["MI_cloth_suiting"] = i
-    MEL.set_material_instance_texture_parameter_value(i, "Normal", tx["suiting_normal"]); MEL.set_material_instance_texture_parameter_value(i, "Roughness", tx["suiting_roughness"])
+    # "pattern": "tweed" (violin_left): a parent with the woven colour texture, tweed normal / roughness (cloth_tweed_tex.py)
+    tw = import_tweed() if any(L.get(k, {}).get("pattern") == "tweed" for k in ("suiting", "tie")) else None
+    M_tw = fabric_material("M_cloth_tweed", tw["tweed_normal"], tw["tweed_roughness"], tex_c=tw["tweed_color"]) if tw else None
+    sp, sn, sr = (M_tw, tw["tweed_normal"], tw["tweed_roughness"]) if tw and L["suiting"].get("pattern") == "tweed" else (M_fab, tx["suiting_normal"], tx["suiting_roughness"])
+    i = mi("MI_cloth_suiting", sp, sv, vv); out["MI_cloth_suiting"] = i
+    MEL.set_material_instance_texture_parameter_value(i, "Normal", sn); MEL.set_material_instance_texture_parameter_value(i, "Roughness", sr)
     EAL.save_asset(i.get_path_name())
-    j = mi("MI_cloth_suiting_band", M_fab, {**sv, "NormalStrength": 0.8}, vv); out["MI_cloth_suiting_band"] = j
-    MEL.set_material_instance_texture_parameter_value(j, "Normal", tx["suiting_normal"]); MEL.set_material_instance_texture_parameter_value(j, "Roughness", tx["suiting_roughness"])
+    j = mi("MI_cloth_suiting_band", sp, {**sv, "NormalStrength": 0.8}, vv); out["MI_cloth_suiting_band"] = j
+    MEL.set_material_instance_texture_parameter_value(j, "Normal", sn); MEL.set_material_instance_texture_parameter_value(j, "Roughness", sr)
     EAL.save_asset(j.get_path_name())
     if "tulle" in L: out["MI_cloth_tulle"] = mi("MI_cloth_tulle", M_sheer, L["tulle"]["s"], L["tulle"]["v"])
     if "tights" in L: out["MI_cloth_tights"] = mi("MI_cloth_tights", M_tights, L["tights"]["s"], L["tights"]["v"])
     out["MI_cloth_sock"] = mi("MI_cloth_sock", M_fab, L["crepe"]["s"], L["crepe"]["v"])     # socks: black (the crepe recipe), whatever the shirt
     for key in ("shirt", "tie"):                   # suits: shirt / tie fabrics (crepe recipe, own colour), default = the crepe
         src = L.get(key, L["crepe"])
-        out["MI_cloth_" + key] = mi("MI_cloth_" + key, M_fab, src["s"], src["v"])
+        out["MI_cloth_" + key] = mi("MI_cloth_" + key, M_tw if (M_tw and src.get("pattern") == "tweed") else M_fab, src["s"], src["v"])
     out["MI_cloth_button"] = mi("MI_cloth_button", M_button)
     out["MI_cloth_leather"] = mi("MI_cloth_leather", M_leather, L["leather"]["s"])
     return out

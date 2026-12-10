@@ -75,8 +75,78 @@ def spawn(skin="mh", loc=unreal.Vector(0, 0, 0), rot=unreal.Rotator(0, 0, 0), ha
         h = EAS.spawn_actor_from_object(unreal.load_asset(DRESS["hat"].split(".")[0]), loc, rot)
         h.set_actor_label(a.get_actor_label() + "_hatmesh")
         h.static_mesh_component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
-    log("spawned", a.get_actor_label(), p, "hat", hat)
+    acc = spawn_acc(a, loc, rot)
+    log("spawned", a.get_actor_label(), p, "hat", hat, "accessories", [x.get_actor_label() for x in acc])
     return a, h
+
+
+# ---- round 2 accessories (several rigid meshes per player, each on its own bone; bl_accessory.py -> ue_acc.py) ----
+ACC_UE = f"{WORK}/acc/{PV}/acc_ue.json"          # {"items": [{name, mesh, comp, socket, loc, rot}]} written by ue_acc.py; MH_ACC=0 disables
+
+
+def acc_items():
+    if os.environ.get("MH_ACC", "1") == "0" or not os.path.exists(ACC_UE):
+        return []
+    return json.load(open(ACC_UE)).get("items", [])
+
+
+def spawn_acc(actor, loc=None, rot=None):
+    """accessory actors <label>_acc_<name> at the character's transform (their meshes are in its reference-pose component space;
+    animated shots attach them in the sequence: attach_acc_in_sequence). Old ones with the same labels are removed first."""
+    lab = actor.get_actor_label()
+    for x in EAS.get_all_level_actors():
+        if x.get_actor_label().startswith(lab + "_acc_"):
+            EAS.destroy_actor(x)
+    loc = loc if loc is not None else actor.get_actor_location()
+    rot = rot if rot is not None else actor.get_actor_rotation()
+    out = []
+    for it in acc_items():
+        m = unreal.load_asset(it["mesh"].split(".")[0])
+        if m is None:
+            log("accessory mesh missing", it["mesh"]); continue
+        h = EAS.spawn_actor_from_object(m, loc, rot)
+        h.set_actor_label(f"{lab}_acc_{it['name']}")
+        c = h.static_mesh_component
+        c.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
+        c.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        c.set_editor_property("bounds_scale", 2.0)
+        out.append(h)
+    return out
+
+
+def _attach_track(seq, actor_binding, actor, n, comp, socket, loc, rot):
+    hb = seq.add_possessable(actor)
+    at = hb.add_track(unreal.MovieScene3DAttachTrack)
+    asec = at.add_section(); asec.set_range(0, n)
+    asec.set_constraint_binding_id(seq.get_binding_id(actor_binding))
+    for k, v in (("attach_socket_name", socket), ("attach_component_name", comp)):
+        asec.set_editor_property(k, v)
+    tt = hb.add_track(unreal.MovieScene3DTransformTrack)
+    tsec = tt.add_section(); tsec.set_range(0, n)
+    for ch, v in zip(tsec.get_all_channels(), [loc[0], loc[1], loc[2], rot[0], rot[1], rot[2], 1.0, 1.0, 1.0]):
+        ch.set_default(float(v))
+    return hb
+
+
+def attach_acc_in_sequence(seq, actor_binding, mh_label, n):
+    """every <mh_label>_acc_<name> actor in the level follows its bone: attach track (component / socket from acc_ue.json) + the
+    socket-relative transform (inverse of the bone's reference transform), frames 0..n. Removes earlier bindings of those actors."""
+    items = {it["name"]: it for it in acc_items()}
+    for b in list(seq.get_possessables()):
+        if str(b.get_display_name()).startswith(mh_label + "_acc_"):
+            b.remove()
+    done = []
+    for x in EAS.get_all_level_actors():
+        lab = x.get_actor_label()
+        if not lab.startswith(mh_label + "_acc_"):
+            continue
+        it = items.get(lab[len(mh_label) + 5:])
+        if it is None:
+            continue
+        _attach_track(seq, actor_binding, x, n, it["comp"], it["socket"], it["loc"], it["rot"])
+        done.append((lab, it["comp"], it["socket"]))
+    log("accessory attach tracks", done)
+    return done
 
 
 def attach_hat_in_sequence(seq, actor_binding, hat_actor, n):
