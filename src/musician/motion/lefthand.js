@@ -15,6 +15,7 @@
 import { v3, m3, DEG, clamp, lerp, smooth } from './math.js';
 import { Chain, solveLin, coherentStep } from './chain.js';
 
+const HEEL_CLEAR = 0.008;       // m: heel of the hand / palm / wrist to the instrument's body (a small air gap: the hand does not rest on the rib)
 export const CELLO_LH = {
   semis: [0, 1, 2, 3],          // fingers 1..4 above finger 1's place (no extension)
   ka0: 0.048, kaSlope: 0.30,    // knuckle centre beyond the played string towards the treble side: ka0 + kaSlope * (distance from the treble string)
@@ -71,6 +72,33 @@ export class LeftHand {
     this.Br = m3.frameXY(ax, kl);                       // rest basis: x = hand axis, y = knuckle line
     this.wristFromK = m3.tmulv(this.hand.R, v3.sub(this.hand.p, this.Kr));   // in the hand frame
     this.prev = null;
+    // the heel of the hand, the palm and the wrist on the real skin (round 3): vertices carried >= 70 % by the hand / metacarpals
+    // (hand frame) or by the forearm and its twist bones (forearm frame); thinned. Kept clear of the instrument's body (the heel of
+    // the hand lay on the cello's upper bout in 4th position).
+    const h = rig.hands[sd], idx = (n) => rig.index.get(n);
+    const HS = new Set([idx(`hand_${sd}`), ...['index', 'middle', 'ring', 'pinky'].map((f) => idx(`${f}_metacarpal_${sd}`))].filter((v) => v !== undefined));
+    const FS = new Set([`lowerarm_${sd}`, `lowerarm_twist_01_${sd}`, `lowerarm_twist_02_${sd}`].map(idx).filter((v) => v !== undefined));
+    const la = rig.bone(`lowerarm_${sd}`);
+    this.heelPts = { hand: [], fore: [] };
+    for (let i = 0; i < h.n; i += 4) {
+      let wh = 0, wf = 0;
+      for (let j = 0; j < 4; j++) { const bi = h.B[i * 4 + j]; if (HS.has(bi)) wh += h.W[i * 4 + j]; if (FS.has(bi)) wf += h.W[i * 4 + j]; }
+      const V = [h.V[i * 3], h.V[i * 3 + 1], h.V[i * 3 + 2]];
+      if (wh >= 0.7) this.heelPts.hand.push(m3.tmulv(this.hand.R, v3.sub(V, this.hand.p)));
+      else if (wf >= 0.7) this.heelPts.fore.push(m3.tmulv(la.R, v3.sub(V, la.p)));
+    }
+  }
+  // smallest clearance (m, soft) of the heel / palm / wrist skin to the instrument's body (IF points below the neck)
+  heelClear(T, handW, sol, cloud) {
+    if (!cloud) return null;
+    const ds = [];
+    const add = (w) => { const q = m3.tmulv(T.R, v3.sub(w, T.p)); const r = cloud.nearest(q, 0.03); if (r) ds.push(r.d); };
+    for (const q of this.heelPts.hand) add(v3.add(handW.p, m3.mulv(handW.R, q)));
+    for (const q of this.heelPts.fore) add(v3.add(sol.E, m3.mulv(sol.Rl, q)));
+    if (!ds.length) return 0.03;
+    if (process.env.HEELDBG) { const nh = this.heelPts.hand.length; const mh = Math.min(...ds.slice(0, nh)), mf = Math.min(...ds.slice(nh)); this._heelDbg = [+(mh * 1000).toFixed(1), +(mf * 1000).toFixed(1)]; }
+    const mn = Math.min(...ds); let a = 0; for (const d of ds) a += Math.exp(-(d - mn) / 0.002);
+    return mn - 0.002 * Math.log(a);
   }
 
   // thumb position weight (cello): 0 thumb behind the neck .. 1 thumb across the strings
@@ -227,6 +255,7 @@ export class LeftHand {
       }
       const w = sol.wrist;
       r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      if (ctx.bodyCloud) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); r.push(hc < HEEL_CLEAR ? (HEEL_CLEAR - hc) / (+process.env.HEELW || 0.0005) : 0); }
       // stay near the technique frame, and near the previous frame's solution (temporal coherence: no jitter)
       r.push(...x.slice(0, 3).map((v) => v / regK), ...x.slice(3, 6).map((v) => v / regR));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
@@ -259,7 +288,8 @@ export class LeftHand {
     this.prevX = x;
     const fin = evalX(x, 30, true);
     const locals = { ...ctx.arm.locals(ctx.Rclav, fin.sol, fin.hp.Rh), ...fin.fin.locals };
-    return { locals, report: fin.fin.report, sol: fin.sol, base, x };
+    const heel = ctx.bodyCloud ? this.heelClear(T, { R: fin.hp.Rh, p: fin.sol.W }, fin.sol, ctx.bodyCloud) : null;
+    return { locals, report: fin.fin.report, sol: fin.sol, base, x, heel };
   }
 
   thumbTarget(L, T) {
@@ -303,6 +333,21 @@ export class LeftHand {
       }
       return worst;
     };
+    // thumb position: the base of the thumb (metacarpal / proximal phalanx skin) must not hook down beside the board's treble
+    // edge (round 2: up to 15 mm below the board top there): skin within 30 mm outside the edge stays above the edge's height
+    const edgeHook = (fk, ch) => {
+      let worst = 0;
+      for (let j = 0; j < 2; j++) for (const q0 of ch.samples[j]) {
+        const q = m3.tmulv(T.R, v3.sub(v3.add(fk[j].p, m3.mulv(fk[j].R, q0)), T.p));
+        if (q[1] < inst.fb.end_y || q[1] > inst.fb.nut_y) continue;
+        const hw = inst.boardHalfWidth(q[1]), out = q[0] * inst.trebleSign - hw;
+        if (out < -0.002 || out > 0.03) continue;
+        const pen = inst.boardZ(inst.trebleSign * (hw - 0.0005), q[1]) - 0.002 - q[2];
+        if (pen > worst) worst = pen;
+      }
+      return worst;
+    };
+    this._edgeHook = edgeHook;
     let capsPrev = null;
     this.fingers.forEach((ch, k) => {
       const fs = L.fingers[k];
@@ -372,7 +417,7 @@ export class LeftHand {
     ch.c.names.forEach((nm, j) => { out.locals[nm] = lr[j]; });
     const fk = ch.fk(handW, sol.th);
     const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
-    out.report.push({ finger: 0, pen_mm: boardPen(ch.skinPoints(fk)) * 1000, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
+    out.report.push({ finger: 0, hook_mm: tw > 0.3 ? +(edgeHook(fk, ch) * 1000).toFixed(1) : 0, pen_mm: boardPen(ch.skinPoints(fk)) * 1000, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
     if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = L.fingers.map((f) => f.down); this._trial = null; }
     else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
     return out;

@@ -112,6 +112,30 @@ export class Performer {
     return { R: best.R, p: best.p };
   }
 
+  // Independent check of the final bow against the strings (round 3; the hands lab's BowContact camera made the bow look as if
+  // it sat on the bridge): the hair's string-facing surface line (the touching ribbon edge) against each played string's axis.
+  // gap_mm = hair surface to string surface at the crossing (0 = touching, - = pressing in); bridge_mm = the crossing's distance
+  // from the bridge along the string (+ = fingerboard side); sp_err_mm = bridge_mm - the planned sounding point (sound_point x L).
+  bowCheck(T, Tb, B, bp) {
+    if (!(B.contact > 0.99)) return { gap_mm: null, sp_err_mm: null, bridge_mm: null };
+    const R = m3.tmul(T.R, Tb.R), P = m3.tmulv(T.R, v3.sub(Tb.p, T.p));
+    const hx = m3.mulv(R, [1, 0, 0]), h0 = v3.add(P, m3.mulv(R, [0, bp.ribbonEdge || 0, -(this.bowGeo.thickness || 0) / 2]));
+    const lv = Math.max(0, Math.min(this.inst.n - 1, B.level));
+    const played = Math.abs(lv - Math.round(lv)) < 0.25 ? [Math.round(lv)] : [Math.floor(lv), Math.ceil(lv)];
+    let gap = -Infinity, br = Infinity, sp = 0;
+    for (const i of played) {
+      const st = this.inst._str(i), d = st.dir, w0 = v3.sub(h0, st.bridge);
+      const a = v3.dot(hx, hx), b = v3.dot(hx, d), c = v3.dot(d, d), dd = v3.dot(hx, w0), e = v3.dot(d, w0), den = a * c - b * b;
+      const sh = den > 1e-12 ? (b * e - c * dd) / den : 0, ss = den > 1e-12 ? (a * e - b * dd) / den : e / c;
+      const ph = v3.madd(h0, hx, sh), ps = v3.madd(st.bridge, d, ss);
+      const g = v3.dist(ph, ps) - st.radius;
+      gap = Math.max(gap, g); br = Math.min(br, ss);
+      const err = ss - Math.max(0.02, Math.min(0.45, B.sound_point)) * this.inst._str(lv).L;
+      if (Math.abs(err) >= Math.abs(sp)) sp = err;
+    }
+    return { gap_mm: +(gap * 1000).toFixed(3), bridge_mm: +(br * 1000).toFixed(2), sp_err_mm: +(sp * 1000).toFixed(2) };
+  }
+
   // stateAt (optional): the state function, for the measured motion leads of the bow arm (bow changes, crossings)
   frame(S, t, stateAt = null) {
     const rig = this.rig;
@@ -286,11 +310,12 @@ export class Performer {
       const lo = 1 - Math.min(1, Math.max(0, L.string / (this.inst.n - 1)));
       pole = v3.norm(v3.lerp([-0.15, -0.15, -1.0], [-0.75, -0.1, -0.65], lo));
     }
-    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0 });
+    if (this.cloud && !this._bodyCloud) { const hy = this.inst.spec.neck.heel_y; this._bodyCloud = this.cloud.filter((q) => q[1] < hy - 0.005); }
+    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud });
     Object.assign(locals, res.locals);
     const sol = res.sol;
-    report.left = { short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };
-    report.debug = { targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K, wristLdeg: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG] };
+    report.left = { heel_mm: res.heel === null || res.heel === undefined ? null : +(res.heel * 1000).toFixed(1), short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };
+    report.debug = { hook_mm: res.report.find((q) => q.finger === 0)?.hook_mm, heel_mm: report.left.heel_mm, heelDbg: this.lh._heelDbg, targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K, wristLdeg: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG] };
     pose = rig.fk(locals, localP);
     shR = pose.p.get('upperarm_r');
     // shoulder forward for reach (estimate the wrist from the grip without refinement)
@@ -347,7 +372,7 @@ export class Performer {
     const solR = rr.sol;
     report.right = { short_mm: solR.short * 1000, wrist_deg: { flex: solR.wrist.flex / DEG, dev: solR.wrist.dev / DEG, twist: solR.wrist.twist / DEG },
       grip_mm: Math.max(...rr.report.map((r) => r.err_mm)), grip: rr.report.map((r) => ({ f: r.name, err: r.err_mm, anat: r.anat })) };
-    report.bow = { contact: B.contact, u: B.u, uContact: bp.uContact, gap_mm: 0, sp_err_mm: (v3.dist(bp.contact, [0, 0, 0]) >= 0 ? 0 : 0), skew_deg: report.reachSkew || 0, theta_deg: bp.theta / DEG, tipSign };
+    report.bow = { contact: B.contact, u: B.u, uContact: bp.uContact, ...this.bowCheck(T, Tb, B, bp), skew_deg: report.reachSkew || 0, theta_deg: bp.theta / DEG, tipSign };
     report.debug.gripR = rr.K;
     report.debug.right = [solR.short * 1000, solR.wrist.flex / DEG, solR.wrist.dev / DEG, solR.wrist.twist / DEG, report.right.grip_mm].map((v) => +v.toFixed(1));
     report.debug.gripTargets = rr.report.map((r) => r.target); report.debug.gripContacts = rr.report.map((r) => r.contact);

@@ -15,7 +15,7 @@ export class Metrics {
   constructor(rig, specs, performer) {
     this.rig = rig; this.specs = specs; this.P = performer;
     this.d = { stopSounding: [], stopPressing: [], alongSounding: [], penString: [], penBoard: [], wristFlex: [], wristDev: [], wristTwist: [], shortL: [], shortR: [],
-      fingerVel: [], fingerJerk: [], fingerOverlap: [], liftClear: [], armLInst: [], armRInst: [], legsInst: [], torsoInst: [], bowBody: [], penStringFinger: [[], [], [], [], []], thumbErr: [], bowGap: [], bowSP: [], bowSkew: [], bowSlip: [], bowTilt: [], wristFlexR: [], wristDevR: [], gripErr: [] };
+      fingerVel: [], fingerJerk: [], fingerOverlap: [], liftClear: [], armLInst: [], armRInst: [], legsInst: [], torsoInst: [], bowBody: [], penStringFinger: [[], [], [], [], []], thumbErr: [], bowGap: [], bowSP: [], bowSkew: [], bowSlip: [], bowTilt: [], bowBridge: [], wristFlexR: [], wristDevR: [], gripErr: [] };
     this.prev = [];
     this.worst = [];
     this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
@@ -42,7 +42,7 @@ export class Metrics {
     }
     const B = fr.report.bow;
     if (B && B.contact > 0.99) {
-      this.d.bowGap.push(B.gap_mm); this.d.bowSP.push(Math.abs(B.sp_err_mm)); this.d.bowSkew.push(Math.abs(B.skew_deg)); if (B.slip !== undefined) this.d.bowSlip.push(Math.abs(B.slip));
+      if (B.gap_mm !== null && B.gap_mm !== undefined) { this.d.bowGap.push(B.gap_mm); this.d.bowSP.push(Math.abs(B.sp_err_mm)); this.d.bowBridge.push(B.bridge_mm); if (B.bridge_mm < 5) this.worst.push({ frame: i, t: +t.toFixed(3), bow_from_bridge_mm: B.bridge_mm }); } this.d.bowSkew.push(Math.abs(B.skew_deg)); if (B.slip !== undefined) this.d.bowSlip.push(Math.abs(B.slip));
     }
     // finger angular velocity (deg / frame) from the local rotations of all finger bones
     const cur = {};
@@ -107,7 +107,7 @@ export class Metrics {
       wrist_left_deg: { flex: s.wristFlex, dev: s.wristDev, twist: s.wristTwist }, reach_short_left_mm: s.shortL,
       finger_deg_per_frame: s.fingerVel, finger_jerk: s.fingerJerk, frames_with_finger_pops: this.worst.filter((w) => w.finger_pop_deg).length,
       pops: { left: this.pops.left, right: this.pops.right, left_musical_drops: this.pops.leftMusical, by_bone: Object.fromEntries(Object.entries(this.pops.bones).sort((a, b) => b[1] - a[1]).slice(0, 12)) },
-      bow_gap_mm: s.bowGap, bow_sounding_point_err_mm: s.bowSP, bow_skew_deg: s.bowSkew, bow_slip_mps: s.bowSlip,
+      bow_gap_mm: s.bowGap, bow_contact_from_bridge_mm: s.bowBridge, bow_frames_within_5mm_of_bridge: this.d.bowBridge.filter((v) => v < 5).length, bow_sounding_point_err_mm: s.bowSP, bow_skew_deg: s.bowSkew, bow_slip_mps: s.bowSlip,
       wrist_right_deg: { flex: s.wristFlexR, dev: s.wristDevR }, reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
     };
     return { headline, worst: this.worst.slice(0, 400) };
