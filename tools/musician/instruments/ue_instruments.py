@@ -275,6 +275,10 @@ def write_queue(jobs, res=(1600, 1200)):
 
 
 # ----------------------------------------------------------------------------------------------------------------- main
+class MeshesOnly(Exception):
+    pass
+
+
 try:
     report = {"kinds": KINDS, "meshes": {}}
     M = make_materials()
@@ -299,6 +303,10 @@ try:
                                       "unreal_local_to_mesh": S}
             meshes[part] = sm
             log(name, "bounds", ue, "err vs blender", chk, "materials", mats)
+    if os.environ.get("MI_STAGE", "1") == "0":            # meshes only (keep the studio map, sequences and queue)
+        json.dump(report, open(f"{WORK}/ue_import.json", "w"), indent=1, default=str)
+        log("INST UE OK (meshes only)")
+        raise MeshesOnly()
     acts = stage(meshes)
     jobs = []
     shots = {
@@ -315,5 +323,7 @@ try:
     report["actors"] = {k: [a.get_actor_location().x, a.get_actor_location().y, a.get_actor_location().z] for k, a in acts.items()}
     json.dump(report, open(f"{WORK}/ue_import.json", "w"), indent=1, default=str)
     log("INST UE OK", report["queue"])
+except MeshesOnly:
+    pass
 except Exception:
     log("INST UE FAILED\n" + traceback.format_exc())

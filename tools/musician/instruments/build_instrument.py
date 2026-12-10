@@ -162,12 +162,21 @@ def pc(y):
     if k not in pc_cache: pc_cache[k] = plate_centre(k)
     return pc_cache[k]
 tail_y = D["tail"]["y"]
+ZB_HEEL = None
+def board_bottom(y):
+    """the new board's underside over the body: the glue line at the heel, straight to t_end below the top at the end"""
+    global ZB_HEEL
+    if ZB_HEEL is None: ZB_HEEL = glue(HEEL) - 0.0004
+    zend = board_z(0, ye) - D["board"]["t_end"]
+    return ZB_HEEL + (zend - ZB_HEEL) * (HEEL - y) / (HEEL - ye)
+
+
 def classify(v):
     x, y, z = v
     if ye - 0.004 * K <= y <= yn + NUT_T + 0.0015 and abs(x) <= board_hw(y) + max(0.0025, 0.004 * K):
         if y >= HEEL - 0.004 * K:
             if z >= glue(y) - 0.0002: return "board"
-        elif z >= pc(y) + 0.010 * K: return "board"
+        elif z >= pc(y) + 0.010 * K or z >= board_bottom(y) - 0.002 * K: return "board"
     if abs(y - yb) <= max(0.005, 0.009 * K) and abs(x) <= 0.065 * K and z >= plate_at(x, y) + 0.0015: return "bridge"
     if tail_y + 0.008 * K <= y <= yb - 0.009 * K and abs(x) <= 0.045 * K and z >= pc(y) + 0.03 * K: return "tail_strings"
     if tail_y - 0.004 * K <= y < tail_y + 0.008 * K and abs(x) <= 0.04 * K and z >= D["tail"]["z"] + 0.0012 * K: return "tail_stub"
@@ -204,7 +213,8 @@ bmesh.ops.delete(bm, geom=dele, context="FACES_ONLY")
 mv = bm.verts.layers.int.new("moved")
 for v in bm.verts:
     k = vclass.get(v.index); z0 = v.co.z
-    if k == "board" and v.co.y >= HEEL - 0.004: v.co.z = min(v.co.z, glue(v.co.y) - 0.0008)
+    if k == "board" and v.co.y >= HEEL - 0.004 * K: v.co.z = min(v.co.z, glue(v.co.y) - 0.0008)
+    elif k == "board" and v.co.z > board_bottom(v.co.y) - 0.0025 * K and abs(v.co.x) <= board_hw(v.co.y): v.co.z = board_bottom(v.co.y) - 0.0025 * K
     elif k == "bridge": v.co.z = min(v.co.z, plate_at(v.co.x, v.co.y) - 0.0003)
     elif k == "tail_stub": v.co.z = min(v.co.z, D["tail"]["z"] + 0.0005)
     if v.co.z != z0: v[mv] = 1
