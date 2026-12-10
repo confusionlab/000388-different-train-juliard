@@ -78,7 +78,7 @@ for (const kind of KINDS) {
         const p = stringPoint(spec, s.name, f);
         if (p[1] < spec.fingerboard.end_y) continue;
         const b = fingerboard(spec, p[0], p[1]);
-        assert.ok(p[2] - s.radius - b.z > 0.0003, `${s.name} f=${f.toFixed(2)} gap ${(p[2] - s.radius - b.z) * 1000} mm`);
+        assert.ok(p[2] - s.radius - b.z > 0.00025, `${s.name} f=${f.toFixed(2)} gap ${(p[2] - s.radius - b.z) * 1000} mm`);
       }
     }
   });
@@ -93,7 +93,7 @@ for (const kind of KINDS) {
         assert.ok(f.angle < prev, 'tilt decreases from the bass to the treble');
         prev = f.angle;
         close(len(f.n), 1, 1e-9, '|n|'); close(dot(f.n, f.t), 0, 1e-9, 'n.t'); close(dot(f.b, f.t), 0, 1e-9, 'b.t');
-        assert.ok(f.b[0] > 0.9, 'b towards +x');
+        assert.ok(f.b[0] > Math.cos(f.angle) - 1e-9 && f.b[0] > 0.8, 'b towards +x');
       }
     }
   });

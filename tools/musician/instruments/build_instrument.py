@@ -564,7 +564,7 @@ def neck_sections():
     for o in tmp_objs:
         tmp = o.evaluated_get(dg2).to_mesh(); bms.from_mesh(tmp); o.evaluated_get(dg2).to_mesh_clear()
     tree = BVHTree.FromBMesh(bms); bms.free()
-    for y in np.arange(HEEL + 0.02, yn - 0.012, 0.005):
+    for y in np.arange(HEEL + 0.02 * K, yn - max(0.008, 0.026 * K), 0.005 * max(K, 0.6)):
         y = float(y); ztop = board_z(0, y); zc = ztop - 0.016 if KIND == "cello" else ztop - 0.009
         pts = []
         for k in range(49):

@@ -296,7 +296,11 @@ export function buildSpec(kind) {
     mesh: D.source,
     mesh_note: 'mesh_to_if maps the CORRECTED instrument mesh (build.mesh_fix applied: x scaled, neck narrowed; Blender axes, metres) as exported by build_instrument.py',
     mesh_to_if: R6(mesh_to_if),
-    unreal: { static_mesh: `/Game/Musician/Instruments/SM_${kind[0].toUpperCase() + kind.slice(1)}`, mesh_to_if: null, note: 'filled in after the Unreal import' },
+    // Unreal: the FBX import (-Z forward, Y up) puts a mesh vertex b (m, Blender axes) at u = 100 * diag(1, -1, 1) * b (cm) in the
+    // static mesh; checked by ue_instruments.py (imported bounds vs Blender bounds < 0.05 mm)
+    unreal: { static_mesh: `/Game/Musician/Instruments/SM_${kind[0].toUpperCase() + kind.slice(1)}`,
+      mesh_to_if: mesh_to_if.map((v, k) => Number((k < 12 ? v * (Math.floor(k / 4) === 1 ? -0.01 : 0.01) : v).toPrecision(10))),
+      note: 'static mesh local (cm, Unreal axes) -> IF (m)' },
     strings: S.map((s, i) => ({
       name: s.name, midi: D.midi[i], radius: r6(radius[i]), wound: D.wound[i],
       nut: R6(toIF(s.N)), bridge: R6(toIF(s.B)), tailpiece: R6(toIF(paths[i].T)), peg: R6(toIF(paths[i].peg)),
