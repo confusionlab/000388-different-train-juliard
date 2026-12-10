@@ -1,0 +1,7 @@
+{
+ "_": "The separate hands-lab project (handslab.ps1 -Project lab, quick.sh --ue): a copy of DifferentTrains_MH so hands-lab builds / renders do not wait for the work in the MH project. lab_sync.ps1 copies what the lab reads from the MH project (characters, instruments, materials, shader cache); the lab's own generated assets (/Game/Musician/Anim, Seq, Render, Maps) are never overwritten. docs/MUSICIAN.md 'Fast iteration'.",
+ "project": "C:/Users/Kiha Ahn/Unreal/DT_HandsLab/DT_HandsLab.uproject",
+ "source": "C:/Users/Kiha Ahn/Unreal/DifferentTrains_MH",
+ "mirror": ["Content/MH", "Content/DT"],
+ "update": ["Content/Musician/Instruments", "Content/Musician/Materials", "DerivedDataCache", "Config"]
+}

@@ -26,12 +26,15 @@ MEL = unreal.MaterialEditingLibrary
 V, R = unreal.Vector, unreal.Rotator
 T0 = time.time()
 os.makedirs(os.path.join(WORK, "logs"), exist_ok=True)
+# own log and render-queue file; handslab.ps1 -Project lab gives the separate hands-lab project its own (MH_HL_LOG / MH_HL_QFILE), so a
+# lab run and an MH-project run never read each other's lines or queue
+HL_LOG = os.environ.get("MH_HL_LOG") or os.path.join(WORK, "logs", "hl.log")
 
 
 def log(*a):
     s = " ".join(str(x) for x in a)
     unreal.log("[HL] " + s)
-    with open(os.path.join(WORK, "logs", "hl.log"), "a", encoding="utf-8") as f:
+    with open(HL_LOG, "a", encoding="utf-8") as f:
         f.write(f"[{time.strftime('%m-%d %H:%M:%S')} {time.time() - T0:6.1f}s] {s}\n")
 
 
@@ -247,7 +250,7 @@ def unwind(prev, r):
 
 # ------------------------------------------------------------------------------------------------ render queue (own asset folder + file)
 QDIR = "/Game/Musician/Render"
-QFILE = os.path.join(WORK, "render_queue.txt")
+QFILE = os.environ.get("MH_HL_QFILE") or os.path.join(WORK, "render_queue.txt")
 
 
 def write_queue(jobs, quality="final", res=(1280, 720), temporal=None, warmup=32):

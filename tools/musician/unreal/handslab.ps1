@@ -14,12 +14,19 @@
 #           <out>\stills\ (no clips; the review page shows them next to the round's clips). Default quality pathtraced, 1920x1080, 256 spp.
 # Output: T:\unreal\musician\renders\<round>\ : index.html (review page), <placement>_grid.mp4 (all cameras + audio), <placement>_<Cam>.mp4,
 #         contact_sheet.jpg (6 frames x cameras, compact), build.json (checks), stills\, png\
+# -Quick : a fast review of a short window bake (docs/MUSICIAN.md "Fast iteration", tools/musician/quick.sh --ue): quality review,
+#          1 temporal sample, 960 x 540, no interim clothes, cameras LeftHand,Fingerboard, 8 warm-up frames, prop meshes not re-imported
+#          (each of these can still be given explicitly).
+# -Project mh (default) | lab | <.uproject>: lab = the separate hands-lab project (tools/musician/unreal/handslab_lab.json "project",
+#          a copy of DifferentTrains_MH kept in sync by tools/musician/unreal/lab_sync.ps1) so motion reviews do not queue behind the work in
+#          DifferentTrains_MH. A lab run has its own lock, build log and render queue file and writes "lab project" (not "MH project")
+#          CLAIM / DONE lines; it still waits for the shared GPU lock to render.
 # Slot discipline: one hands-lab run at a time (lab lock); waits while any Unreal process has DifferentTrains_MH open, then writes CLAIM /
 # DONE lines to T:\unreal\musician\PROGRESS.md; the render first waits for the shared GPU lock without holding the MH claim.
 param([string]$Round = "", [string]$Bake = "latest", [string]$Placements = "", [string]$Frames = "all", [string]$Cams = "",
       [string]$Quality = "final", [string]$Res = "", [int]$Temporal = 0, [string]$Score = "", [switch]$Shaders, [string]$Character = "",
       [ValidateSet("on", "off")][string]$Clothes = "on", [string]$Stills = "", [int]$Spp = 256,
-      [int]$MinFrames = 300, [switch]$SkipBuild, [switch]$SkipRender, [switch]$SkipEncode, [switch]$NoClaim, [int]$WaitMinutes = 90)
+      [int]$MinFrames = 300, [switch]$Quick, [string]$Project = "mh", [switch]$SkipBuild, [switch]$SkipRender, [switch]$SkipEncode, [switch]$NoClaim, [int]$WaitMinutes = 90)
 $ErrorActionPreference = "Stop"
 $here = (Split-Path -Parent $MyInvocation.MyCommand.Path).Replace([char]92, [char]47)
 $repo = (Resolve-Path "$here/../../..").Path.Replace([char]92, [char]47)
@@ -28,6 +35,22 @@ $cfg = Get-Content "$here/handslab.json" -Raw | ConvertFrom-Json
 $mhcfg = Get-Content "$mhdir/mh_config.json" -Raw | ConvertFrom-Json
 $work = $cfg.work
 $progress = "T:/unreal/musician/PROGRESS.md"
+# ---- project: the MH project or the separate hands-lab project (own lock / log / queue)
+$projPath = $mhcfg.project; $isLab = $false
+if ($Project -eq "lab") { $projPath = (Get-Content "$here/handslab_lab.json" -Raw | ConvertFrom-Json).project; $isLab = $true }
+elseif ($Project -and $Project -ne "mh") { $projPath = $Project; $isLab = $true }
+$projName = [IO.Path]::GetFileNameWithoutExtension($projPath)
+$slotName = if ($isLab) { "lab project ($projName)" } else { "MH project" }
+$sfx = if ($isLab) { "_lab" } else { "" }
+$hlLog = "$work/logs/hl$sfx.log"; $qFile = "$work/render_queue$sfx.txt"
+$buildScript = if ($isLab) { "../../musician/unreal/hl_build_lab.py" } else { "../../musician/unreal/hl_build.py" }
+if ($Quick) {
+  if (-not $PSBoundParameters.ContainsKey("Quality")) { $Quality = "review" }
+  if (-not $PSBoundParameters.ContainsKey("Temporal")) { $Temporal = 1 }
+  if (-not $Res) { $Res = "960x540" }
+  if (-not $PSBoundParameters.ContainsKey("Clothes")) { $Clothes = "off" }
+  if (-not $Cams) { $Cams = "LeftHand,Fingerboard" }
+}
 $bakeRoot = "T:/unreal/musician/motion/bake"
 if (-not $Round) { $Round = "r" + (Get-Date -Format "MMdd_HHmm") }
 $out = "$($cfg.renders)/$Round"
@@ -50,7 +73,7 @@ if ($Stills) {
 if (-not $Res) { $Res = "1280x720" }
 
 # ---- lab lock: one hands-lab run at a time (the [motion] agent and [unreal] both run this); released when this process ends
-$lockPath = "$work/handslab.lock"
+$lockPath = "$work/handslab$sfx.lock"
 $lock = $null
 $t0 = Get-Date
 while (-not $lock) {
@@ -123,33 +146,36 @@ if ($Frames -and $Frames -ne "all") { $f0, $f1 = $Frames.Split("-"); $job.frames
 if ($Cams) { $job.cams = $Cams.Split(",") }
 if ($Temporal -gt 0) { $job.temporal = $Temporal }
 if ($stillFrames) { $job.stills = $stillFrames; $job.spp = $Spp }
+if ($Quick) { $job.warmup = 8; $job.reimport_meshes = $false; $job.quick = $true }
+if ($isLab) { $job.project = $projPath }
 $jobFile = "$work/job_$Round$(if ($stillFrames) { '_stills' }).json"
 [IO.File]::WriteAllText($jobFile, ($job | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding $false))   # no BOM (Python json)
 Say "job $jobFile : $($want -join ',') score=$Score frames=$Frames quality=$Quality res=$Res clothes=$Clothes stills=$Stills -> $out"
 
 # ---- slot discipline
-function MhBusy { @(Get-CimInstance Win32_Process -Filter "Name like 'UnrealEditor%'" | Where-Object { $_.CommandLine -match "DifferentTrains_MH" }).Count -gt 0 }
+function MhBusy { @(Get-CimInstance Win32_Process -Filter "Name like 'UnrealEditor%'" | Where-Object { $_.CommandLine -match [regex]::Escape("$projName.uproject") }).Count -gt 0 }
 function WaitMh {
   $t0 = Get-Date
   while (MhBusy) {
-    if (((Get-Date) - $t0).TotalMinutes -gt $WaitMinutes) { throw "the MH project stayed busy for $WaitMinutes min" }
-    Say "MH project busy (another Unreal process), waiting"; Start-Sleep 30
+    if (((Get-Date) - $t0).TotalMinutes -gt $WaitMinutes) { throw "the $slotName stayed busy for $WaitMinutes min" }
+    Say "$slotName busy (another Unreal process), waiting"; Start-Sleep 30
   }
 }
 function GpuFree { & $mhcfg.python -c "import sys; from filelock import FileLock, Timeout`ntry:`n  FileLock(sys.argv[1]).acquire(timeout=0.5).lock.release()`nexcept Timeout: sys.exit(1)" $mhcfg.gpu_lock; return ($LASTEXITCODE -eq 0) }
 $what = if ($stillFrames) { "stills $Stills" } else { "clips" }
 if (-not $SkipBuild) {
+  if ($Project -eq "lab") { & powershell -NoProfile -ExecutionPolicy Bypass -File "$here/lab_sync.ps1" -NoWait | ForEach-Object { Say "lab sync: $_" } }
   WaitMh
-  Note "CLAIM MH project: handslab.ps1 $Round build ($($want -join ','), $what, ~1-2 min, no GPU)"
+  Note "CLAIM $($slotName): handslab.ps1 $Round build ($($want -join ','), $what, ~1-2 min, no GPU)"
   try {
-    $mark = (Get-Item "$work/logs/hl.log" -ErrorAction SilentlyContinue).Length
+    $mark = (Get-Item $hlLog -ErrorAction SilentlyContinue).Length
     Say "build (hidden editor, no GPU)"
-    & powershell -ExecutionPolicy Bypass -File "$mhdir/mh.ps1" "../../musician/unreal/hl_build.py" -NoGpu -Timeout 2400 -Set "MH_HL_JOB=$jobFile" | ForEach-Object { Say $_ }
-    $hl = Get-Content "$work/logs/hl.log" -Raw
+    & powershell -ExecutionPolicy Bypass -File "$mhdir/mh.ps1" $buildScript -NoGpu -Timeout 2400 -Project $projPath -Set "MH_HL_JOB=$jobFile;MH_HL_LOG=$hlLog;MH_HL_QFILE=$qFile" | ForEach-Object { Say $_ }
+    $hl = Get-Content $hlLog -Raw
     if ($mark) { $hl = $hl.Substring([Math]::Min($mark, $hl.Length)) }
-    if ($hl -notmatch "HL BUILD OK") { Say ($hl.Split("`n") | Select-Object -Last 40 | Out-String); throw "build failed (see $work/logs/hl.log and $($mhcfg.logs)/hl_build.log)" }
+    if ($hl -notmatch "HL BUILD OK") { Say ($hl.Split("`n") | Select-Object -Last 40 | Out-String); throw "build failed (see $hlLog and $($mhcfg.logs)/$([IO.Path]::GetFileNameWithoutExtension($buildScript)).log)" }
     Say "build OK"
-  } finally { Note "DONE MH project: handslab.ps1 $Round build" }
+  } finally { Note "DONE $($slotName): handslab.ps1 $Round build" }
 }
 if (-not $SkipRender) {
   $t0 = Get-Date
@@ -158,18 +184,18 @@ if (-not $SkipRender) {
     Say "GPU lock held by another render, waiting"; Start-Sleep 60
   }
   WaitMh
-  $a = @("-ExecutionPolicy", "Bypass", "-File", "$mhdir/mh_render.ps1", "-Map", $cfg.map, "-Res", $Res, "-Queue", "$work/render_queue.txt", "-Stamp", "hl_$Round$(if ($stillFrames) { '_stills' })", "-Timeout", "7200")
+  $a = @("-ExecutionPolicy", "Bypass", "-File", "$mhdir/mh_render.ps1", "-Map", $cfg.map, "-Res", $Res, "-Queue", $qFile, "-Project", $projPath, "-Stamp", "hl_$Round$(if ($stillFrames) { '_stills' })", "-Timeout", "7200")
   if ($Shaders) { $a += "-Shaders" }
   $pngDir = if ($stillFrames) { "$out/stills" } else { "$out/png" }
   function PngCount { @(Get-ChildItem $pngDir -Recurse -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $renderStart }).Count }
   for ($try = 1; $try -le 2; $try++) {
     if ($try -gt 1) { Say "render produced no frames (process died at load?); waiting for the project and retrying once"; Start-Sleep 60; WaitMh }
     $renderStart = Get-Date
-    Note "CLAIM MH project: handslab.ps1 $Round render (-game, read-only; $($want -join ','), $what, frames $Frames, quality $Quality)"
+    Note "CLAIM $($slotName): handslab.ps1 $Round render (-game, read-only; $($want -join ','), $what, frames $Frames, quality $Quality)"
     try {
       Say "render (GPU lock) $($a -join ' ')"
       & powershell @a | ForEach-Object { Say $_ }
-    } finally { Note "DONE MH project: handslab.ps1 $Round render" }
+    } finally { Note "DONE $($slotName): handslab.ps1 $Round render" }
     $nPng = PngCount
     Say "rendered $nPng images"
     if ($nPng -gt 0) { break }

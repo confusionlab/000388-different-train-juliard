@@ -50,6 +50,22 @@ if (!has('--demo')) {
 }
 const t0 = +opt('--t0', 0), t1 = +opt('--t1', duration);
 const nF = Math.floor((t1 - t0) * fps) + 1;
+// Window / chunk options (the fast loop: tools/musician/quick.sh, tools/musician/bake_par.mjs; the defaults = the whole take as before):
+//   --f0 k0 --f1 k1  write only frames k0..k1 of the grid t = t0 + k / fps (output frame 0 = grid frame k0; metrics "worst" frame
+//                    numbers stay grid frames)
+//   --warm s         first run the engine, not written, over the s seconds of grid frames before k0, so its temporal state (warm
+//                    starts, coherent steps, bow-hand memory) converges the way it does in a whole-take bake
+//                    (before the warm-up, grid frame 0 is evaluated once, not written: the engine captures a few values on the first
+//                    frame it sees - the bow tip side, the leg / violin hold solves, the bow-hand table, the rest bow - and they must be
+//                    the whole take's; --no-prime skips it)
+//   --metrics-from k metrics only from grid frame k on (default k0; bake_par.mjs: chunk overlap frames are written but counted once)
+//   --raw-metrics    also write <kind>_metrics_raw.json (the per-frame metric arrays) so chunks can be merged
+//   --cache [--cache-dir d]  restore / store the once-per-take solves (grip table, holds; tools/musician/fast/once_cache.mjs):
+//                    ~14-19 s less per process, results bit-identical
+//   --count          print {"frames", "duration", "fps", "t0"} and exit
+const k0 = Math.max(0, +opt('--f0', 0)), k1 = Math.min(nF - 1, +opt('--f1', nF - 1)), nOut = k1 - k0 + 1;
+const kW = Math.max(0, k0 - Math.round(+opt('--warm', 0) * fps)), kM = Math.max(k0, +opt('--metrics-from', k0));
+if (has('--count')) { console.log(JSON.stringify({ frames: nF, duration, fps, t0 })); process.exit(0); }
 const skinPath = opt('--skin', rigPath.replace(/\.json$/, '_skin.json'));
 const ptsPath = opt('--points', `tools/musician/motion_data/${kind}_points.json`);
 const skin = fs.existsSync(skinPath) ? new Skin(rig, JSON.parse(fs.readFileSync(skinPath, 'utf8'))) : null;
@@ -82,16 +98,25 @@ const actorTf = (T, meshTo) => {
 };
 const checks = [];
 let holdInfo = null;
-const qa = { rig: rigPath, fbx: rig.json.fbx, hold: null, fps, t0, frames: nF, spec: specs.spec, bow: specs.bow, blender: {}, instrument: [], bowT: [], debug: [] };
+const qa = { rig: rigPath, fbx: rig.json.fbx, hold: null, fps, t0: t0 + k0 / fps, frames: nOut, spec: specs.spec, bow: specs.bow, blender: {}, instrument: [], bowT: [], debug: [] };
 const blenderBones = new Set();
 const blender = {};
 const T0 = Date.now();
 let prevQ = {};
-for (let i = 0; i < nF; i++) {
-  const t = t0 + i / fps;
+const once = has('--cache') ? await (await import('./fast/once_cache.mjs')).attach(P, { repo: process.cwd(), argv, files: [rigPath, skinPath, ptsPath, basePath, `tools/musician/instruments/${kind}.json`, `tools/musician/instruments/${kind}_bow.json`], ...(opt('--cache-dir') ? { dir: opt('--cache-dir') } : {}) }) : null;
+if (kW > 0 && !has('--no-prime')) { P.frame(stateFn(t0), t0, stateFn); once?.save(); }
+const warmMetrics = kM > kW ? new Metrics(rig, specs, P) : null;     // the two frames before kM prime the per-frame velocity / pop metrics
+for (let k = kW; k <= k1; k++) {
+  const i = k - k0;
+  const t = t0 + k / fps;
   const S = stateFn(t);
   const fr = P.frame(S, t, stateFn);
-  metrics.add(i, t, S, fr);
+  if (k < kM) {
+    if (k >= kM - 2) warmMetrics.add(k, t, S, fr);
+    if (k === kM - 1) { metrics.prev = warmMetrics.prev; metrics.prevDown = warmMetrics.prevDown; }
+  } else metrics.add(k, t, S, fr);
+  if (k === kW) once?.save();
+  if (i < 0) continue;
   // Unreal locals
   const pose = fr.pose;
   for (const n of keyed) {
@@ -131,7 +156,7 @@ for (let i = 0; i < nF; i++) {
   const ai = actorTf(TI, specs.spec.unreal?.mesh_to_if);
   if (ai) { props.instrument.p.push(ai.p.map((x) => +x.toFixed(4))); props.instrument.q.push(ai.q.map((x) => +x.toFixed(6))); }
   if (fr.props.bow) { const ab = actorTf(fr.props.bow, specs.bow.unreal?.mesh_to_bf); if (ab) { props.bow.p.push(ab.p.map((x) => +x.toFixed(4))); props.bow.q.push(ab.q.map((x) => +x.toFixed(6))); } }
-  if (i % 150 === 0) checks.push({ frame: i, component: Object.fromEntries(['hand_l', 'index_03_l', 'middle_03_l', 'hand_r', 'index_02_r', 'head'].map((n) => [n, toUEPos(pose.p.get(n)).map((x) => +x.toFixed(3))])),
+  if (i % 150 === 0 || (k0 > 0 && k % 150 === 0)) checks.push({ frame: i, component: Object.fromEntries(['hand_l', 'index_03_l', 'middle_03_l', 'hand_r', 'index_02_r', 'head'].map((n) => [n, toUEPos(pose.p.get(n)).map((x) => +x.toFixed(3))])),
     instrument_bridge_top: toUEPos(TI.p).map((x) => +x.toFixed(3)), bow_hair_start: fr.props.bow ? toUEPos(fr.props.bow.p).map((x) => +x.toFixed(3)) : null });
   qa.instrument.push([...TI.R.flat(), ...TI.p].map((x) => +x.toFixed(6)));
   if (fr.props.bow) {
@@ -143,18 +168,20 @@ for (let i = 0; i < nF; i++) {
 for (const n of blenderBones) blender[n] = blender[n].map((v, i, a) => v || a.find((x) => x));
 qa.blender = blender;
 qa.hold = holdInfo;
-const ms = (Date.now() - T0) / nF;
+const ms = (Date.now() - T0) / (k1 - kW + 1);
 
-const anim = { fps, frames: nF, first_frame: 0, player, scale: 1.0, source: 'musician engine (tools/musician/bake.mjs)', bones, bone_scale: {},
+const anim = { fps, frames: nOut, first_frame: 0, player, scale: 1.0, source: 'musician engine (tools/musician/bake.mjs)', bones, bone_scale: {},
   rest: Object.fromEntries(rig.bones.map((b) => [b.name, { parent: b.parent, p: toUEPos(b.p).map((x) => +x.toFixed(4)), q: toUEQuat(b.R).map((x) => +x.toFixed(6)) }])) };
 fs.writeFileSync(path.join(outDir, `${kind}_anim.json`), JSON.stringify(anim));
-const propsOut = { fps, frames: nF, units: 'cm, Unreal component space of the MetaHuman (actor at the origin)', instrument_spec: specs.spec.provisional ? 'provisional' : `tools/musician/instruments/${kind}.json`,
+const propsOut = { fps, frames: nOut, units: 'cm, Unreal component space of the MetaHuman (actor at the origin)', instrument_spec: specs.spec.provisional ? 'provisional' : `tools/musician/instruments/${kind}.json`,
   note: 'if_to_component / bf_to_component: column-major 4x4 taking IF / BF metres to component cm (includes the y mirror). Actor transforms p/q need the spec unreal.mesh_to_if.',
-  player, score_player: scorePlayer, audio, audio_t0: t0, props, checks, hold: holdInfo, markers: { instrument: { bridge_top_if: [0, 0, 0] }, bow: { hair_start_bf: [0, 0, 0], hair_end_bf: [specs.bowGeo.L, 0, 0] } } };
+  player, score_player: scorePlayer, audio, audio_t0: t0 + k0 / fps, props, checks, hold: holdInfo, markers: { instrument: { bridge_top_if: [0, 0, 0] }, bow: { hair_start_bf: [0, 0, 0], hair_end_bf: [specs.bowGeo.L, 0, 0] } } };
 fs.writeFileSync(path.join(outDir, `${kind}_props.json`), JSON.stringify(propsOut));
 fs.writeFileSync(path.join(outDir, `${kind}_qa.json`), JSON.stringify(qa));
 const rep = metrics.summary();
 rep.ms_per_frame = +ms.toFixed(2);
+if (once) rep.once_cache = { hit: once.hit, saved: once.saved, key: once.key };
 fs.writeFileSync(path.join(outDir, `${kind}_metrics.json`), JSON.stringify(rep, null, 1));
-console.log(`baked ${nF} frames (${ms.toFixed(1)} ms/frame) -> ${outDir}`);
+if (has('--raw-metrics')) fs.writeFileSync(path.join(outDir, `${kind}_metrics_raw.json`), JSON.stringify({ k0, k1, warm_from: kW, metrics_from: kM, d: metrics.d, crossFrames: metrics.crossFrames, crossLifted: metrics.crossLifted, crossPressed: metrics.crossPressed, pops: metrics.pops, worst: metrics.worst }, (k, v) => (typeof v === 'number' && !Number.isFinite(v) ? `#${v}` : v)));     // Infinity / NaN kept as '#Infinity' ...
+console.log(`baked ${nOut} frames (${ms.toFixed(1)} ms/frame) -> ${outDir}`);
 console.log(JSON.stringify(rep.headline, null, 1));
