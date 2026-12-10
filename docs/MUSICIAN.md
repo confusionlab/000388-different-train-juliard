@@ -1208,7 +1208,98 @@ rests against the upper rib (a guide): the violin family has no heel clearance (
 * **Thumb base hooking** over the board's treble edge in thumb position is now measured (`hook_mm` in the QA debug); a corrective
   term made the stops worse (max 19 mm) and was left out: the hook is a transition artefact (mean 0.2 mm, max 9 mm).
 
-### Results
+### Round 4: bow arms, violin plane and hold, thumb-position transition, rest, pizzicato
+
+**Cello bow arm on body E.** Round 3's regressions (right wrist deviation p95 37 deg, a 16 mm reach shortfall, grip 3.2 mm)
+had three causes, each fixed at its source:
+
+* The grip table was solved on the body without the trunk turn and shoulder protraction the frames use, so at the tip of the A
+  string its cells had the arm out of reach and kept a 13 mm / 60 deg off grip. The table now uses the same `trunkReach` and
+  `reachClavicle` per cell as the frames.
+* The arm IK chose the elbow swivel with its own wrist cost, where flexion was cheap (55 deg scale against 22 for deviation): it
+  raised the elbow and bent the wrist, and the grip refinement could not undo it. The bow arm now passes 25 / 20 deg
+  (`BowHand.armSd`). This also keeps the violin's wrist natural with the flatter instrument (below).
+* Near full extension a few cm of trunk sway changed the wrist by 40-60 deg against a fixed table grip. Per frame the hand now
+  gives within the hold (`solveTable`: 6 DOF, regularised 5 mm / 10 deg to the table and 1 mm / 1.5 deg to the previous frame)
+  turning about the thumb's place, with the thumb, the placed pinky and the index kept on the stick; the bow fingers are
+  velocity-limited to 12 deg per frame (the violin's ring finger on the frog face otherwise flipped drape branches).
+
+The A string is the far string for the bow arm (the instrument agent's `treble_side` +x, the player's left), so its frog end
+sits furthest forward: 43 cm in front of the shoulder at the tip. Players reach it by leaning in and turning; the trunk now turns
+up to 15 deg and leans 8 deg there (was 12 / 4). That lean pushed the chest into the static cello, and the chest already went
+up to 15 mm into the cello's back in round 3 from sway alone, so **the cello now rocks with the player**: it turns about its
+endpin tip with the chest contact (the hold solved at t = 0 stays the reference). Torso-to-cello clearance in the tip passage:
+-12 mm (static) -> +11 mm.
+
+**Left hand (cello).** The hand frame lifts mid-way through a thumb-position transition (18 mm along the board normal, 7 mm to
+the treble side, sin-shaped in the slide), so the thumb comes up from behind the neck around the treble edge with its base over
+the edge; the thumb chain keeps its base above the edge's height (`edgeHook` term). A hook term in the frame solve (round 3's
+idea, retried) fought the stops and was dropped again. Pressed fingers keep to the previous frame through a ladder of proximity
+weights (`coherentStep`: 0.6, 0.3, 0.15, 0.07; the first that holds the stop within 0.3 mm wins) instead of one strong pull
+that often missed and took the branch jump. The remaining 27 pop frames (round 3: 36) are pressed index / pinky turns while the
+hand moves its set string with a barred index (49-55 s) and thumb-position entries; they depend on the solve history (window
+bakes of the same seconds show none), see open problems. Not changed: a squeeze limit between pressing neighbours (tried: it cost
+stop accuracy; the 4 mm `finger_overlap_mm` is the metric's 4 mm search radius on fingers lying side by side, not visible
+interpenetration in the close-ups).
+
+**Violin / viola bow plane.** Round 3 rolled the violin 34-35 deg; the bow then stood 61 deg tip-up on the E string and 15 deg on
+the G string, and in the hands lab the E-string bow looked steep. Measured violin posture puts the instrument's lateral axis
+about 20 deg from the player's horizontal plane (Frontiers in Psychology 2022, doi 10.3389/fpsyg.2022.1017039), so the roll prior
+is now 20 +- 4 deg (14-30). With the bridge arc's 45 deg between G and E the bow at roll 20 runs from level (G) to 45 deg tip-up
+(E), and the hold solves to roll 27 / 20 / 15.5 deg on the three bodies (the jaw contact pulls violin_right's up). Elbow levels
+(violin_right, mid-bow, joint heights): G +15 cm above the shoulder joint, D +7, A -2, E -11 cm, the E-string elbow about level
+with the bow. Lower / stiffer elbow poles were tried: the elbow came down only 2-5 cm and the wrist flexed 40-50 deg at the tip,
+so the round-3 pole stays; the high G-string elbow is mostly the instrument's height on these bodies.
+
+**Violin hold: no shoulder rest.** A real pad (>= 3 mm) or a lifted left shoulder were tried: the support contact on these bodies
+is carried by `spine_04` skin (not the clavicle), so the lift stayed ~0, and a pad pushed the jaw 11-13 mm off the chin cup
+(4-6 cm between jawbone and collarbone ridge; teachers' numbers presume 8-10). The hold is now a player without a rest: the back
+on the collarbone over a thin cloth with at most 4 mm tissue give in the solve (round 3: 8.5 mm), the chin may lift up to 4 deg,
+head tilt prior 7 +- 4 deg.
+
+| player | roll | scroll az / el | head turn / nod / tilt | tissue give | jaw / support err |
+|---|---|---|---|---|---|
+| violin_right | 26.9 | 36.8 / 2.1 | 29.2 / -4.1 / -0.8 | 4.6 mm | 8.0 / 2.4 mm |
+| violin_left | 19.9 | 41.5 / 3.2 | 26.8 / 3.9 / 2.9 | 5.4 mm | 2.5 / 2.2 mm |
+| viola_right | 15.5 | 40.7 / 2.4 | 26.4 / 2.7 / 2.9 | 4.0 mm | 6.0 / 1.4 mm |
+
+**Rest position.** Lifted fingers in rest are loose (their hover place weighted like a free finger) and their skin keeps 2 mm off
+the instrument's real surface (`instCloud`: neck, board edge, upper bout). In the QA close-ups the hand holds the neck with the
+fingers draped over the board; the `skin_into_board` maximum of ~7 mm in rest is the gripping palm against the neck's side.
+
+**Pizzicato** (`right.*`; demo: the brain's `features.json`, cello and violin, 23.3-27 s, pluck point 0.212 of the string from
+the bridge = 36 mm up from the cello's fingerboard end). The bow is carried in the hand with its frog over the end of the
+fingerboard above the plucked string; the plucking finger's real pad goes to the pluck point (reach: hovering 15 mm above ..
+on the string; pull: the string drawn sideways by `depth` at the release); the hand (with the bow) turns about that pad for the
+most natural forearm twist (the frog grip carried there left the forearm 95-130 deg supinated; now -50 to -55 deg on the cello);
+violin / viola: the thumb leaves the frog and braces on the fingerboard's treble corner, counted in the hand's turn. Arco <->
+pizz follows `right.blend` with the wrist on an arc lifted 6 cm off the strings. Cello: pluck pad on the point within 0.01 mm.
+Violin: pad 13 mm and thumb 9-18 mm off their places (the hand cannot satisfy both with this turn-only placement); pops in the
+transitions (cello 12, violin 14 frames, right index / thumb). Bakes `T:\unreal\musician\motion\work\dev4\r6\pizz_{cello,violin}`.
+
+Round 4 bakes `T:\unreal\musician\motion\bake\musicians_r6\` (LATEST.txt): the same four takes as round 3. 30 fps, 185 ms
+(violins) / 270 ms (cello) per frame.
+
+| metric (all frames) | violin_right | violin_left | viola_right | cello (E) |
+|---|---|---|---|---|
+| stop error, sounding finger: mean / p95 / max (mm) | 0.015 / 0.10 / 4.2 | 0.017 / 0.11 / 1.1 | 0.028 / 0.14 / 1.5 | 0.037 / 0.05 / 10.2 |
+| thumb contact mean (mm) | 0.28 | 0.50 | 0.93 | 0.72 |
+| frames with finger pops (> 15 deg/frame, not a drop) | 3 | 3 | 5 | 27 |
+| skin into strings mean (mm) | 0.003 | 0.002 | 0.008 | 0.010 |
+| left wrist flexion mean / p95 (deg; rest included) | 20 / 34 | 20 / 34 | 25 / 39 | 15 / 23 |
+| right wrist flexion / deviation mean (deg) | 12 / 16 | 7 / 8 | 5 / 9 | 9 / 4 |
+| right wrist deviation p95 / max (deg) | 35 / 44 | 19 / 43 | 20 / 40 | 8 / 13 |
+| bow grip contacts, worst finger mean / p95 (mm) | 1.3 / 3.0 | 1.1 / 3.0 | 0.9 / 1.9 | 1.0 / 2.1 |
+| bow-arm reach shortfall max (mm) | 0 | 0 | 0 | 0 |
+| bow hair to string gap mean / max (mm) | 0.024 / 0.83 | 0.024 / 0.83 | 0.031 / 0.88 | 0.029 / 0.94 |
+| bow contact from the bridge, mean (mm) | 24.6 | 24.6 | 29.2 | 56.7 |
+| sounding point error mean / max (mm) | 0.09 / 0.68 | 0.09 / 0.68 | 0.10 / 0.92 | 0.11 / 1.6 |
+| thumb-position hook mean / max (mm, slide > 0.3) | - | - | - | 0.01 / 12.9 |
+
+Hands lab: m5 (round 3's bake, frames 660-960) `T:\unreal\musician\renders\m5\index.html`; m6 (this bake, frames 120-480)
+`T:\unreal\musician\renders\m6\index.html`. QA renders and window tests: `T:\unreal\musician\motion\work\dev4\`.
+
+### Results (round 3, for comparison)
 
 Round 3 bakes `T:\unreal\musician\motion\bake\musicians_r5\` (LATEST.txt): `cello_*` (cellist on body E, brain cello_demo.json,
 64 s), `violin_right_*` and `violin_left_*` (violin_demo.json, 73 s incl. the rest position 23.5-29.5 s), `viola_right_*`
@@ -1241,23 +1332,25 @@ mean with gaps to 55 mm where her short arm could not reach.
 QA renders (Blender): `T:\unreal\musician\motion\work\dev3\` (vp2 = the new violin hold, vb2 = bow hand, vr3 = rest and
 transitions, ce1 / ce2 = cello on body E).
 
-### Open problems
+### Open problems (after round 4)
 
-* Violin / viola: the jawbone sits only 4-6 cm above the collarbone on these MetaHumans, so the hold has a thin pad with ~8 mm
-  tissue compression instead of a 2-4 cm shoulder rest (a taller stack would lift the head); jaw contact 3.5-5.6 mm off, viola
-  support 12 mm off. The bow on the E string at the frog stands steep (roll 34 + the E level): within real practice but worth a
-  teacher's look in the lab. In rest the curled left fingertips touch the board's edge (skin into the board up to 7 mm, rest only).
-* Pizzicato hold (right.* from the brain) not built (no demo score uses pizz yet); trill finger shape beyond the brain's down
-  oscillation; vibrato style on the violin.
-* Cello: the thumb base still hooks below the board's treble edge in thumb-position transitions (max ~9 mm, mean 0.2 mm; a
-  corrective term made the stops worse); middle / ring fingers through each other by up to 4 mm in thumb position.
-* Cello on body E: 36 frames with finger pops (round 2 on cellist_C: 17; mostly thumb-position entries / exits and the new pinky
-  place), a 16 mm bow-arm reach shortfall at the worst frame, right wrist deviation p95 37 deg, grip 3.2 mm mean: the grip table
-  and the thumb-position transitions were tuned on the short-armed body and need another pass on E.
+* Violin / viola hold: these MetaHumans have 4-6 cm between jawbone and collarbone ridge, so the hold is a player without a
+  shoulder rest with 4-5.4 mm tissue give and the jaw 2.5-8 mm off the chin cup's centre (violin_right worst); a body with a
+  longer neck / lower shoulders ([characters]) would allow a real low rest. The G-string elbow stands ~15 cm above the shoulder
+  joint at mid-bow (instrument height on these bodies; lower poles bent the wrist). violin_right's right-wrist deviation p95 is
+  35 deg (round 3: 21; violin_left 19, viola 20): its steeper roll (27 deg) leaves less room in the grip.
+* Cello: 27 frames with left-finger pops (pressed index / pinky while the hand moves its set string with a barred index, 49-55 s;
+  thumb-position entries); one sounding-stop transient of 10 mm (max), p95 0.05 mm. The hand-frame solve can still switch
+  between local optima in fast crossings; a swivel-continuity term for the left arm was tried and cost stop accuracy.
+* Thumb position: hook mean 0.01 mm, max 12.9 mm in single frames at the start / end of a transition (the thumb still beside the
+  neck as it comes around; the metric counts it). Middle / ring "overlap" 4 mm is the skin metric's search radius, not visible.
+* Pizzicato: violin pluck pad 13 mm and thumb anchor 9-18 mm off (placement turns the hand only; a full 6-DOF hand solve with both
+  contacts is next); transition pops (cello 12, violin 14 frames); the carried bow's tip is turned by a fixed rule, not checked
+  against the head / left arm. Not yet in the four main bakes (no pizz in the demo scores; pizz bakes in workdev46).
+* Rest position: the palm grips the neck ~7 mm into its surface (skin compression, no clothes); no rest <-> play pop, but the
+  rest hand's look in Unreal is not yet reviewed at close range.
+* Trill finger shape beyond the brain's down oscillation; violin vibrato style.
 * The viola plays the violin demo a fifth lower until [brain] writes a viola score.
-* The cello bake uses rigs from `cellist_E_mh_body.fbx`: the hands lab character must be the rebuilt MHC_cellist (body E,
-  [characters] chain_r2d), otherwise the arm bones are stretched onto the old mesh.
-
 
 ## Status
 
