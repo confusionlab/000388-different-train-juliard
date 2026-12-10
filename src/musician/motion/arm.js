@@ -118,7 +118,7 @@ export class Arm {
 // Shoulder girdle for reach: when the wrist target lies beyond a comfortable reach (share of the arm's length), the clavicle
 // protracts / elevates towards it (up to maxDeg), the way a player brings the shoulder forward at the tip of the bow. Smooth in
 // the target. Returns the clavicle's new local rotation (or the given one).
-export function reachClavicle(rig, pose, sd, W, arm, comfort = 0.93, maxDeg = 20) {
+export function reachClavicle(rig, pose, sd, W, arm, comfort = 0.93, maxDeg = 20, travelMax = 0.06) {
   const clav = rig.bone(`clavicle_${sd}`), S = pose.p.get(`upperarm_${sd}`), C = pose.p.get(clav.name);
   const L = (arm.L1 + arm.L2);
   const need = v3.dist(S, W) - comfort * L;
@@ -127,7 +127,7 @@ export function reachClavicle(rig, pose, sd, W, arm, comfort = 0.93, maxDeg = 20
   if (need <= 0) return { lR, deg: 0 };
   // soft saturation of the shoulder travel (m) and the rotation that moves the shoulder towards the target about the clavicle root
   const len = v3.dist(C, S);
-  const travel = 0.06 * Math.tanh(need / 0.06);
+  const travel = travelMax * Math.tanh(need / travelMax);
   const ang = Math.min(maxDeg * DEG, Math.asin(Math.min(1, travel / len)));
   const d1 = v3.norm(v3.sub(S, C)), d2 = v3.norm(v3.sub(W, C));
   const ax = v3.cross(d1, d2);

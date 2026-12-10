@@ -112,6 +112,30 @@ export class Performer {
     return { R: best.R, p: best.p };
   }
 
+  // The trunk takes part in the bow arm's reach: when the bow hand is far (towards the tip, far strings) the upper body turns the
+  // bow shoulder forward and leans a little more over the instrument, smooth in the distance. Shared by the frames and the grip
+  // table (round 4: the table was built on the body without it, so at the tip of the A string its cells were solved with the
+  // arm out of reach and kept a 13 mm / 60 deg off grip).
+  trunkReach(locals, localP, pose, Wt) {
+    const rig = this.rig, shR = pose.p.get('upperarm_r');
+    const need = v3.dist(shR, Wt) - 0.86 * (this.armR.L1 + this.armR.L2);
+    const s = need > 0 ? Math.tanh(need / 0.07) : 0;
+    if (!(s > 0)) return { s: 0, locals, pose };
+    const turn = (this.cello ? 15 : 12) * s, lean = (this.cello ? 8 : 4) * s;     // cello round 4: players lean in at the tip
+    const apply = (sg) => {
+      const loc = { ...locals };
+      for (const bn of ['spine_03', 'spine_04', 'spine_05']) {
+        const bb = rig.bone(bn), pb = pose.R.get(bb.parent);
+        const Rw = m3.mul(m3.mul(m3.axisAngle([0, 0, 1], sg * turn / 3 * DEG), m3.axisAngle(m3.mulv(pose.R.get(bn), m3.tmulv(bb.R, [1, 0, 0])), lean / 3 * DEG)), pose.R.get(bn));
+        loc[bn] = m3.tmul(pb, Rw);
+      }
+      return loc;
+    };
+    let best = null;
+    for (const sg of [1, -1]) { const loc = apply(sg); const ps = rig.fk(loc, localP); const d = v3.dist(ps.p.get('upperarm_r'), Wt); if (!best || d < best.d) best = { d, loc, ps }; }
+    return { s, locals: best.loc, pose: best.ps };
+  }
+
   // Independent check of the final bow against the strings (round 3; the hands lab's BowContact camera made the bow look as if
   // it sat on the bridge): the hair's string-facing surface line (the touching ribbon edge) against each played string's axis.
   // gap_mm = hair surface to string surface at the crossing (0 = touching, - = pressing in); bridge_mm = the crossing's distance
@@ -217,7 +241,18 @@ export class Performer {
       const S0 = pose.p.get('upperarm_r'), Rc0 = pose.R.get('clavicle_r');
       this.bowHand.buildTable((u, level) => {
         const bc = this.placer.place({ u, level, sound_point: 0.1, contact: 1, lift: 0, tilt: 0.1, skew: 0 }, tipSign);
-        return { Tb: { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) }, S: S0, Rclav: Rc0, arm: this.armR, pole: poleFor(level / (this.inst.n - 1)), poleWeight: poleWR };
+        const Tbc = { R: m3.mul(T.R, bc.R), p: v3.add(m3.mulv(T.R, bc.p), T.p) };
+        let S1 = S0, Rc1 = Rc0;
+        if (!process.env.MOTION_TABLE_NOREACH) {
+          // the same trunk turn and shoulder protraction the frames will use at this bow place
+          const a2 = this.bowHand.adapt(u), hb = this.bowHand._handBF(a2.R, a2.K), Wt = v3.add(m3.mulv(Tbc.R, hb.p), Tbc.p);
+          const tr = this.trunkReach(locals, localP, pose, Wt);
+          let ps = tr.pose;
+          const rc = reachClavicle(rig, ps, 'r', Wt, this.armR);
+          if (rc.deg > 0) ps = rig.fk({ ...tr.locals, clavicle_r: rc.lR }, localP);
+          S1 = ps.p.get('upperarm_r'); Rc1 = ps.R.get('clavicle_r');
+        }
+        return { Tb: Tbc, S: S1, Rclav: Rc1, arm: this.armR, pole: poleFor(level / (this.inst.n - 1)), poleWeight: poleWR };
       }, this.inst.n);
       this.tableMs = Date.now() - T0;
     }
@@ -235,31 +270,31 @@ export class Performer {
     // ---------------- trunk takes part in the reach: when the bow hand is far (towards the tip, far strings) the upper body turns
     // the bow shoulder forward and leans a little more over the instrument (smooth in the distance, before both arms are solved)
     {
-      const Wt = wristEst();
-      const need = v3.dist(shR, Wt) - 0.86 * (this.armR.L1 + this.armR.L2);
-      const s = need > 0 ? Math.tanh(need / 0.07) : 0;
-      if (s > 0) {
-        const turn = 12 * s, lean = 4 * s;
-        const apply = (sg) => {
-          const loc = { ...locals };
-          for (const bn of ['spine_03', 'spine_04', 'spine_05']) {
-            const bb = rig.bone(bn), pb = pose.R.get(bb.parent);
-            const Rw = m3.mul(m3.mul(m3.axisAngle([0, 0, 1], sg * turn / 3 * DEG), m3.axisAngle(m3.mulv(pose.R.get(bn), m3.tmulv(bb.R, [1, 0, 0])), lean / 3 * DEG)), pose.R.get(bn));
-            loc[bn] = m3.tmul(pb, Rw);
-            // keep the parent chain consistent for the next bone: recompute after each
-          }
-          return loc;
-        };
-        let best = null;
-        for (const sg of [1, -1]) { const loc = apply(sg); const ps = rig.fk(loc, localP); const d = v3.dist(ps.p.get('upperarm_r'), Wt); if (!best || d < best.d) best = { d, loc }; }
-        Object.assign(locals, best.loc);
-        pose = rig.fk(locals, localP);
-        shR = pose.p.get('upperarm_r');
-      }
+      const tr = this.trunkReach(locals, localP, pose, wristEst());
+      if (tr.s > 0) { Object.assign(locals, tr.locals); pose = tr.pose; shR = pose.p.get('upperarm_r'); }
+      const s = tr.s;
       report.trunkReach = s;
       // (round 1-2 let the bow off square by up to 10 deg where cellist_C's short arms could not reach; dropped in round 3 with
       // the rebuilt body E: the bow stays square to the string + the planned skew)
       report.reachSkew = 0;
+    }
+    // ---------------- the cello rocks with the player (round 4): its back rests on the chest and its endpin on the floor, so when the
+    // trunk sways or leans in / turns for the tip, the instrument turns about the endpin tip with the chest contact (the hold
+    // solved at t = 0 stays the reference). Without this the chest went up to 15 mm into the static cello's back in the tip
+    // passages, and any lean towards the tip made it worse.
+    if (this.cello && !process.env.MOTION_CELLO_STATIC) {
+      const L0 = rig.body.landmarks, chestPt = (ps) => {
+        const st = carry(rig, ps, 'spine_05', L0.sternum);
+        const fw = v3.norm(m3.mulv(ps.R.get('spine_05'), m3.tmulv(rig.bone('spine_05').R, [0, -1, 0])));
+        return v3.madd(st, fw, CELLO_STYLE.chestGap);
+      };
+      if (!this._chest0) { const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }); this._chest0 = chestPt(p0); this._pinW = v3.add(m3.mulv(T.R, this._hold.endpinTipIF), T.p); }
+      const c1 = chestPt(pose), E = this._pinW;
+      const Rd = m3.between(v3.sub(this._chest0, E), v3.sub(c1, E));
+      T = { R: m3.mul(Rd, this._hold.T.R), p: v3.add(E, m3.mulv(Rd, v3.sub(this._hold.T.p, E))) };
+      report.celloRock_deg = +(m3.angle(Rd, m3.I()) / DEG).toFixed(2);
+      bp = this.placer.place(B, tipSign);
+      Tb = { R: m3.mul(T.R, bp.R), p: v3.add(m3.mulv(T.R, bp.p), T.p) };
     }
     // ---------------- head guard: the head stays clear of the neck / pegbox / pegs (the trunk's reach and sway move it; the cello
     // does not move). If the real head skin comes within headClear of the instrument, the neck joints tilt the head away along
@@ -341,9 +376,10 @@ export class Performer {
       report.lead_mm = { hand: +(v3.dist(H.p, Tb.p) * 1000).toFixed(1), wrist: +(v3.dist(Wl.p, Tb.p) * 1000).toFixed(1) };
     }
     const ctxR = { S: shR, Rclav: pose.R.get('clavicle_r'), arm: this.armR, pole: poleUse, poleWeight: poleWR,
-      phi0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.phi : null };
+      phi0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.phi : null,
+      dx0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.dx : null };
     let rr = this.bowHand.solveTable(TbPlay || Tb, B.u, B.level, ctxR, TbPlay ? { force: 0 } : mod);
-    this._phiR = { t, phi: rr.sol.phi };
+    this._phiR = { t, phi: rr.sol.phi, dx: TbPlay ? null : this.bowHand.lastDx };
     if (TbPlay) {
       // rest <-> play (round 3): interpolated in ARM space - the wrist on an arc lifted forward / up, the elbow's direction, and the
       // hand's rotation relative to the forearm (small at both ends) - and the bow follows the hand. Slerping the bow itself made
@@ -371,7 +407,7 @@ export class Performer {
     report.bow = { contact: B.contact, u: B.u, uContact: bp.uContact, ...this.bowCheck(T, Tb, B, bp), skew_deg: report.reachSkew || 0, theta_deg: bp.theta / DEG, tipSign };
     report.debug.gripR = rr.K;
     report.debug.right = [solR.short * 1000, solR.wrist.flex / DEG, solR.wrist.dev / DEG, solR.wrist.twist / DEG, report.right.grip_mm].map((v) => +v.toFixed(1));
-    report.debug.gripTargets = rr.report.map((r) => r.target); report.debug.gripContacts = rr.report.map((r) => r.contact);
+    report.debug.gripTargets = rr.report.map((r) => r.target); report.debug.gripContacts = rr.report.map((r) => r.contact); report.debug.gripErr = rr.report.map((r) => +r.err_mm.toFixed(2));
     pose = rig.fk(locals, localP);
     return { locals, localP, pose, props: { instrument: T, bow: Tb }, report, bowIF: bp };
   }

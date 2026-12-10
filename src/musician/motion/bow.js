@@ -254,7 +254,9 @@ export class BowHand {
         const fin = this.solveFingers(I, this._handBF(R2, K2), 16, false);
         const r = [];
         for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' ? 0.5 : 0.4)); r.push(f.dev / 15); }
-        const armed = ctx && this.kind !== 'cello';
+        // round 4: the cello too (body E's longer arm made the pedagogical frame alone leave the wrist 30-45 deg deviated
+        // towards the tip; a good cello bow arm keeps the hand in line with the forearm, pronation does the work)
+        const armed = !!ctx;
         r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((armed ? 30 : 14) * DEG)));
         if (armed) {
           // violin / viola (round 3): the hold's frame from pedagogy alone left the wrist 40-46 deg deviated with this arm (the
@@ -407,19 +409,77 @@ export class BowHand {
   // at bow changes). mod.force: contact force (pronation).
   solveTable(Tb, u, level, ctx, mod = {}) {
     const { x: x0, th } = this.lookup(u, level);
-    const x = mod.dx ? x0.map((v, i) => v + mod.dx[i]) : x0;
-    const a = this.adapt(u, x, mod.force || 0);
-    const hb = this._handBF(a.R, a.K);
-    const Th = mod.TbHand || Tb;
-    let Rh = m3.mul(Th.R, hb.R), W = v3.add(m3.mulv(Th.R, hb.p), Th.p);
-    if (mod.TbWrist) {
-      // the wrist leads the knuckles: the forearm end is where the bow's frog will be a little later; the hand turns about the
-      // wrist so the knuckles stay at their own (less advanced) place
-      const Kh = v3.add(m3.mulv(Th.R, a.K), Th.p);
-      const W2 = v3.add(m3.mulv(mod.TbWrist.R, hb.p), mod.TbWrist.p);
-      Rh = m3.mul(m3.between(v3.sub(Kh, W), v3.sub(Kh, W2)), Rh); W = W2;
+    const xT = mod.dx ? x0.map((v, i) => v + mod.dx[i]) : x0;
+    const place = (x) => {
+      const a = this.adapt(u, x, mod.force || 0);
+      const hb = this._handBF(a.R, a.K);
+      const Th = mod.TbHand || Tb;
+      let Rh = m3.mul(Th.R, hb.R), W = v3.add(m3.mulv(Th.R, hb.p), Th.p);
+      if (mod.TbWrist) {
+        // the wrist leads the knuckles: the forearm end is where the bow's frog will be a little later; the hand turns about the
+        // wrist so the knuckles stay at their own (less advanced) place
+        const Kh = v3.add(m3.mulv(Th.R, a.K), Th.p);
+        const W2 = v3.add(m3.mulv(mod.TbWrist.R, hb.p), mod.TbWrist.p);
+        Rh = m3.mul(m3.between(v3.sub(Kh, W), v3.sub(Kh, W2)), Rh); W = W2;
+      }
+      return { a, hb, Rh, W };
+    };
+    const armOpts = (coarse) => ({ poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0, coarse });
+    // round 4: a small per-frame refinement of the hand within the hold (6 DOF, regularised 5 mm / 10 deg to the table and
+    // 1 mm / 1.5 deg to the previous frame). The table is solved on the body at the first frame; near full extension (the tip,
+    // the far string) a few cm of trunk sway changed the wrist by 40-60 deg (cello on body E: dev -61, short 23 mm). Now the
+    // hand gives within the grip so the wrist stays near neutral and the arm in reach; the fingers follow on the stick.
+    let dx = [0, 0, 0, 0, 0, 0];
+    const vl = this.kind !== 'cello';
+    // the hand turns about the fingers' contacts on the stick (the grip's centre, BF), not about the knuckles: d = [pos, rot]
+    // -> the hand-in-BF offset that rotates the hand by rot about the pivot and moves it by pos
+    const piv = v3.lerp(this.gripTarget('thumb').p, this.gripTarget('middle').p, 0), K0 = this.adapt(u, xT, mod.force || 0).K;
+    const toX = (d) => { const rv = d.slice(3, 6), Rr = rotv(rv), kc = v3.sub(K0, piv); const sh = v3.sub(m3.mulv(Rr, kc), kc); return [d[0] + sh[0], d[1] + sh[1], d[2] + sh[2], ...rv]; };
+    if (this.refine !== false) {
+      const prevDx = ctx.dx0 || null;
+      if (prevDx) dx = prevDx.slice();
+      const res = (d) => {
+        const dd = toX(d), pl = place(xT.map((v, i) => v + dd[i]));
+        const so = ctx.arm.solve(ctx.S, pl.W, pl.Rh, ctx.pole, armOpts(true));
+        const w = so.wrist;
+        const r = [w.flex / ((vl ? 22 : 24) * DEG), w.dev / ((vl ? 9 : 7) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), so.short * 1000 / 1.5];
+        // the thumb (and the placed pinky) stay on their places with the table's finger posture: the hand turns around them
+        for (const f of ['thumb', ...(this.fixed.has('pinky') ? ['pinky'] : [])]) {
+          const ch = this.chains[f], gt = this.gripTarget(f), hw = { R: pl.Rh, p: pl.W };
+          const fk = ch.fk(f === 'thumb' ? hw : this.metaFrom(hw, f), th[f]);
+          const sp = ch.support(fk[this.grip[f].seg === 2 ? 1 : 2], this.seg[f], v3.neg(m3.mulv(Tb.R, gt.n)));
+          r.push(v3.dist(sp, v3.add(m3.mulv(Tb.R, gt.p), Tb.p)) * 1000 / (f === 'thumb' ? 1.5 : 3));
+        }
+        {
+          // the index stays on the stick (its middle phalanx: distance of its nearest skin to the stick surface)
+          const ch = this.chains.index, hw = { R: pl.Rh, p: pl.W }, fk = ch.fk(this.metaFrom(hw, 'index'), th.index), T2 = fk[this.grip.index.seg === 2 ? 1 : 2];
+          const st = this.bow.stickAt(this.grip.index.x), a0 = v3.add(m3.mulv(Tb.R, st.p), Tb.p), ad = m3.mulv(Tb.R, [1, 0, 0]);
+          let mn = Infinity;
+          for (const q of this.seg.index.pts) { const rel = v3.sub(v3.add(T2.p, m3.mulv(T2.R, q)), a0); mn = Math.min(mn, v3.len(v3.sub(rel, v3.scale(ad, v3.dot(rel, ad)))) - st.r); }
+          r.push(mn * 1000 / 3);
+        }
+        for (let i = 0; i < 6; i++) r.push(d[i] / (i < 3 ? 0.005 : 10 * DEG));
+        if (prevDx) for (let i = 0; i < 6; i++) r.push((d[i] - prevDx[i]) / (i < 3 ? 0.001 : 1.5 * DEG));
+        return r;
+      };
+      let cur = res(dx), e = cur.reduce((q, v) => q + v * v, 0);
+      for (let it = 0; it < 3; it++) {
+        const J = [];
+        for (let j = 0; j < 6; j++) { const h = j < 3 ? 0.0004 : 0.006; const d2 = dx.slice(); d2[j] += h; J.push(res(d2).map((v, i) => (v - cur[i]) / h)); }
+        const A2 = J.map((a2) => J.map((b2) => a2.reduce((q, v, i) => q + v * b2[i], 0)));
+        for (let k = 0; k < 6; k++) A2[k][k] += 1e-3 + A2[k][k] * 0.05;
+        const g = J.map((a2) => -a2.reduce((q, v, i) => q + v * cur[i], 0));
+        const st = solveLin(A2, g);
+        if (!st) break;
+        let ok = false, step = 1;
+        for (let ls = 0; ls < 3; ls++) { const d2 = dx.map((v, i) => v + st[i] * step); const c2 = res(d2), e2 = c2.reduce((q, v) => q + v * v, 0); if (e2 < e) { dx = d2; cur = c2; e = e2; ok = true; break; } step *= 0.5; }
+        if (!ok) break;
+      }
     }
-    const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0 });
+    const dX = toX(dx), x = xT.map((v, i) => v + dX[i]);
+    const { a, hb, Rh, W } = place(x);
+    const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, armOpts(false));
+    this.lastDx = dx;
     const handW = { R: Rh, p: sol.W };
     // where the arm falls short the fingers keep the table's grip shape (continuously: the pull to it grows with the shortfall)
     this.prev = th; this.proxW = 4 + 60 * smooth(sol.short / 0.012);
@@ -454,9 +514,11 @@ export class BowHand {
       const r = [];
       for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' || f.name === 'middle' ? 0.5 : 1.0)); r.push(f.dev / 15); }
       const w = sol.wrist, vl = this.kind !== 'cello';
-      // violin / viola: the wrist counts more and the hand may turn further within the hold (the deviation was 40 deg)
-      r.push(w.flex / ((vl ? 22 : 30) * DEG), w.dev / ((vl ? 9 : 15) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((vl ? 20 : 10) * DEG)));
+      // the wrist counts more and the hand may turn further within the hold (violin round 3: the deviation was 40 deg; cello
+      // round 4 on body E: 37 deg p95 towards the tip). The hand-stick angle really changes over the stroke (the fingers' slant
+      // on the stick opens towards the tip), so the hand turns within the hold rather than the wrist breaking.
+      r.push(w.flex / ((vl ? 22 : 24) * DEG), w.dev / ((vl ? 9 : 5) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((vl ? 20 : 35) * DEG)));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, Rh };
     };
