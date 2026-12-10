@@ -149,9 +149,17 @@ export function coherentStep(ch, parent, th, prev, resid, contact, lim, iters, c
   const dmax = Math.max(ch.thumb ? Math.hypot(dd[0], dd[1], dd[4]) : Math.hypot(dd[0], dd[1]), ...dd.slice(2, 4).map(Math.abs));
   if (dmax <= lim) return th;
   if (contact) {
-    const prox = (fk, t2) => { const r = resid(fk, t2); for (let i = 0; i < t2.length; i++) r.push((t2[i] - prev[i]) / lim * 0.6); return r; };
-    const s2 = ch.solve(parent, prev, prox, iters);
-    return contactErr(ch.fk(parent, s2.th)) < 0.0003 ? s2.th : th;
+    // round 4: a ladder of weaker pulls to the previous frame; the first (= nearest to it) that still holds the contact within
+    // 0.3 mm wins. One strong pull alone often missed the contact and the full branch jump was taken (the cello's pressed
+    // index / pinky popped 25-58 deg in a frame when the hand frame moved with an extension or a vibrato).
+    let start = prev;
+    for (const wp of [0.6, 0.3, 0.15, 0.07]) {
+      const prox = (fk, t2) => { const r = resid(fk, t2); for (let i = 0; i < t2.length; i++) r.push((t2[i] - prev[i]) / lim * wp); return r; };
+      const s2 = ch.solve(parent, start, prox, iters);
+      if (contactErr(ch.fk(parent, s2.th)) < 0.0003) return s2.th;
+      start = s2.th;
+    }
+    return th;
   }
   // velocity limit: the whole step scaled so no joint (the thumb's CMC: its three parameters together) turns more than lim
   const d = th.map((v, i) => v - prev[i]);

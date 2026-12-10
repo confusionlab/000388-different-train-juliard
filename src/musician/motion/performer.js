@@ -22,6 +22,7 @@ export class Performer {
     this.placer = new BowPlacer(this.inst, this.bowGeo);
     this.bowHand = new BowHand(rig, this.bowGeo, kind, 'r');
     this.skin = opts.skin || null; this.cloud = opts.cloud || null;     // collision proxies (collide.js)
+    if (this.cloud && !this.cello) this.lh.instCloud = this.cloud.filter((q) => q[1] > (this.inst.spec.neck?.heel_y ?? 0.13) - 0.04);   // rest position: the neck and the upper bout
     this.holdStatic = opts.holdStatic ?? true;      // the cello hold from the base pose at t = 0 (players don't move the cello)
     this._hold = null;
   }
@@ -226,8 +227,11 @@ export class Performer {
     // elbow of the bow arm: out to the right and down; higher towards the strings on the far side (cello: the A string)
     // bow-arm elbow: cello out to the right and down, higher towards the A string; violin / viola out to the right about the
     // hand's height, higher for the lower strings (Galamian: the elbow on the plane of the string)
-    const poleFor = (l) => this.cello ? v3.norm([-1.0, 0.1, -0.35 + 0.6 * l]) : v3.norm([-1.0, 0.25, -0.45 + 0.35 * (1 - l)]);
-    const poleWR = this.cello ? 0.6 : 1.2;
+    // violin / viola: z of the elbow pole per level, weight (round 4 tried lower / stiffer poles: the elbow came down 2-5 cm but
+    // the wrist flexed 40-50 deg at the tip; kept)
+    const VP = (process.env.VPOLE || '-0.45,0.35,1.2').split(',').map(Number);
+    const poleFor = (l) => this.cello ? v3.norm([-1.0, 0.1, -0.35 + 0.6 * l]) : v3.norm([-1.0, 0.25, VP[0] + VP[1] * (1 - l)]);
+    const poleWR = this.cello ? 0.6 : VP[2];
     const poleR = poleFor(lvl);
     if (!this.bowHand.ref) {
       // the reference grip is chosen together with a natural arm at a canonical stroke: mid-bow, between the middle strings
@@ -380,6 +384,93 @@ export class Performer {
       dx0: this._phiR && Math.abs(t - this._phiR.t) < 0.1 ? this._phiR.dx : null };
     let rr = this.bowHand.solveTable(TbPlay || Tb, B.u, B.level, ctxR, TbPlay ? { force: 0 } : mod);
     this._phiR = { t, phi: rr.sol.phi, dx: TbPlay ? null : this.bowHand.lastDx };
+    // ---------------- pizzicato (round 4; right.* from the brain): the bow is carried in the hand with its frog over the end of
+    // the fingerboard above the plucked string and its tip turned up out of the way; the plucking finger's real pad goes to
+    // the pluck point (reach: 0 = hovering 15 mm above .. 1 = on the string; pull: the string drawn sideways by depth at the
+    // release); violin / viola: the thumb leaves the frog and braces on the fingerboard's treble corner (the bow then rests in
+    // the other fingers). Arco <-> pizz follows right.blend: the wrist on an arc lifted away from the strings, the hand's
+    // rotation slerped, the bow carried by the hand.
+    const RT = S.right, pzk = RT && (RT.blend || 0) > 0.001 && !TbPlay && !process.env.MOTION_NOPIZZ ? smooth(RT.blend) : 0;
+    report.pizz = pzk;
+    let pizzFix = null;
+    if (pzk > 0) {
+      const n1 = this.inst.n - 1, pl = RT.pluck || { finger: 1, string: B.level, sound_point: 0.21, reach: 0, pull: 0, depth: 0.004, anchor: 'none' };
+      const lvP = Math.max(0, Math.min(n1, pl.string));
+      const bz = this.placer.place({ u: 0, level: lvP, sound_point: Math.max(0.05, pl.sound_point - 0.05), contact: 0, lift: 0.04, tilt: 0, skew: 0 }, tipSign);
+      let TbZ = { R: m3.mul(T.R, bz.R), p: v3.add(m3.mulv(T.R, bz.p), T.p) };
+      { // the tip turned up 35 deg about the string direction through the frog
+        const ax = m3.mulv(T.R, [0, 1, 0]);
+        const UPD = +(process.env.PZ_UP ?? 0);
+        let Ru = m3.axisAngle(ax, UPD * DEG);
+        if (m3.mulv(m3.mul(Ru, TbZ.R), [1, 0, 0])[2] < m3.mulv(m3.mul(m3.axisAngle(ax, -UPD * DEG), TbZ.R), [1, 0, 0])[2]) Ru = m3.axisAngle(ax, -UPD * DEG);
+        TbZ = { R: m3.mul(Ru, TbZ.R), p: TbZ.p };
+      }
+      const bh = this.bowHand, fi = pl.finger === 2 ? 'middle' : 'index', ch = bh.chains[fi];
+      const z0 = bh.solveTable(TbZ, 0, lvP, { ...ctxR, phi0: null, dx0: null }, { force: 0 });
+      // the pluck point on the string (IF): sound_point x the open string from the bridge, above it by the reach, drawn sideways
+      const st = this.inst._str(lvP), Pif = this.inst.stringPoint(lvP, pl.sound_point * st.L);
+      const nI = this.inst.boardNormal(Pif[0], Pif[1]), across = v3.norm(v3.perp([this.inst.trebleSign, 0, 0], nI));
+      const Pt = v3.add(m3.mulv(T.R, v3.add(Pif, v3.add(v3.scale(nI, st.radius + 0.004 + (1 - (pl.reach || 0)) * 0.015), v3.scale(across, -(pl.pull || 0) * (pl.depth || 0))))), T.p);
+      const nW = m3.mulv(T.R, nI);
+      const thPl = ch.fromAnat({ mcpFlex: 40, mcpAbd: 0, pipFlex: 35, dipFlex: 15 });
+      const sp0 = ch.support(ch.fk(bh.metaFrom({ R: z0.Rh, p: z0.sol.W }, fi), thPl)[2], ch.seg3, v3.neg(nW));
+      const d = v3.sub(Pt, sp0);
+      let Wp = v3.add(z0.sol.W, d), Rp = z0.Rh;
+      {
+        // the hand (with the bow) turns about the plucking finger's pad so the forearm is not over-supinated (the frog grip
+        // carried to the fingerboard end left it 95-130 deg supinated): pick the turn about the forearm axis with the most
+        // natural twist (near the bow hold's -50 deg)
+        const fa = v3.norm(v3.sub(z0.sol.W, z0.sol.E));
+        // violin / viola: the thumb's anchor on the board corner counts too (its tip with a braced posture)
+        let Cw = null, thA = null;
+        if (pl.anchor === 'board_corner') {
+          const fb = this.inst.fb, yC = fb.end_y + 0.004, xC = this.inst.trebleSign * (this.inst.boardHalfWidth(yC) - 0.002);
+          Cw = v3.add(m3.mulv(T.R, [xC, yC, this.inst.boardZ(xC, yC)]), T.p);
+          thA = bh.chains.thumb.fromAnat({ cmcFlex: 15, cmcAbd: 30, mcpFlex: 15, ipFlex: 15, cmcRoll: 0 });
+        }
+        let best = null;
+        for (let a = -90; a <= 90; a += 5) {
+          const Rr = m3.axisAngle(fa, a * DEG), R2 = m3.mul(Rr, Rp), W2 = v3.add(Pt, m3.mulv(Rr, v3.sub(Wp, Pt)));
+          const so = this.armR.solve(shR, W2, R2, poleUse, { ...this.bowHand.armSd, poleWeight: poleWR, coarse: true });
+          let c = ((so.wrist.twist / DEG + 50) / 25) ** 2 + (so.wrist.flex / (25 * DEG)) ** 2 + (so.wrist.dev / (20 * DEG)) ** 2 + (so.short * 1000 / 3) ** 2 + (a / 60) ** 2;
+          if (Cw) { const tc = bh.chains.thumb, tip = tc.support(tc.fk({ R: R2, p: W2 }, thA)[2], tc.seg3, v3.neg(nW)); c += (v3.dist(tip, Cw) / 0.012) ** 2; }
+          if (!best || c < best.c) best = { c, R2, W2, a };
+        }
+        Rp = best.R2; Wp = best.W2; report.pizzTurn = best.a;
+      }
+      // blend from the arco hand: wrist on an arc lifted along the board normal, rotation slerped
+      const Wa = rr.sol.W, Ra = rr.Rh, k = pzk;
+      const lift = v3.scale(nW, 0.06);
+      const b0 = v3.add(v3.lerp(Wa, Wp, 0.33), lift), c0 = v3.add(v3.lerp(Wa, Wp, 0.66), v3.scale(lift, 0.8)), mu = 1 - k;
+      const W = [0, 1, 2].map((i) => mu * mu * mu * Wa[i] + 3 * mu * mu * k * b0[i] + 3 * mu * k * k * c0[i] + k * k * k * Wp[i]);
+      const Rh = slerpM3(Ra, Rp, k);
+      const sol = this.armR.solve(shR, W, Rh, poleUse, { ...bh.armSd, poleWeight: poleWR });
+      const uB = B.u * (1 - k), lvB = B.level + (lvP - B.level) * k;
+      rr = bh.holdFromHand({ R: Rh, p: sol.W }, sol, uB, lvB, ctxR);
+      Tb = rr.Tb;
+      bp = { ...bp, R: m3.tmul(T.R, Tb.R), p: m3.tmulv(T.R, v3.sub(Tb.p, T.p)) };
+      // the plucking finger to the pluck point, the violin thumb to the board corner (blended by k from the grip)
+      const handW = { R: Rh, p: sol.W };
+      const fixF = (name, parent, target, nrm, pref) => {
+        const c2 = bh.chains[name];
+        const th0 = rr.th?.[name] || pref;
+        const sol2 = c2.solve(parent, pref, (fk, th) => { const r = v3.sub(c2.support(fk[2], c2.seg3, v3.neg(nrm)), target).map((v) => v * 2000); for (let j = 0; j < th.length; j++) r.push((th[j] - pref[j]) * 0.15); return r; }, 20);
+        const th = th0.map((v, j) => v + (sol2.th[j] - v) * k);
+        const lr = c2.locals(th); const out = {}; c2.c.names.forEach((nm, j) => { out[nm] = lr[j]; });
+        return { out, err: v3.dist(c2.support(c2.fk(parent, sol2.th)[2], c2.seg3, v3.neg(nrm)), target) * 1000 };
+      };
+      const fp = fixF(fi, bh.metaFrom(handW, fi), Pt, nW, thPl);
+      Object.assign(rr.locals, fp.out);
+      pizzFix = { pluck_err_mm: +fp.err.toFixed(2), reach: pl.reach, finger: fi };
+      if (pl.anchor === 'board_corner') {
+        const fb = this.inst.fb, yC = fb.end_y + 0.004, xC = this.inst.trebleSign * (this.inst.boardHalfWidth(yC) - 0.002);
+        const Cw = v3.add(m3.mulv(T.R, [xC, yC, this.inst.boardZ(xC, yC)]), T.p);
+        const tp = fixF('thumb', handW, Cw, nW, bh.chains.thumb.fromAnat({ cmcFlex: 15, cmcAbd: 30, mcpFlex: 15, ipFlex: 15, cmcRoll: 0 }));
+        Object.assign(rr.locals, tp.out);
+        pizzFix.thumb_anchor_err_mm = +tp.err.toFixed(2);
+      }
+    }
+    report.pizzFix = pizzFix; report.debug.pizz = pizzFix;
     if (TbPlay) {
       // rest <-> play (round 3): interpolated in ARM space - the wrist on an arc lifted forward / up, the elbow's direction, and the
       // hand's rotation relative to the forearm (small at both ends) - and the bow follows the hand. Slerping the bow itself made

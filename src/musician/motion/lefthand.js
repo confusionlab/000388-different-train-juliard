@@ -152,7 +152,12 @@ export class LeftHand {
       const axTp = v3.norm(v3.add(v3.add(v3.scale(eaK, -Math.cos(r)), v3.scale(nK, Math.sin(r))), v3.scale(esK, -Math.sin(l))));
       const klTp = v3.neg(esK);
       const lw = (a, b) => v3.norm(v3.lerp(a, b, w));
-      return { K: v3.lerp(K, Ktp, w), axis: lw(axis, axTp), kl: lw(kl, klTp), n, es, ea, dm, semis };
+      // the transition (round 4): the hand rises off the neck as the thumb comes up from behind it around the treble edge, so
+      // its base clears the edge (a hook term in the frame solve fought the stops instead): a lift along the board normal and a
+      // little towards the treble side, largest mid-way
+      const lift = (+(process.env.LH_TPLIFT ?? 0.018)) * Math.sin(Math.PI * w);
+      const Kl = v3.add(v3.lerp(K, Ktp, w), v3.add(v3.scale(nK, lift), v3.scale(eaK, 0.4 * lift)));
+      return { K: Kl, axis: lw(axis, axTp), kl: lw(kl, klTp), n, es, ea, dm, semis };
     }
     return { K, axis, kl, n, es, ea, dm, semis };
   }
@@ -240,6 +245,7 @@ export class LeftHand {
     // rest position (violin / viola on the lap, ctx.rest -> 1): the hand only holds the neck; it may turn around it so the wrist
     // straightens (the playing frame left the wrist flexed 70 deg there)
     const rest = ctx.rest || 0;
+    this._rest = rest;
     const regR = (14 + 22 * wtp + 40 * rest) * DEG, regK = 0.012 + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
@@ -360,7 +366,9 @@ export class LeftHand {
       const tg = targets[k];
       const parent = metaW[k];
       // a free finger in thumb position (usually the pinky) rests curled: its hover place matters little
-      const loose = fs.role === 'free' ? this.tpw(L) : 0;
+      // rest position (violin / viola on the lap, round 4): lifted fingers relax around the neck, their hover place is loose
+      const restW = this._rest > 0.05 && tg.down < 0.45 ? this._rest : 0;
+      const loose = Math.max(fs.role === 'free' ? this.tpw(L) : 0, restW);
       const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
       const cosA = Math.cos((90 - st.approach) * DEG);
@@ -381,6 +389,9 @@ export class LeftHand {
         // collisions on the real skin: no phalanx into the board, not into the previous finger
         r.push(boardPen(ch.skinPoints(fk), padTol) / 0.0015);
         if (capsPrev && tg.down < 0.45) r.push(ch.overlap(fk, capsPrev) / 0.0015);     // pressing neighbours may squeeze together
+        // rest: the curled fingers stay 2 mm off the instrument's real surface (neck, board edge, ribs); round 3 had the
+        // fingertips 7 mm into the board's edge there
+        if (restW && this.instCloud) { let pen = 0; for (const w of ch.skinPoints(fk)) { const q = this.instCloud.nearest(m3.tmulv(T.R, v3.sub(w, T.p)), 0.012); if (q && 0.002 - q.d > pen) pen = 0.002 - q.d; } r.push(restW * pen / 0.001); }
         return r;
       };
       const th0 = prevF?.[k] || hov;
@@ -413,6 +424,8 @@ export class LeftHand {
       for (let j = 0; j < 5; j++) r.push((th[j] - pref[j]) * 0.08);
       if (this.prev?.t) for (let j = 0; j < 5; j++) r.push((th[j] - this.prev.t[j]) / (3 * DEG) * 0.05);
       r.push(boardPen(ch.skinPoints(fk)) / 0.0015);
+      // thumb position: the base of the thumb stays above the board's treble edge (no hook down beside the board)
+      if (tw > 0.05) r.push(edgeHook(fk, ch) * tw / 0.0015);
       return r;
     };
     const prevT = this.prev?.t;

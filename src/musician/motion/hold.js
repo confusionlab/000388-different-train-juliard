@@ -152,14 +152,23 @@ export function celloHold(rig, pose, inst, style = CELLO_STYLE, ctx = {}) {
 export const VIOLIN_STYLE = {
   az: 40, azSd: 4,           // deg: the neck's direction left of straight ahead (horizontal plane)
   el: 5, elSd: 3,            // deg: scroll above the horizontal (about level with the chin; higher lifts the left arm)
-  roll: 35, rollSd: 3,       // deg: the E side lower (top towards the bow arm), 30-45
-  rollMin: 28, rollMax: 46,
+  // deg: the E side lower (top towards the bow arm). Round 4: measured ~20 deg (the instrument's lateral axis against the
+  // player's horizontal plane, Frontiers in Psychology 2022, doi 10.3389/fpsyg.2022.1017039); round 3's 35 put the bow on the
+  // E string 61 deg tip-up and the G-string elbow above the shoulder
+  roll: +(process.env.VROLL || 20), rollSd: 4,
+  rollMin: 14, rollMax: 30,
   // m: shoulder rest / pad (+ shirt) between the shoulder / collarbone skin and the back. Teachers' 2-4 cm presumes a jaw
   // 8-10 cm above the collarbone; the MetaHumans here have 4-6 cm (measured on the skin), so the rest is solved per body
   // from a 2 cm prior down to a thin pad.
   // (negative = the trapezius / collarbone tissue and the clothes compressed under the instrument)
-  collarGap: 0.015, collarGapSd: 0.01, collarGapMin: -0.008, collarGapMax: 0.045,
-  sink: 0.008,               // m: soft tissue (trapezius, collarbone pad, clothes) may give this much under the instrument
+  // round 4: a player without a shoulder rest (the back on the collarbone over a thin cloth): tissue give at most 4 mm
+  // (round 3 ended at -8.5 mm, a visible dent), the chin may lift a little (nodMin -4). A pad >= 3 mm or a shoulder lift
+  // (shoulderLift: the left clavicle raised about its root) were tried: the support contact on these bodies is carried by
+  // spine_04, so the lift stays ~0, and a pad pushes the jaw 11-13 mm off the chin cup (the jaw sits only 4-6 cm above the
+  // collarbone ridge on these MetaHumans; teachers' numbers presume 8-10 cm)
+  collarGap: 0.012, collarGapSd: 0.008, collarGapMin: -0.004, collarGapMax: 0.045,
+  shoulderLift: 0, shoulderLiftSd: 3, shoulderLiftMax: 8,     // deg: the left clavicle raised about its root
+  sink: 0.004,               // m: soft tissue (trapezius, collarbone pad, clothes) may give this much under the instrument
   buttonLat: 0.025, buttonLatSd: 0.02,   // m: the end button left of the throat's midline
   jawGap: -0.004,            // m: jaw skin to the chin cup's centre (- = the jaw sits into the cup and its soft tissue gives)
 };
@@ -247,6 +256,10 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
   // forced a 6.7 cm rest and the scroll 20 deg up.
   const st = carry(rig, pose, 'spine_05', rig.body.landmarks.sternum);
   const torsoAll = ctx.skin ? ctx.skin.world(pose, ctx.skin.of(['spine_05', 'spine_04', 'spine_03', 'clavicle_l', 'clavicle_r'])) : [];
+  // shoulder lift: points carried by the left clavicle turn up about its root (deg)
+  const clavC = pose.p.get('clavicle_l');
+  const liftR = (a) => { const R1 = m3.axisAngle(fH, a * DEG); return v3.dot(m3.mulv(R1, left), [0, 0, 1]) > 0 ? R1 : m3.axisAngle(fH, -a * DEG); };
+  const lifted = (q, a) => (a && (q.bone === 'clavicle_l' || q.bone === 'clavicle_out_l') ? { ...q, p: v3.add(clavC, m3.mulv(liftR(a), v3.sub(q.p, clavC))) } : q);
   const support = torsoAll.filter((q, i) => i % 2 === 0 && v3.dot(v3.sub(q.p, piv), left) > 0.01 && q.p[2] > st[2] + 0.06 && q.n[2] > 0.2);
   const torsoFree = torsoAll.filter((q, i) => i % 3 === 0);
   const cloud = ctx.cloud;
@@ -256,9 +269,10 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
   const backH = new Map(), HC = 0.005;
   if (backCloud) backCloud.P.forEach((q, i) => { if (backCloud.N[i][2] < -0.5) { const k = Math.floor(q[0] / HC) + ',' + Math.floor(q[1] / HC); const o = backH.get(k); if (o === undefined || q[2] < o) backH.set(k, q[2]); } });
   const backZ = (xq, yq) => backH.get(Math.floor(xq / HC) + ',' + Math.floor(yq / HC));
-  const supportGap = (T, dbg = null) => {
+  const supportGap = (T, dbg = null, lift = 0) => {
     const ds = [];
-    for (const q of support) {
+    for (const q0 of support) {
+      const q = lifted(q0, lift);
       const l = m3.tmulv(T.R, v3.sub(q.p, T.p));
       const bz = backZ(l[0], l[1]);
       if (bz === undefined || l[2] > bz + 0.03) continue;           // not under the back (or far above it: the clearance terms see that)
@@ -275,7 +289,7 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
   const Rinit = m3.frameXZ(xW, v3.cross(xW, yW));
   // x = [p (3), rotation (3), collarbone gap, head turn, nod, tilt (deg)]
   const place = (x) => ({ R: m3.mul(rotOf(x), Rinit), p: x.slice(0, 3) });
-  const HP = style.head || { turn: 30, turnSd: 5, nod: 6, nodSd: 3, nodMin: 0, nodMax: 11, tilt: 5, tiltSd: 3 };
+  const HP = style.head || { turn: 30, turnSd: 5, nod: 6, nodSd: 3, nodMin: -4, nodMax: 11, tilt: 7, tiltSd: 4 };
   const rotHead = (x, p) => v3.add(piv, m3.mulv(headTurn(fH, left, x.slice(7, 10)), v3.sub(p, piv)));
   const resid = (x, full = true) => {
     const T = place(x);
@@ -285,7 +299,7 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
     const nBack = m3.mulv(T.R, [0, 0, -1]);
     let r;
     if (backCloud && support.length) {
-      const d = supportGap(T);
+      const d = supportGap(T, null, x[10] || 0);
       r = [d === null ? 30 : (d - x[6]) * 600, 0, 0];                       // the rest touches (1.7 mm)
     } else {
       const cq = v3.madd(c, nBack, x[6]);
@@ -301,21 +315,22 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
     const yaz = Math.atan2(v3.dot(y, left), v3.dot(y, fH)), yel = Math.asin(clamp(y[2], -1, 1)), xrl = Math.asin(clamp(-xx[2], -1, 1));
     r.push((yaz / DEG - style.az) / style.azSd, (yel / DEG - style.el) / style.elSd, (xrl / DEG - style.roll) / style.rollSd);
     r.push((x[7] - HP.turn) / HP.turnSd, (x[8] - HP.nod) / HP.nodSd, (x[9] - HP.tilt) / HP.tiltSd);
+    r.push(((x[10] || 0) - style.shoulderLift) / style.shoulderLiftSd, (x[10] || 0) < 0 ? -(x[10]) / 0.3 : (x[10] || 0) > style.shoulderLiftMax ? ((x[10]) - style.shoulderLiftMax) / 0.3 : 0);
     r.push(x[8] > HP.nodMax ? (x[8] - HP.nodMax) / 0.5 : x[8] < HP.nodMin ? (x[8] - HP.nodMin) / 0.5 : 0);
     r.push(xrl / DEG < style.rollMin ? (xrl / DEG - style.rollMin) / 0.5 : xrl / DEG > style.rollMax ? (xrl / DEG - style.rollMax) / 0.5 : 0);     // a teacher's limit: the head rests on the chinrest, it does not hang over it
     if (full && cloud && !process.env.NOBAR) {
       // head (except around the jaw's contact) and chest stay clear of the instrument
       // (neck_01 skin included: the end button and the chinrest's front must not cut into the neck)
       const hp = headPts0.filter((q) => v3.dist(q.p, lm0.jaw) > 0.035).map((q) => ({ p: rotHead(x, q.p) }));
-      const ch1 = clearance(hp, cloud, T, 0.03, 0.002), ch2 = clearance(torsoFree, cloud, T, 0.03, 0.002);
+      const ch1 = clearance(hp, cloud, T, 0.03, 0.002), ch2 = clearance(torsoFree.map((q) => lifted(q, x[10] || 0)), cloud, T, 0.03, 0.002);
       r.push(ch1.soft < -style.sink ? (-style.sink - ch1.soft) / 0.004 : 0, ch2.soft < -style.sink ? (-style.sink - ch2.soft) / 0.004 : 0);
     }
     return r;
   };
   // start: the chin cup under the turned jaw, style orientation
   const jaw0 = rotHead([0, 0, 0, 0, 0, 0, 0, HP.turn, HP.nod, HP.tilt], lm0.jaw);
-  let x = [...v3.sub(v3.add(jaw0, [0, 0, -style.jawGap]), m3.mulv(Rinit, ch)), 0, 0, 0, style.collarGap, HP.turn, HP.nod, HP.tilt];
-  const steps = [1e-4, 1e-4, 1e-4, 1e-3, 1e-3, 1e-3, 1e-4, 0.05, 0.05, 0.05];
+  let x = [...v3.sub(v3.add(jaw0, [0, 0, -style.jawGap]), m3.mulv(Rinit, ch)), 0, 0, 0, style.collarGap, HP.turn, HP.nod, HP.tilt, style.shoulderLift + 1];
+  const steps = [1e-4, 1e-4, 1e-4, 1e-3, 1e-3, 1e-3, 1e-4, 0.05, 0.05, 0.05, 0.05];
   const n = x.length;
   if (style.probe) { x = [...v3.sub(v3.add(rotHead([0, 0, 0, 0, 0, 0, 0, ...style.probe], lm0.jaw), [0, 0, -style.jawGap]), m3.mulv(Rinit, ch)), 0, 0, 0, style.collarGap, ...style.probe]; style = { ...style, maxIt: 0 }; }
   let r = resid(x), e = r.reduce((a, b) => a + b * b, 0);
@@ -339,7 +354,7 @@ export function violinHold(rig, pose, inst, style = VIOLIN_STYLE, ctx = {}) {
     console.log('VHDBG head worst', c2.min, c2.worst && c2.worst.bone, c2.worst && toB(c2.worst.p), 'IF', c2.worst && m3.tmulv(T.R, v3.sub(c2.worst.p, T.p)).map((v) => +v.toFixed(3)));
     const sdbg = {}; supportGap(T, sdbg); console.log('VHDBG support', supportGap(T), 'worst', sdbg.w && sdbg.w.bone, sdbg.w && toB(sdbg.w.p), 'IF', sdbg.w && sdbg.w.l.map((v) => +v.toFixed(3)), 'button', toB(v3.add(m3.mulv(T.R, spec.body.end_button), T.p)), 'chin', toB(v3.add(m3.mulv(T.R, ch), T.p)), 'jaw', toB(rotHead(x, lm0.jaw)));
   }
-  return { T, landmarks: lm0, collarGap: x[6], head: { turn: x[7], nod: x[8], tilt: x[9], R: headTurn(fH, left, x.slice(7, 10)), fH, left }, residual: r.map((v) => +v.toFixed(3)),
+  return { T, landmarks: lm0, collarGap: x[6], shoulderLift: x[10] || 0, shoulderLiftR: liftR(x[10] || 0), head: { turn: x[7], nod: x[8], tilt: x[9], R: headTurn(fH, left, x.slice(7, 10)), fH, left }, residual: r.map((v) => +v.toFixed(3)),
     az: Math.atan2(v3.dot(y, left), v3.dot(y, fH)) / DEG, el: Math.asin(y[2]) / DEG, roll: Math.asin(-xx[2]) / DEG,
     collar_mm: +(Math.abs(r[0]) / 0.6).toFixed(1), supportGap: supportGap(T), jaw_mm: +(v3.len(r.slice(3, 6)) / 0.3).toFixed(1) };
 }

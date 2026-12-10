@@ -48,7 +48,7 @@ export class Arm {
       const Wc = v3.madd(S, u, dc);
       const res = this._bones(S, E, Wc, Rh);
       const w = this.wrist(res.Rl, Rh);
-      let c = (w.flex / (55 * DEG)) ** 2 + (w.dev / (22 * DEG)) ** 2 + (w.twist / (80 * DEG)) ** 2 * 0.5;
+      let c = (w.flex / ((opts.flexSd ?? 55) * DEG)) ** 2 + (w.dev / ((opts.devSd ?? 22) * DEG)) ** 2 + (w.twist / (80 * DEG)) ** 2 * 0.5;
       c += (opts.poleWeight ?? 1.5) * (phi / (40 * DEG)) ** 2;
       if (opts.center !== undefined && opts.center !== null) c += 4 * ((phi - opts.center) / (12 * DEG)) ** 2;     // stay on the previous frame's branch
       if (opts.avoid) c += opts.avoid(E);

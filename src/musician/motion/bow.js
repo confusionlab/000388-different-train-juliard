@@ -138,6 +138,9 @@ export class BowHand {
     this.palmarH = m3.tmulv(this.hand.R, rig.hands[sd].palmar);
     this.prev = null; this.prevX = null; this.ref = null;
     this.drape = true;
+    // the bow arm's elbow swivel weighs wrist flexion like deviation (round 4: with the arm's default 55 deg flexion scale the
+    // violin's elbow rose above the shoulder and the wrist flexed 60-80 deg once the instrument's roll was set to 20 deg)
+    this.armSd = process.env.ARMSD0 ? {} : { flexSd: 25, devSd: 20 };
     // violin / viola: the pinky stands curved ON TOP of the stick over the frog's back half (Galamian; Flesch): an explicit place,
     // not a drape (draped, it hung below the stick in the hands lab)
     // cello: the pinky curved over the stick on its far side (Mantel; Potter), not hanging beside the frog: the GRIP place below
@@ -262,7 +265,7 @@ export class BowHand {
           // violin / viola (round 3): the hold's frame from pedagogy alone left the wrist 40-46 deg deviated with this arm (the
           // "pencil" look in the hands lab); the reference now also asks for a natural wrist at the canonical stroke
           const Rh = m3.mul(ctx.Tb.R, R2), hb = this._handBF(R2, K2), W = v3.add(m3.mulv(ctx.Tb.R, hb.p), ctx.Tb.p);
-          const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
+          const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { ...this.armSd, poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
           r.push(sol.wrist.flex / (18 * DEG), sol.wrist.dev / (10 * DEG), Math.max(0, Math.abs(sol.wrist.twist) - 50 * DEG) / (12 * DEG), sol.short * 1000 / 3);
         }
         return { r, fin, R: R2, K: K2 };
@@ -311,7 +314,7 @@ export class BowHand {
       if (ctx) {
         // a natural arm at the canonical bow pose: neutral wrist with the elbow near its preferred place
         const Rh = m3.mul(ctx.Tb.R, hw.R), W = v3.add(m3.mulv(ctx.Tb.R, hw.p), ctx.Tb.p);
-        const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
+        const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { ...this.armSd, poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
         r.push(sol.wrist.flex / (20 * DEG), sol.wrist.dev / (12 * DEG), Math.max(0, Math.abs(sol.wrist.twist) - 60 * DEG) / (15 * DEG), sol.short * 1000 / 3);
       }
       return { r, fin, R, K };
@@ -424,7 +427,7 @@ export class BowHand {
       }
       return { a, hb, Rh, W };
     };
-    const armOpts = (coarse) => ({ poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0, coarse });
+    const armOpts = (coarse) => ({ ...this.armSd, poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0, coarse });
     // round 4: a small per-frame refinement of the hand within the hold (6 DOF, regularised 5 mm / 10 deg to the table and
     // 1 mm / 1.5 deg to the previous frame). The table is solved on the body at the first frame; near full extension (the tip,
     // the far string) a few cm of trunk sway changed the wrist by 40-60 deg (cello on body E: dev -61, short 23 mm). Now the
@@ -435,7 +438,7 @@ export class BowHand {
     // -> the hand-in-BF offset that rotates the hand by rot about the pivot and moves it by pos
     const piv = v3.lerp(this.gripTarget('thumb').p, this.gripTarget('middle').p, 0), K0 = this.adapt(u, xT, mod.force || 0).K;
     const toX = (d) => { const rv = d.slice(3, 6), Rr = rotv(rv), kc = v3.sub(K0, piv); const sh = v3.sub(m3.mulv(Rr, kc), kc); return [d[0] + sh[0], d[1] + sh[1], d[2] + sh[2], ...rv]; };
-    if (this.refine !== false) {
+    if (this.refine !== false && !process.env.NOREFINE) {
       const prevDx = ctx.dx0 || null;
       if (prevDx) dx = prevDx.slice();
       const res = (d) => {
@@ -508,7 +511,7 @@ export class BowHand {
       const a = this.adapt(u, x);
       const hb = this._handBF(a.R, a.K);
       const Rh = m3.mul(Tb.R, hb.R), W = v3.add(m3.mulv(Tb.R, hb.p), Tb.p);
-      const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, coarse: !commit, range: 80 * DEG });
+      const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { ...this.armSd, poleWeight: ctx.poleWeight ?? 1.0, coarse: !commit, range: 80 * DEG });
       const handW = { R: Rh, p: virtual ? W : sol.W };
       const fin = this.solveFingers(Tb, handW, iters, commit, a.flex);
       const r = [];

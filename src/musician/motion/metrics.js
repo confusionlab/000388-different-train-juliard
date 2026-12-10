@@ -89,6 +89,7 @@ export class Metrics {
       if (isFinite(c.liftClear)) this.d.liftClear.push(c.liftClear * 1000);
       const o = fingerOverlap(this.rig, fr.pose, 'l');
       this.d.fingerOverlap.push(o.depth * 1000);
+      if (o.depth > 0.002) this.worst.push({ frame: i, t: +t.toFixed(3), overlap_mm: +(o.depth * 1000).toFixed(1), pair: o.pair, phal: o.phal });
       if (this.P.skin && this.P.cloud && i % 3 === 0) {
         const bi = bodyInstrument(this.P.skin, fr.pose, fr.props.instrument, this.P.cloud, { armL: ['upperarm_l', 'lowerarm_l'], armR: ['upperarm_r', 'lowerarm_r'], legs: ['thigh_l', 'calf_l', 'thigh_r', 'calf_r'], torso: ['spine_03', 'spine_04', 'spine_05', 'clavicle_l', 'clavicle_r', 'head', 'neck_01', 'neck_02'] });
         this.d.armLInst.push(bi.armL * 1000); this.d.armRInst.push(bi.armR * 1000); this.d.legsInst.push(bi.legs * 1000); this.d.torsoInst.push(bi.torso * 1000);
