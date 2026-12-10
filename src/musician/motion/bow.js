@@ -107,7 +107,7 @@ export const GRIP = {
     index: { x: 0.046, psi: 55, seg: 2, pose: { mcpFlex: 30, mcpAbd: 6, pipFlex: 45, dipFlex: 25 } },
     middle: { x: 0.014, psi: 80, seg: 2, pose: { mcpFlex: 35, mcpAbd: 0, pipFlex: 60, dipFlex: 45 } },
     ring: { x: -0.006, psi: 95, seg: 2, pose: { mcpFlex: 38, mcpAbd: -4, pipFlex: 62, dipFlex: 45 } },
-    pinky: { x: -0.022, psi: 95, seg: 3, pose: { mcpFlex: 40, mcpAbd: -8, pipFlex: 60, dipFlex: 35 } },
+    pinky: { x: -0.018, psi: 62, seg: 3, pose: { mcpFlex: 40, mcpAbd: -8, pipFlex: 60, dipFlex: 35 } },
   },
   // violin BF: +z = up (away from the strings), +y = towards the player: fingers drape over the far side (-y), pinky curved on top
   violin: {
@@ -140,7 +140,8 @@ export class BowHand {
     this.drape = true;
     // violin / viola: the pinky stands curved ON TOP of the stick over the frog's back half (Galamian; Flesch): an explicit place,
     // not a drape (draped, it hung below the stick in the hands lab)
-    this.fixed = new Set(kind === 'cello' ? [] : ['pinky']);
+    // cello: the pinky curved over the stick on its far side (Mantel; Potter), not hanging beside the frog: the GRIP place below
+    this.fixed = new Set(process.env.CELLO_PINKY_DRAPE && kind === 'cello' ? [] : ['pinky']);
     // explicit hold frames in BF (see reference()); cello: hand axis down the strings (-y) slanted to the tip (+x) and a little
     // outward (+z); knuckles 4 cm above, 1.5 cm outside the stick at the ferrule
     this.explicit = kind === 'cello' ? { axis: [0.30, -0.90, 0.25], K: [0.014, 0.040, 0.020] } : { axis: [0.45, -0.75, -0.45], K: [0.016, 0.030, 0.035] };
@@ -148,7 +149,7 @@ export class BowHand {
   gripTarget(name) {
     const g = this.grip[name];
     // explicit contact places from the bow spec ([instrument] frog.contacts) for fingers that do not drape
-    const sc = this.fixed?.has(name) && this.bow.frog?.contacts?.[name];
+    const sc = this.fixed?.has(name) && this.kind !== 'cello' && this.bow.frog?.contacts?.[name];
     if (sc) return { p: sc.p, n: sc.n };
     const st = this.bow.stickAt(g.x);
     const ps = g.psi * DEG;
