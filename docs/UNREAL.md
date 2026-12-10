@@ -429,4 +429,11 @@ cloth vertex inside the posed skin over the take, frames > 2 mm of 34) on the pr
   the simulated and the pushed position (it never ends deeper than the sim had it).
 * Skirt (dress): the skirt now collides with the bodice (`c_jacket`); its waistband sits outside the bodice (band ease = bodice waist ease +
   `d_band_gap` 6 mm; with 8 mm under a 10 mm bodice the bodice showed through the top 3 cm of the skirt in every frame); the waistband ring
-  is pinned 1 cm deeper and the pin fades to the hip value over `d_band_fade` 8 cm instead of in one row.
+  is pinned 1 cm deeper and the pin fades to the hip value over `d_band_fade` 8 cm instead of in one row. What was left of the jagged
+  streaks under the waistband were the skirt's own folds intersecting in the seated hip crease: the skirt sim now has self collision
+  (+7 % time; side by side `T:\unreal\musician\characters\cloth_r2\skirt_r1_p2_selftest.jpg`: round 1 / without / with).
+
+On the bake (violin_right, musicians_r4, 2191 frames; sims 40 min under a 16-sim CPU load, otherwise ~20): sleeves 1.8 / 0.0 mm, jacket
+1.2, trousers 1.7 (0 frames > 2 mm). Still open there: the lapels (skinned, not simulated) sink up to 25 mm into the raised left shoulder of
+the violin hold, the shirt V shows through the jacket on the left chest, and the shirt collar meets the violin (19.5 mm), which rests on it.
+Results and resume commands: `T:\unreal\musician\characters\cloth_r2.md`.
