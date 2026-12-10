@@ -310,8 +310,18 @@ export class Performer {
       const lo = 1 - Math.min(1, Math.max(0, L.string / (this.inst.n - 1)));
       pole = v3.norm(v3.lerp([-0.15, -0.15, -1.0], [-0.75, -0.1, -0.65], lo));
     }
-    if (this.cloud && !this._bodyCloud) { const hy = this.inst.spec.neck.heel_y; this._bodyCloud = this.cloud.filter((q) => q[1] < hy - 0.005); }
-    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud });
+    if (this.cloud && !this._bodyCloud) {
+      // the instrument's BODY (ribs, plates, below the neck heel) without the fingerboard's overhang and the space under it: the
+      // fingers and knuckles work right above the board (round 3's first version included it and pushed the violin hand off the
+      // stops)
+      const inst = this.inst, hy = inst.spec.neck.heel_y, fb = inst.fb;
+      this._bodyCloud = this.cloud.filter((q) => {
+        if (q[1] >= hy - 0.005) return false;
+        if (q[1] > fb.end_y - 0.003 && Math.abs(q[0]) < inst.boardHalfWidth(Math.min(q[1], fb.nut_y)) + 0.004 && q[2] > inst.boardZ(0, q[1]) - 0.035) return false;
+        return true;
+      });
+    }
+    const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud, rest: this.cello ? 0 : 1 - smooth(blendP) });
     Object.assign(locals, res.locals);
     const sol = res.sol;
     report.left = { heel_mm: res.heel === null || res.heel === undefined ? null : +(res.heel * 1000).toFixed(1), short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat })) };

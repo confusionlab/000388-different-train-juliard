@@ -46,6 +46,9 @@ export const CELLO_LH = {
 export const VIOLIN_LH = {
   ...CELLO_LH,
   semis: [0, 2, 3, 5],
+  // no heel clearance on the violin / viola: in 3rd-5th position the base of the hand rests against the upper rib as a guide
+  // (Galamian); with an air-gap term the hand was pushed off the stops (round 3 test: 0.5 mm mean vs 0.002 without)
+  heelClear: null,
   ka0: 0.016, kaSlope: 0.35,
   kn0: 0.006, knSlope: 0.35,
   ks: 0.002,
@@ -234,7 +237,10 @@ export class LeftHand {
     const thumbT = this.thumbTarget(L, T);
     const wtp = this.tpw(L);
     // in thumb position the frame formula is only a starting point: the wrist-straight and pad terms decide more
-    const regR = (14 + 22 * wtp) * DEG, regK = 0.012, wFlex = (25 - 10 * wtp) * DEG, wDev = (14 - 4 * wtp) * DEG;
+    // rest position (violin / viola on the lap, ctx.rest -> 1): the hand only holds the neck; it may turn around it so the wrist
+    // straightens (the playing frame left the wrist flexed 70 deg there)
+    const rest = ctx.rest || 0;
+    const regR = (14 + 22 * wtp + 40 * rest) * DEG, regK = 0.012 + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
       const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
@@ -255,7 +261,7 @@ export class LeftHand {
       }
       const w = sol.wrist;
       r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      if (ctx.bodyCloud) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); r.push(hc < HEEL_CLEAR ? (HEEL_CLEAR - hc) / (+process.env.HEELW || 0.0005) : 0); }
+      if (ctx.bodyCloud && this.style.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = this.style.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
       // stay near the technique frame, and near the previous frame's solution (temporal coherence: no jitter)
       r.push(...x.slice(0, 3).map((v) => v / regK), ...x.slice(3, 6).map((v) => v / regR));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
@@ -288,7 +294,7 @@ export class LeftHand {
     this.prevX = x;
     const fin = evalX(x, 30, true);
     const locals = { ...ctx.arm.locals(ctx.Rclav, fin.sol, fin.hp.Rh), ...fin.fin.locals };
-    const heel = ctx.bodyCloud ? this.heelClear(T, { R: fin.hp.Rh, p: fin.sol.W }, fin.sol, ctx.bodyCloud) : null;
+    const heel = ctx.bodyCloud && this.style.heelClear !== null ? this.heelClear(T, { R: fin.hp.Rh, p: fin.sol.W }, fin.sol, ctx.bodyCloud) : null;
     return { locals, report: fin.fin.report, sol: fin.sol, base, x, heel };
   }
 
