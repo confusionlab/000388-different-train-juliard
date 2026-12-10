@@ -27,6 +27,8 @@ ap.add_argument("--sigma-s-albedo", type=float, default=2.5, help="pore / freckl
 ap.add_argument("--source", type=float, default=0.0, help="weight of the source model's mid-band colour (bl_src_albedo.py <p>_srcuv.png), 0 = off")
 ap.add_argument("--source-tone", type=float, default=0.0, help="weight of the source model's overall skin tone (needs --source), 0 = Epic's tone")
 ap.add_argument("--src-dark", type=float, default=0.45, help="darkest source mid-band value let through (log units; brows, stubble)")
+ap.add_argument("--brows", type=float, default=0.0, help="paint the source's brows (dark texels of the brow band) over Epic's brow patch, 0 = off")
+ap.add_argument("--brow-l", type=float, default=50.0, help="Lab L below which a source texel of the brow band counts as brow")
 ap.add_argument("--tone-lum", type=float, default=0.3, help="share of the source's brightness offset (its texture has baked light)")
 ap.add_argument("--tone-resid", type=float, default=0.6, help="share of the source's regional low-band colour inside the face window")
 ap.add_argument("--tone-clip", type=float, default=0.25, help="clip of that regional difference, log units")
@@ -140,6 +142,21 @@ if a.source > 0 and os.path.exists(f"{S}_srcuv.png"):
             bl = np.where(bb <= 0.04045, bb / 12.92, ((bb + 0.055) / 1.055) ** 2.4) * np.exp(a.source_tone * delta)[None, None, :]
             bs = np.where(bl <= 0.0031308, bl * 12.92, 1.055 * np.clip(bl, 0, None) ** (1 / 2.4) - 0.055)
             cv2.imwrite(f"{S}_body_albedo.png", np.clip(bs * 255 + 0.5, 0, 255).astype(np.uint8)); del bb, bl, bs
+        if a.brows > 0:
+            # the source's painted brows (dark, thick) replace Epic's light brow patch: dark source texels in the brow band of the UV,
+            # mapped into the new tone (source log colour - its raw cheek offset + the applied offset)
+            raw = np.median((slo - lo)[okc], axis=0)
+            band = np.zeros((hb, hb), np.float32)                                      # brows only: fringe above v 0.297, lid crease below 0.338
+            band[int(0.297 * hb):int(0.338 * hb), int(0.33 * hb):int(0.48 * hb)] = 1; band[int(0.297 * hb):int(0.338 * hb), int(0.52 * hb):int(0.68 * hb)] = 1
+            dark = ((lab[..., 0] < a.brow_l) & (dist < 0.005)).astype(np.float32) * band
+            dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            nc, lbl, stt, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8))         # drop specks: keep the brow bodies
+            keep = [i for i in range(1, nc) if stt[i, cv2.CC_STAT_AREA] > 0.15 * stt[1:, cv2.CC_STAT_AREA].max()] if nc > 1 else []
+            dark = np.isin(lbl, keep).astype(np.float32)
+            wb = np.clip(cv2.GaussianBlur(cv2.dilate(dark, np.ones((3, 3), np.uint8)), (0, 0), 1.5 * hb / 2048) * 1.4, 0, 1) * a.brows
+            SLb = SL - raw[None, None, :] + delta[None, None, :]
+            L2 = L2 * (1 - wb[..., None]) + np.minimum(SLb, L2) * wb[..., None]
+            rep["brow_cover"] = float((wb > 0.5).mean())
         rep["tone_delta_log"] = delta.tolist(); rep["tone_resid_cover"] = float((wt > 0.5).mean())
 lin2 = np.exp(L2)
 s2 = np.where(lin2 <= 0.0031308, lin2 * 12.92, 1.055 * np.clip(lin2, 0, None) ** (1 / 2.4) - 0.055)

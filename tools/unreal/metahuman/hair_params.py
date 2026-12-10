@@ -86,9 +86,9 @@ STYLES = {
         # side fade: length = SIDE_LEN[0] at SIDE_Z[0] (nape / above the ears, rel. to E.z) .. SIDE_LEN[1] at SIDE_Z[1]
         "SIDE_LEN": (0.0035, 0.016), "SIDE_Z": (-0.085, 0.045), "SIDE_LIFT_DEG": (28, 6), "SIDE_FLOW": (0.0, 0.55, -1.0),
         # top: length range, start angle from the normal (front / back), envelope = source shell * layer (LAYER range) + ENV_PAD
-        "TOP_LEN": (0.085, 0.13), "TOP_LEN_K": 2.2, "TOP_LEN_B": 0.032,   # guide length = K * shell at the root + B, clipped
-        "TOP_ANGLE_DEG": (8, 55), "LAYER": (0.35, 1.0), "ENV_PAD": 0.006, "ENV_SCALE": 1.22,
-        "TOP_FLOW": (-0.22, 1.0, 0.0), "TOP_BACK_DROP": 0.06,    # flow: back and a little to his right; behind the crown it turns down
+        "TOP_LEN": (0.10, 0.16), "TOP_LEN_K": 2.6, "TOP_LEN_B": 0.04,   # guide length = K * shell at the root + B, clipped
+        "TOP_ANGLE_DEG": (8, 55), "LAYER": (0.35, 1.0), "ENV_PAD": 0.010, "ENV_SCALE": 1.45,
+        "TOP_FLOW": (-0.22, 1.0, 0.0), "TOP_BACK_DROP": 0.0,    # flow: back and a little to his right; behind the crown it turns down
         # curls: helix radius / wavelength per clump (top), ramp from the root, child jitter; clump tightening towards the tip
         "CURL_R": (0.009, 0.015), "CURL_LAMBDA": (0.048, 0.068), "CURL_RAMP": 0.012, "CURL_JIT": 0.12, "CURL_PHASE_JIT": 0.2, "FRONT_UP": 1.0,
         "CLUMP_TIP": 0.8, "FRIZZ": 0.0003, "SIDE_WAVE": 0.0003,
