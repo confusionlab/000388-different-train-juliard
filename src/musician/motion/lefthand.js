@@ -15,7 +15,8 @@
 import { v3, m3, DEG, clamp, lerp, smooth } from './math.js';
 import { Chain, solveLin, coherentStep } from './chain.js';
 
-const HEEL_CLEAR = 0.008;       // m: heel of the hand / palm / wrist to the instrument's body (a small air gap: the hand does not rest on the rib)
+const HEEL_CLEAR = 0.008;
+const BANDS = { mcp: [25, 65], pip: [35, 95], dip: [5, 50], s: 12, w: 1 };   // comfortable joint ranges (deg) for the frame solve       // m: heel of the hand / palm / wrist to the instrument's body (a small air gap: the hand does not rest on the rib)
 export const CELLO_LH = {
   semis: [0, 1, 2, 3],          // fingers 1..4 above finger 1's place (no extension)
   ka0: 0.048, kaSlope: 0.30,    // knuckle centre beyond the played string towards the treble side: ka0 + kaSlope * (distance from the treble string)
@@ -64,7 +65,9 @@ export const VIOLIN_LH = {
 
 export class LeftHand {
   constructor(rig, inst, style = CELLO_LH, sd = 'l') {
-    this.rig = rig; this.inst = inst; this.style = style; this.sd = sd;
+    // LH_STYLE (JSON) overrides style fields for experiments
+    this.rig = rig; this.inst = inst; this.style = { ...style, ...(process.env.LH_STYLE ? JSON.parse(process.env.LH_STYLE) : {}) }; this.sd = sd;
+    this.ibLocal = rig.json.palm?.[sd]?.index_base_radial || null;     // radial side of the index base (hand-bone frame)
     this.fingers = ['index', 'middle', 'ring', 'pinky'].map((f) => new Chain(rig, sd, f));
     this.thumb = new Chain(rig, sd, 'thumb');
     const b = (n) => rig.bone(`${n}_${sd}`);
@@ -246,7 +249,8 @@ export class LeftHand {
     // straightens (the playing frame left the wrist flexed 70 deg there)
     const rest = ctx.rest || 0;
     this._rest = rest;
-    const regR = (14 + 22 * wtp + 40 * rest) * DEG, regK = 0.012 + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
+    const regR = ((this.style.regR ?? 14) + 22 * wtp + 40 * rest) * DEG, regK = (this.style.regK ?? 0.012) + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
+    const IB = this.style.indexBase, ibW = IB && this.ibLocal ? (1 - rest) * (1 - smooth(clamp((L.pos - IB.fade[0]) / (IB.fade[1] - IB.fade[0]), 0, 1))) : 0;
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
       const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
@@ -262,9 +266,12 @@ export class LeftHand {
         // comfort: MCP 25..65, PIP 35..95, DIP 5..50 (deg), abduction within +-15
         const a = f.anat, band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
         // thumb position: fingers stand arched on their tips (DIP flexed, no collapsed end joint); the bands weigh more
-        const kb = 1 + wtp, dipLo = 5 + 15 * wtp * (f.down > 0.45 ? 1 : 0);
-        r.push(kb * band(a.mcpFlex, 25, 65, 12), kb * band(a.pipFlex, 35, 95, 12), kb * band(a.dipFlex, dipLo, 50, 12), band(Math.abs(a.mcpAbd), 0, 15, 8));
+        const B = this.style.bands || BANDS, kb = (1 + wtp) * (B.w ?? 1), dipLo = B.dip[0] + 15 * wtp * (f.down > 0.45 ? 1 : 0);
+        r.push(kb * band(a.mcpFlex, B.mcp[0], B.mcp[1], B.s), kb * band(a.pipFlex, B.pip[0], B.pip[1], B.s), kb * band(a.dipFlex, dipLo, B.dip[1], B.s), band(Math.abs(a.mcpAbd), 0, 15, 8));
       }
+      // violin / viola (round 5): the radial side of the index base lightly at the neck's side (Galamian: the neck rests in the
+      // crook between the thumb and the index base) - fading out from 4th position, where the hand goes onto the shoulder
+      if (ibW > 0) { const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, this.ibLocal)), T.p)), d = this.inst.neckDist(q); this._ibGap = d; r.push(d !== null ? ibW * (d - IB.gap) / IB.sd : 0); }
       const w = sol.wrist;
       r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
       if (ctx.bodyCloud && this.style.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = this.style.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
@@ -382,7 +389,7 @@ export class LeftHand {
         const fx = m3.mulv(fk[1].R, ch.c.local[2].flex);
         r.push((1 - Math.abs(v3.dot(fx, tg.es))) * 2);
         const an = ch.anat(th);
-        r.push(((an.dipFlex - 0.55 * an.pipFlex) * DEG) * 0.6 * tg.down);
+        r.push(((an.dipFlex - (st.dipRatio ?? 0.55) * an.pipFlex) * DEG) * 0.6 * tg.down);
         r.push(th[1] * 0.4);
         for (const j of [0, 2, 3]) r.push((th[j] - hov[j]) * 0.25 * (1 - tg.down) + (th[j] - hov[j]) * 0.03);
         if (prevF?.[k]) { const wt = (tg.down > 0.45 ? 0.3 : 1) / (3 * DEG); for (let j = 0; j < 4; j++) r.push((th[j] - prevF[k][j]) * wt * 0.05); }

@@ -993,6 +993,30 @@ blender -b -P tools/musician/bl_qa.py -- <bake>\<kind>_qa.json --frames 30,100 -
 python tools/musician/qa_sheet.py <bake>\qa 30,100 [views]           -> contact sheets
 ```
 
+### Motion: engine API (stable; round 5)
+
+```js
+import { Performer } from './src/musician/motion/performer.js';
+const P = new Performer(rig, kind, specs, baseAnim, {
+  skin, cloud,                 // collision proxies (collide.js: rigs/<character>_skin.json, motion_data/<kind>_points.json)
+  baseFrame: 200,              // demo: one seated frame of baseAnim + synthetic breathing / sway (sway: 0 turns it off)
+  basePose,                    // real performance: { at(t) -> { R: { bone: rig-local 3x3 }, P: { pelvis: [x,y,z] } }, ref() -> same }
+  carryHold: true,             // violin / viola: the playing hold (instrument + the head's turn onto it) rides with spine_05
+});
+const fr = P.frame(state, t, stateFn);   // -> { locals, localP, pose, props: { instrument: T_IF->rig, bow: T_BF->rig }, report }
+```
+
+* `basePose.at(t)` gives the torso, head, legs and clavicles for time t (rig-local rotations, the pelvis position in the rig /
+  MetaHuman component frame, i.e. the actor's seat is wherever the anim puts the pelvis; Unreal places the actor). `ref()` is
+  the body every once-per-take solve uses: the cello / violin hold, the knees on the cello, the bow grip table, the rest-position
+  bow (default `at(0)`). Pick a typical playing frame for it.
+* `carryHold`: the hold is solved once on `ref()`; per frame it is carried by spine_05's world motion relative to `ref()` (a
+  violinist's instrument moves with the upper body). The cello needs nothing: it already rocks about its endpin with the chest.
+* CLI: `bake.mjs ... --base <anim.json> --base-follow [--base-fps 30] [--ref-frame k] [--carry-hold]` (frame = t x base-fps,
+  no synthetic sway). The demo path (no `basePose`) is unchanged.
+* Per-frame outputs used downstream: `props.instrument` / `props.bow` (IF / BF -> rig metres), `report.debug.contacts` (stops,
+  for the lab cameras), `report.bow` (contact check).
+
 ### Rig file (per character): `tools/musician/bl_rig_extract.py` -> `tools/musician/rigs/<character>.json`
 
 `blender -b -P tools/musician/bl_rig_extract.py -- <character> --fbx T:/unreal/metahuman/body/<mh>_mh_body.fbx`. One script for

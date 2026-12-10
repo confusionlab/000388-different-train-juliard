@@ -5,6 +5,9 @@
 //   node tools/musician/bake.mjs [--demo] [--player cellist] [--kind cello] [--fps 30] [--t0 0] [--t1 <end>]
 //        [--rig tools/musician/rigs/<player>.json] [--base T:/unreal/metahuman/anim/<player>_body_anim.json] [--base-frame 200]
 //        [--out T:/unreal/musician/motion/bake/<name>] [--name <name>]
+//        [--base-follow [--base-fps 30] [--ref-frame k] [--carry-hold]]   follow the base anim's frames (frame = t * base-fps, no
+//        synthetic sway; the once-per-take solves use frame k; violin / viola hold carried by spine_05) - the engine API used for
+//        real performances (docs/MUSICIAN.md "Motion: engine API")
 //
 // State source: src/musician/tracks.js (the brain) if it exists and --demo is not given, else the demo stand-in
 // (src/musician/motion/demo_state.js).
@@ -17,6 +20,7 @@ import { makeDemoState } from '../../src/musician/motion/demo_state.js';
 import { m3, v3, quat } from '../../src/musician/motion/math.js';
 import { Metrics } from '../../src/musician/motion/metrics.js';
 import { Skin, PointCloud } from '../../src/musician/motion/collide.js';
+import { BasePose } from '../../src/musician/motion/body.js';
 
 const argv = process.argv.slice(2);
 const opt = (k, d = null) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
@@ -50,7 +54,15 @@ const skinPath = opt('--skin', rigPath.replace(/\.json$/, '_skin.json'));
 const ptsPath = opt('--points', `tools/musician/motion_data/${kind}_points.json`);
 const skin = fs.existsSync(skinPath) ? new Skin(rig, JSON.parse(fs.readFileSync(skinPath, 'utf8'))) : null;
 const cloud = fs.existsSync(ptsPath) ? (() => { const j = JSON.parse(fs.readFileSync(ptsPath, 'utf8')); return new PointCloud(j.pts, j.nrm); })() : null;
-const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: +opt('--base-frame', 200), skin, cloud });
+let basePose = null;
+if (has('--base-follow')) {
+  // follow the frames: at(t) = frame t * base-fps; ref() = the reference frame (once-per-take solves)
+  const bfps = +opt('--base-fps', baseAnim.fps || 30), ref = +opt('--ref-frame', +opt('--base-frame', 200)), cel = kind === 'cello';
+  const bp = new BasePose(rig, baseAnim, { frame: null, sway: 0, lean: cel ? 7 : 0, neutralHead: !cel });
+  bp.fps = bfps;
+  basePose = { at: (t) => bp.at(t), ref: () => { const f = bp.frame; bp.frame = ref; const r = bp.at(0); bp.frame = f; return r; } };
+}
+const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: +opt('--base-frame', 200), skin, cloud, basePose, carryHold: has('--carry-hold') });
 const keyed = P.keyedBones();
 const metrics = new Metrics(rig, specs, P);
 

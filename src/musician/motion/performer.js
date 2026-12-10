@@ -16,7 +16,13 @@ export class Performer {
     this.inst = specs.instrument; this.bowGeo = specs.bowGeo; this.specs = specs;
     this.cello = kind === 'cello';
     // violin / viola: no forward lean over the instrument; the head starts neutral (the hold turns it onto the chinrest)
-    this.base = new BasePose(rig, baseAnim, { frame: opts.baseFrame ?? 200, sway: opts.sway ?? 1, lean: this.cello ? 7 : 0, neutralHead: !this.cello });
+    // Body base pose (engine API, round 5): opts.basePose = any object with at(t) -> { R: {bone: rig-local 3x3}, P: { pelvis } }
+    // (e.g. a BasePose following a performance's frames) and optionally ref() -> the same for the reference body the once-per-take
+    // solves use (instrument holds, knees, grip table, rest bow); default ref = at(0). Without it: one seated frame of baseAnim
+    // (opts.baseFrame) with synthetic breathing / sway (the demo). opts.carryHold (violin / viola): the playing hold (instrument
+    // and the head's turn onto it) rides with spine_05's motion relative to the reference body (a real performance moves).
+    this.base = opts.basePose || new BasePose(rig, baseAnim, { frame: opts.baseFrame ?? 200, sway: opts.sway ?? 1, lean: this.cello ? 7 : 0, neutralHead: !this.cello });
+    this.carryHold = !!opts.carryHold;
     this.lh = new LeftHand(rig, this.inst, this.cello ? CELLO_LH : VIOLIN_LH, 'l');
     this.armL = new Arm(rig, 'l'); this.armR = new Arm(rig, 'r');
     this.placer = new BowPlacer(this.inst, this.bowGeo);
@@ -26,6 +32,9 @@ export class Performer {
     this.holdStatic = opts.holdStatic ?? true;      // the cello hold from the base pose at t = 0 (players don't move the cello)
     this._hold = null;
   }
+
+  // the reference body (rig-local locals) of the once-per-take solves
+  baseRef() { return this._ref || (this._ref = this.base.ref ? this.base.ref() : this.base.at(0)); }
 
   // the keyed bones of the output
   keyedBones() {
@@ -41,7 +50,7 @@ export class Performer {
   // (thigh + calf + knee helpers) is KNEE_CONTACT outside the cello's body surface (trousers: light contact). Computed once from
   // the base pose at t = 0. Without a skin: the inner knee landmark against the spec's body outline.
   legsToCello(T) {
-    const rig = this.rig, b0 = this.base.at(0);
+    const rig = this.rig, b0 = this.baseRef();
     const locals0 = { ...b0.R };
     const pose0 = rig.fk(locals0, { pelvis: b0.P.pelvis });
     const out = {};
@@ -88,7 +97,7 @@ export class Performer {
   // forearm's twist is chosen so the tip stands up and forward, clear of the head and the legs. (Round 2 placed the bow by a
   // fixed frame and the hand followed it: wrist 40 deg deviated + 55 deg twisted, the "pencil" pinch in the lab.)
   bowRestFromHand(uRest = 0.74, level = 0) {
-    const rig = this.rig, p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis });
+    const rig = this.rig, p0 = rig.fk(this.baseRef().R, { pelvis: this.baseRef().P.pelvis });
     const fH = this._fwd, left = v3.cross([0, 0, 1], fH);
     const S = p0.p.get('upperarm_r');
     const W = v3.add(v3.lerp(p0.p.get('thigh_r'), p0.p.get('calf_r'), 0.62), [0, 0, 0.085]);      // on top of the thigh
@@ -174,7 +183,7 @@ export class Performer {
     const blendP = S.posture?.blend ?? 1;
     if (this.cello) {
       if (!this._hold || !this.holdStatic) {
-        const p0 = this.holdStatic ? rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }) : pose;
+        const p0 = this.holdStatic ? rig.fk(this.baseRef().R, { pelvis: this.baseRef().P.pelvis }) : pose;
         this._hold = celloHold(rig, p0, this.inst, CELLO_STYLE, { skin: this.skin, cloud: this.cloud });
       }
       T = this._hold.T;
@@ -184,19 +193,30 @@ export class Performer {
       // thigh, both from the body at t = 0; between them an arc away from the body. The head comes down onto the chinrest in the
       // last part of the rise (and leaves it first on the way down).
       if (!this._vh) {
-        const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis });
+        const p0 = rig.fk(this.baseRef().R, { pelvis: this.baseRef().P.pelvis });
         this._vh = violinHold(rig, p0, this.inst, VIOLIN_STYLE, { skin: this.skin, cloud: this.cloud });
         this._vrest = violinRest(rig, p0, this.inst);
         this._fwd = this._vh.head.fH;
         this._hold = { T: this._vh.T, violin: true, landmarks: null };
       }
+      // carried hold (opts.carryHold): world motion D of spine_05 since the reference body; the hold and the head's turn ride with it
+      let D = null;
+      if (this.carryHold) {
+        if (!this._chestRefW) { const p0 = rig.fk(this.baseRef().R, { pelvis: this.baseRef().P.pelvis }); this._chestRefW = { R: p0.R.get('spine_05'), p: p0.p.get('spine_05') }; }
+        const R = m3.mul(pose.R.get('spine_05'), m3.T(this._chestRefW.R));
+        D = { R, p: v3.sub(pose.p.get('spine_05'), m3.mulv(R, this._chestRefW.p)) };
+      }
+      const carryT = (X) => (D ? { R: m3.mul(D.R, X.R), p: v3.add(m3.mulv(D.R, X.p), D.p) } : X);
+      const headR = D ? m3.mul(m3.mul(D.R, this._vh.head.R), m3.T(D.R)) : this._vh.head.R;
       const hw = smooth((blendP - 0.55) / 0.45);
       if (hw > 0) {
         const nb = rig.bone('neck_01'), pb = pose.R.get(nb.parent);
-        locals.neck_01 = m3.tmul(pb, m3.mul(slerpM3(m3.I(), this._vh.head.R, hw), pose.R.get('neck_01')));
+        locals.neck_01 = m3.tmul(pb, m3.mul(slerpM3(m3.I(), headR, hw), pose.R.get('neck_01')));
         pose = rig.fk(locals, localP);
       }
-      T = blendP >= 0.999 ? this._vh.T : blendHold(this._vrest, this._vh.T, blendP, this._fwd);
+      const Tplay = carryT(this._vh.T);
+      T = blendP >= 0.999 ? Tplay : blendHold(carryT(this._vrest), Tplay, blendP, this._fwd);
+      this._Tplay = Tplay;
       this._legs = this._legs || {};
     }
     for (const sd of ['l', 'r']) {
@@ -219,7 +239,7 @@ export class Performer {
     let shR = pose.p.get('upperarm_r');
     // the tip points away from the bow arm's side, judged on the PLAYING hold (the violin in rest / on the way there turns over: the
     // sign flipped mid-transition and reversed the bow)
-    const Tsg = this._vh ? this._vh.T : T;
+    const Tsg = this._vh ? (this._Tplay || this._vh.T) : T;
     const tipSign = this._tipSign ?? (this._tipSign = -Math.sign(m3.tmulv(Tsg.R, v3.sub(shR, Tsg.p))[0]) || 1);
     let bp = this.placer.place(B, tipSign);
     let Tb = { R: m3.mul(T.R, bp.R), p: v3.add(m3.mulv(T.R, bp.p), T.p) }, TbPlay = null;
@@ -292,7 +312,7 @@ export class Performer {
         const fw = v3.norm(m3.mulv(ps.R.get('spine_05'), m3.tmulv(rig.bone('spine_05').R, [0, -1, 0])));
         return v3.madd(st, fw, CELLO_STYLE.chestGap);
       };
-      if (!this._chest0) { const p0 = rig.fk(this.base.at(0).R, { pelvis: this.base.at(0).P.pelvis }); this._chest0 = chestPt(p0); this._pinW = v3.add(m3.mulv(T.R, this._hold.endpinTipIF), T.p); }
+      if (!this._chest0) { const p0 = rig.fk(this.baseRef().R, { pelvis: this.baseRef().P.pelvis }); this._chest0 = chestPt(p0); this._pinW = v3.add(m3.mulv(T.R, this._hold.endpinTipIF), T.p); }
       const c1 = chestPt(pose), E = this._pinW;
       const Rd = m3.between(v3.sub(this._chest0, E), v3.sub(c1, E));
       T = { R: m3.mul(Rd, this._hold.T.R), p: v3.add(E, m3.mulv(Rd, v3.sub(this._hold.T.p, E))) };

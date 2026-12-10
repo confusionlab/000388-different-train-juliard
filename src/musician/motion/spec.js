@@ -192,6 +192,7 @@ export class Instrument {
   // (`centre`), the top of the pressed string where the pad touches (`top`), the board normal there (`n`), the string's
   // direction (`dir`) and its radius.
   stop(i, semis, pad = 0) {
+    i = clamp(i, 0, this.n - 1);            // the brain's interpolated string can be -1e-22 (floor -> -1)
     if (this.real) {
       const i0 = Math.floor(i), t = i - i0;
       const a = this._stopReal(Math.min(i0, this.n - 1), semis, pad);
@@ -226,6 +227,30 @@ export class Instrument {
     const p = [a * Math.sin(phi), y, zc - b * Math.cos(phi)];
     const n = v3.norm([Math.sin(phi) / a, 0, -Math.cos(phi) / b]);
     return { p, n };
+  }
+  // signed distance (m, + outside) of an IF point from the neck's surface (the measured section at its y: board edges and the
+  // back of the neck, in the section plane); null outside the measured sections. Round 5: the violin's index base on the neck.
+  neckDist(q) {
+    const S = this.spec.neck?.sections;
+    if (!this.real || !S || q[1] < S[0].y || q[1] > S[S.length - 1].y) return null;
+    const ol = IJ.neckSection(this.spec, q[1]).outline;
+    let best = Infinity, sg = 1;
+    for (let k = 0; k + 1 < ol.length; k++) {
+      const a = ol[k], b = ol[k + 1], ex = b[0] - a[0], ez = b[1] - a[1], L2 = ex * ex + ez * ez || 1e-12;
+      const t = clamp(((q[0] - a[0]) * ex + (q[2] - a[1]) * ez) / L2, 0, 1);
+      const dx = q[0] - (a[0] + ex * t), dz = q[2] - (a[1] + ez * t), d = Math.hypot(dx, dz);
+      if (d < best) { best = d; sg = Math.sign(dx * ez - dz * ex) || 1; }
+    }
+    // the outline runs treble edge -> back -> bass edge; its interior (the neck) is on one consistent side: check with the centre
+    if (this._neckSide === undefined) {
+      const ys = (S[0].y + S[S.length - 1].y) / 2, o2 = IJ.neckSection(this.spec, ys).outline, m = o2[o2.length >> 1];
+      const c = [0, ys, (m[1] + this.boardZ(0, ys)) / 2];
+      const a = o2[(o2.length >> 1) - 1], b = m, ex = b[0] - a[0], ez = b[1] - a[1];
+      this._neckSide = -Math.sign((c[0] - a[0]) * ez - (c[2] - a[1]) * ex) || 1;
+    }
+    // above the board's top (between the edges) counts as outside
+    if (Math.abs(q[0]) < this.boardHalfWidth(q[1]) && q[2] > this.boardZ(q[0], q[1])) return q[2] - this.boardZ(q[0], q[1]);
+    return best * sg * this._neckSide;
   }
   topPlateZ(x, y) {
     const tp = this.spec.body.top_plate || { z_at_bridge: -0.088, slope: 0.139, arch: 0.025 };
