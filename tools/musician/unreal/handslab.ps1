@@ -2,7 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools/musician/unreal/handslab.ps1 -Round r01 [-Bake interim|latest|<dir>] [-Placements cello,violin]
 #       [-Frames 200-499] [-Cams Wide,LeftHand] [-Quality final|review|pathtraced] [-Res 1280x720] [-Temporal 8] [-Score name] [-Shaders]
 #       [-Character "violin=violin_right"] [-SkipBuild] [-SkipRender] [-SkipEncode] [-NoClaim]
-# -Bake interim : the current procplay performance (cellist retarget + its props; the violin test = violin_left's clip on the cellist body)
+# -Bake interim : the current procplay performance: cello = the cellist; violin = the violin_right MetaHuman ([characters]) with its own
+#                 retarget; violin_cb = violin_left's clip on the cellist's body (same skeleton and hands as the cello set; optional)
 #       <dir>   : a [motion] bake folder with <kind>_anim.json + <kind>_props.json (kind = cello | violin | viola; placement cello / violin)
 #       latest  : the newest folder under T:\unreal\musician\motion\bake holding a *_props.json
 # Output: T:\unreal\musician\renders\<round>\ (<placement>_<Cam>.mp4, <placement>_grid.mp4, contact_sheet.jpg, build.json = checks, png\)
@@ -29,7 +30,8 @@ $kinds = @{ cello = "cello"; violin = "violin"; viola = "viola" }
 $pl = @{}
 if ($Bake -eq "interim") {
   $pl.cello = @{ anim = "T:/unreal/metahuman/anim/cellist_body_anim.json"; props = "$work/bake/interim/cellist_interim_props.json" }
-  $pl.violin = @{ anim = "$work/work/rt/anim/violin_left_body_anim.json"; props = "$work/bake/interim/violin_interim_props.json" }
+  $pl.violin = @{ anim = "T:/unreal/metahuman/anim/violin_right_body_anim.json"; props = "$work/bake/interim/violin_right_interim_props.json" }
+  $pl.violin_cb = @{ anim = "$work/work/rt/anim/violin_left_body_anim.json"; props = "$work/bake/interim/violin_interim_props.json" }
   if (-not $Score) { $Score = "procplay" }
 } else {
   $dir = $Bake

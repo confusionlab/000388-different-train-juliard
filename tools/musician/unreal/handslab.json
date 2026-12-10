@@ -8,7 +8,8 @@
   },
   "placements": {
     "cello": {"character": "cellist", "offset": [0, 0, 0], "cams": "cello"},
-    "violin": {"character": "cellist", "offset": [2000, 0, 0], "cams": "violin", "_": "TEST violinist: the cellist MetaHuman body (no violin MetaHuman yet); switch 'character' to violin_left / violin_right once [characters] has built them"}
+    "violin": {"character": "violin_right", "offset": [2000, 0, 0], "cams": "violin", "_": "the violin_right MetaHuman ([characters], 10 Dec 13:50)"},
+    "violin_cb": {"character": "cellist", "offset": [4000, 0, 0], "cams": "violin", "_": "TEST violinist on the cellist's body (violin_left's clip retargeted onto it): same skeleton/hands as the cello set"}
   },
   "cameras": {
     "cello": {

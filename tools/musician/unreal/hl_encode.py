@@ -42,7 +42,7 @@ for j in B["render_jobs"]:
     if not fs:
         print("no frames in", d)
         continue
-    pl, cam = j["name"].split("_", 1)
+    pl, cam = j["name"].rsplit("_", 1)
     by_pl.setdefault(pl, []).append((cam, d, fs, nums))
     stem = os.path.basename(fs[0]).rsplit(".", 2)[0]
     props = json.load(open(B["job"]["placements"][pl]["props"]))
