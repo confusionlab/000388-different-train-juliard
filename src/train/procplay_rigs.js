@@ -58,6 +58,9 @@ export const PP_KINDS = {
 // of his bow clears the viola player's head in front of him (as desk partners do)
 export const PP_PLAYERS = {
   violin_right: { hold: { instAz: 46 } },
+  // violin_left holds his violin flatter (32 deg): at 42 his bow hand needs the wrist at 1.02-1.14 x the arm's length in the upper
+  // half, where his strokes lie (the second violin plays the same passage there too, so the captured region is consistent)
+  violin_left: { hold: { instAz: 32 } },
 };
 
 // bow hold contacts on the stick: [along (towards the tip +), far side (+), down (towards the palm +)] metres from the
@@ -82,9 +85,11 @@ export const PP_MEASURED = {"violin":{"profile":{"short":[0.027,0.147,0.289,0.42
 // the bow hold per kind of bow (over HOLD): the cello's is flatter (less slant and pronation, knuckles lower, the fingers
 // draped deeper over the stick); stickR = the stick's radius at the frog (m)
 export const HOLD_KIND = {
-  violin: { stickR: 0.0042 },
-  viola: { stickR: 0.0044 },
-  cello: { stickR: 0.0049, slant: 22, pronate: 6, knuckle: 0.024, knuckleMin: 0.012, deep: 1.3 },
+  // knuckles ~4.5 cm above the stick: anatomical fingers (8-10 cm) drape over it from there (the rigs' fingers were re-jointed
+  // to real length, tools/train3d/arm_lengthen.py)
+  violin: { stickR: 0.0042, knuckle: 0.052, knuckleMin: 0.028, slant: 42 },
+  viola: { stickR: 0.0044, knuckle: 0.045, knuckleMin: 0.025 },
+  cello: { stickR: 0.0049, slant: 22, pronate: 6, knuckle: 0.034, knuckleMin: 0.018, deep: 1.3 },
 };
 // left hand on the strings: string height above the fingerboard (action) at the nut and at the end of the fingerboard and
 // the string's radius (m): a stopping pad presses the string down to the fingerboard

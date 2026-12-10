@@ -124,6 +124,10 @@ def main():
     ap.add_argument('--min-run', type=int, default=8)
     ap.add_argument('--rest-min', type=float, default=0.8)
     ap.add_argument('--pos-dwell', type=float, default=1.2, help='left hand: minimum time in a position, s')
+    ap.add_argument('--remap-stroke', default='', help='players whose captured stroke REGION is unreliable (e.g. violin_left: '
+                    'his bow hand is hidden behind the cellist): their strokes keep their timing and extent, the region they lie in '
+                    'is moved to the other player of the same instrument (median stroke centre while both play) or, without one, to 0.4 of the hair '
+                    '(measured violin stroke centre, 0.26 m from the frog)')
     a = ap.parse_args()
     drivers = json.load(open(a.drivers))
     fps = drivers['fps']; N = drivers['frames']
@@ -143,6 +147,23 @@ def main():
         nut, bridge, fblen = GEOM[kind]; strLen = nut - bridge; fbEnd = nut - fblen
         u = np.clip(z['u'].astype(float), 0.0, 1.0)
         play = clean_play(z['play'].astype(bool), a.fill, a.min_run)
+        remap = None
+        if name in [x for x in a.remap_stroke.split(',') if x]:
+            # stroke region from the music (the other violin plays the same figures): shift the slow stroke centre so its median
+            # while both play matches the template's; timing and extent of every stroke are kept
+            from scipy.ndimage import uniform_filter1d
+            # template: the other player of the same instrument (the second violin plays the same figures), else the partner
+            part = next((q for q in PLAYERS if q != name and KIND[q] == kind), None) or drivers['players'][name].get('partner')
+            zc = uniform_filter1d(u, int(fps * 0.6))
+            if part and os.path.exists(os.path.join(a.solve, part + '.npz')):
+                zp = np.load(os.path.join(a.solve, part + '.npz')); up = np.clip(zp['u'].astype(float), 0, 1); pp_ = zp['play'].astype(bool)
+                both = play & pp_
+                target = float(np.median(uniform_filter1d(up, int(fps * 0.6))[both])) if both.sum() > fps else 0.4
+            else: target = 0.4
+            shift = target - float(np.median(zc[play]))
+            u = np.clip(u + shift, 0.02, 0.98)
+            remap = dict(partner=part, target_centre=round(target, 3), shift=round(shift, 3))
+            print(name, 'stroke region remapped', remap)
         # ---- strokes: turning points per run
         allturns, R, TURNS, DYN = [], [], [], []
         for r0, r1 in runs(play):
@@ -237,7 +258,7 @@ def main():
                      matched_within_1=round(float((err <= 1).mean()), 3), matched_within_2=round(float((err <= 2).mean()), 3),
                      stroke_s_p10_p50_p90=[round(float(x), 3) for x in np.percentile(durs, [10, 50, 90])],
                      string_changes=len(strings) - 1, notes=len(notes) - 1, shifts=len(pos) - 1, pos_semis=sorted(set(p[1] for p in pos)),
-                     u_range=[round(float(u[play].min()), 3), round(float(u[play].max()), 3)] if play.any() else None)
+                     u_range=[round(float(u[play].min()), 3), round(float(u[play].max()), 3)] if play.any() else None, stroke_remap=remap)
         out['players'][name] = dict(kind=kind, partner=dp.get('partner'), side=dp.get('side', 1), runs=R, turns=TURNS, dyn=dyn,
                                     strings=strings, notes=notes, pos=pos, sp=sp, vib=vib, entries=entries, exits=exits, rests=rests, stats=stats)
         print(name, json.dumps(stats))

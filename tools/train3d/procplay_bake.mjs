@@ -42,7 +42,8 @@ const p = await b.newPage({ viewport: { width: 640, height: 400 } });
 const errs = []; p.on('pageerror', (e) => errs.push(String(e))); p.on('console', (m) => (m.type() === 'error') && errs.push(m.text().slice(0, 300)));
 // (a Vite HMR reload from another session's edit would restart the page mid-bake: stub its socket)
 await p.addInitScript(() => { const W = window.WebSocket; window.WebSocket = function (u, pr) { if (/vite|hmr|\?token=/.test(String(u)) || /vite-hmr/.test(String(pr))) return { addEventListener() {}, removeEventListener() {}, send() {}, close() {}, readyState: 3 }; return new W(u, pr); }; window.WebSocket.prototype = W.prototype; });
-await p.goto(`${URL}?quartet=3d&lens=0&anim=procedural`);
+// (--post none: the live train-motion layer off as well, so the bake-vs-live check compares the same thing)
+await p.goto(`${URL}?quartet=3d&lens=0&anim=procedural${POST === 'none' ? '&shake=0' : ''}`);
 await p.waitForFunction(() => window.__train && window.__train.loaded && window.__train.q3d.ready, null, { timeout: 300000 });
 await new Promise((r) => setTimeout(r, 1500));
 const info = await p.evaluate((params) => {

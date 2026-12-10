@@ -82,10 +82,11 @@ The web's procedural mode (`?anim=procedural`, docs/TRAIN.md "Procedural playing
 and keyed onto the same `*_anim.blend` armatures, so Unreal plays exactly what the browser shows (bake vs live max 0.04 deg).
 
 ```
-node tools/train3d/procplay_bake.mjs [--params <procplay_params.json>]            # dev server on :3880 -> T:\dt-work\quartet3d\procplay\bake
+node tools/train3d/procplay_bake.mjs --post tools/train3d/trainshake_bake_adapter.js [--params <procplay_params.json>]   # dev server :3880 -> T:\dt-work\quartet3d\procplay\bake
 blender --background --factory-startup --python tools/unreal/blender_procplay_keys.py --                # -> T:\dt-work\quartet3d\procplay\work
 powershell -File tools/unreal/dt.ps1 export -Only players -Work T:/dt-work/quartet3d/procplay/work -Clip procplay
 blender --background --factory-startup --python tools/unreal/blender_procplay_fbxcheck.py --            # optional: FBX vs keyed action
+node tools/train3d/trainshake_bake.mjs                                                                  # the car body (train-motion agent)
 powershell -File tools/unreal/dt.ps1 build ; powershell -File tools/unreal/dt.ps1 shaders
 powershell -File tools/unreal/dt.ps1 render -Jobs "Warm:Default:still,Warm:Close:still,Warm:Aisle:still,Noir:Close:still,Warm:Close:clip" -Quality final
 powershell -File tools/unreal/dt.ps1 encode -Jobs "Warm:Close" -Quality final
@@ -93,8 +94,9 @@ powershell -File tools/unreal/dt.ps1 encode -Jobs "Warm:Close" -Quality final
 
 `--params`: a parameter file from the web panel's **Download JSON** (default: the defaults); `--post` runs post-layers (e.g. the
 train-motion passenger response) after the pose every frame, see docs/TRAIN.md. `-Clip procplay` exports `<player>_procplay`
-instead of `<player>_human`. The project now holds the procedural bake (built and rendered 10 Dec 09:05-09:09, renders in
-`T:\unreal\renders\procplay_bake\`). The previous exports (`_human` clips from the 00:47 blends) are kept in
+instead of `<player>_human`. The project now holds the round-2 procedural bake (anatomical hands, smooth bow fingers, with the train-motion passenger
+response; built and rendered 10 Dec 10:14, renders in `T:\unreal\renders\procplay_bake_r2\`; round 1 in `procplay_bake\`).
+The whole chain for this round: `T:\dt-work\quartet3d\procplay\chain_r2.sh`. The previous exports (`_human` clips from the 00:47 blends) are kept in
 `T:\unreal\src\players_human_backup_1210\`: copy them back into `T:\unreal\src\players\` and `dt.ps1 build` to return to them (or
 `dt.ps1 export -Only players -Work T:/dt-work/quartet3d/perf_long` for the humanised clips of the current blends). The blends behind
 the bake are the 06:59 ones (lengthened arms), so the skeletal meshes changed with it.
@@ -123,9 +125,9 @@ ue_build.py in the MH project with DT_SRC=T:/unreal/metahuman/src, stages import
 
 A new body animation means **the garments must be re-simulated** with the cloth pipeline (`tools/unreal/metahuman/cloth_sim_all.ps1`;
 it reads `anim/cellist_retarget.blend`: point it at `cellist_retarget_procplay.blend`, or copy that over once the cloth agent is done).
-Retarget quality on the MetaHuman's own (real-proportion) hand: right fingertips mean 0.3-2.2 mm; left ring / pinky ~0, index /
-middle / thumb mean 10 / 6 / 15 mm (the Meshy source hand is smaller and pivots towards the stopping finger) —
-`anim/cellist_retarget_report_procplay.json`. `RIGS.metahuman` (src/train/corrector_rigs.js) holds the MetaHuman skeleton for running
+Retarget quality on the MetaHuman's own (real-proportion) hand, now that the web hand has anatomical joints: left index / middle /
+thumb mean 0.0 / 0.0 / 0.0 mm (p95 0.0, max 0.05; round 1: 10.5 / 6.0 / 15.3 mm), pinky 0.12; right fingertips mean 0.0-0.8 mm —
+`anim/cellist_retarget_report_procplay.json` (round 1 kept as `_r1`). `RIGS.metahuman` (src/train/corrector_rigs.js) holds the MetaHuman skeleton for running
 the engine natively on her later; that path is not exercised yet.
 
 ## Train motion (the web's model, baked; `ue_trainshake.py`)

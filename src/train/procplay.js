@@ -44,8 +44,9 @@ const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const sstep = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const mjerk = (x) => { x = clamp(x, 0, 1); return x * x * x * (x * (x * 6 - 15) + 10); };   // minimum-jerk / quintic 0..1
 const PAD_T = 0.72;                                  // the fingertip pad: this far along the end phalanx, on its palm side
-const TIP_DOWN = 0.82, TIP_SIDE = 0.57;              // a stopping fingertip comes down at ~55 deg to the fingerboard
-const TIP_W = 0.012, TIP_WC = 0.006;                 // weight of that direction (m per unit) and of the DIP-PIP coupling
+const TIP_DOWN = 0.94, TIP_SIDE = 0.34;              // a stopping fingertip comes down at ~70 deg to the fingerboard
+const TIP_W = 0.012, TIP_WC = 0.006;
+const BOWFIT_W = [0.15, 0.25, 0.1, 0.15, 0.35];       // the bow hand's fit to its contacts: index, middle, ring, pinky, thumb                 // weight of that direction (m per unit) and of the DIP-PIP coupling
 
 // ---------------------------------------------------------------- parameters (one JSON object; timing ms, angles deg)
 export const PROCPLAY_PARAMS = [
@@ -95,6 +96,8 @@ export const PROCPLAY_PARAMS = [
   { key: 'prePlace', min: 0, max: 120, step: 5, def: 35, label: 'a finger is down this long before its note sounds, ms (measured 20-50)' },
   { key: 'keepDown', min: 0, max: 1, step: 1, def: 1, label: 'lower fingers stay down while higher ones play on the same string (and across strings in figures)' },
   { key: 'guide', min: 0, max: 1, step: 1, def: 1, label: 'shifts: the last finger slides along the string as a guide' },
+  { key: 'handFit', min: 0, max: 1, step: 0.05, def: 1, label: 'hands placed so the down fingers reach their stops and the bow thumb / middle their contacts' },
+  { key: 'collide', min: 0, max: 1, step: 1, def: 1, label: 'fingers kept out of the fingerboard and clear of the strings they do not stop' },
   { key: 'hover', min: 0.3, max: 2.5, step: 0.05, def: 1, label: 'lifted fingers hover this high (x 9 mm violin / viola, 12 mm cello)' },
   { key: 'bowFingerFlex', min: 0, max: 2, step: 0.05, def: 1, label: 'bow-hand fingers flex at the frog and extend at the tip' },
   { key: 'pinkyLight', min: 0, max: 2, step: 0.05, def: 1, label: 'bow pinky lightens (lifts, straightens) towards the tip' },
@@ -245,15 +248,15 @@ function handTracks(tr, fing, P, info, L, rest) {
   tr.shift = new Float32Array(L);
   for (let i = 1; i < L - 1; i++) tr.shift[i] = clamp(Math.abs(tr.pos[i + 1] - tr.pos[i - 1]) * RATE / 30, 0, 1);
   gaussInPlace(tr.shift, 4);
-  // the hand frame's place (semitones): where the stopping finger sits at its comfortable offset in this hand (info.cOff;
-  // = the position for a hand that spans the natural pattern, pivoting towards each finger for a small one), eased as the
-  // finger drops; open strings keep it
-  const cOff = info.cOff || (cel ? NAT_CELLO[0] : NAT_CHIN);
+  // the hand frame's place is the position (anatomical hands span the pattern: no pivoting), except that the hand opens around
+  // a stretch: for a stopping finger off its natural place in the position (low 1, extended 4, ...) the frame moves half the
+  // stretch towards it for that note (eased as the finger drops); open strings keep it
   {
+    const natOf = (x) => (cel ? NAT_CELLO[x.ext > 0 ? 1 : x.ext < 0 ? 2 : 0] : NAT_CHIN)[x.f - 1];
     const keys = [];
     for (let k = 0; k < N; k++) {
       const x = fing[k];
-      const h = x.f > 0 ? x.n - cOff[x.f - 1] : (keys.length ? keys[keys.length - 1][1] : x.pos);
+      const h = x.f > 0 ? x.pos + 0.5 * clamp(x.n - x.pos - natOf(x), -1.5, 1.5) : (keys.length ? keys[keys.length - 1][1] : x.pos);
       if (!keys.length || Math.abs(h - keys[keys.length - 1][1]) > 1e-3) keys.push([x.t0, h, shiftOf[k]]);
     }
     const a = new Float32Array(L).fill(keys.length ? keys[0][1] : 2);
@@ -266,7 +269,7 @@ function handTracks(tr, fing, P, info, L, rest) {
     }
     tr.hpos = a;
   }
-  const nat = (k, i) => tr.hpos[i] + cOff[k];
+  const nat = (k, i) => tr.pos[i] + (cel ? NAT_CELLO[tr.ext[i] > 0.5 ? 1 : tr.ext[i] < -0.5 ? 2 : 0][k] : NAT_CHIN[k]);
   // the sounding note per sample (finger, string, stop) and the smoothed string the free fingers hover over
   tr.stop = new Uint8Array(L); tr.sn = new Float32Array(L);
   const sFree = new Float32Array(L);
@@ -280,6 +283,8 @@ function handTracks(tr, fing, P, info, L, rest) {
     gaussInPlace(sFree, 0.25 * RATE);
     tr.sHand = sFree;
   }
+  // which finger is sounding, as four continuous weights (eased over ~25 ms): the hand placement leans on them
+  tr.sw = [0, 1, 2, 3].map((k) => { const a = new Float32Array(L); for (let i = 0; i < L; i++) a[i] = tr.stop[i] === k + 1 ? 1 : 0; return gaussInPlace(a, 3); });
   // down intervals per finger
   const IV = [[], [], [], []];
   for (let i = 0; i < N; i++) {
@@ -330,8 +335,6 @@ function handTracks(tr, fing, P, info, L, rest) {
         const J = list[m + 1];
         if (J) { const w = mjerk((t - (J.a - drop - 0.2)) / 0.2); if (w > 0) { s += (J.s - s) * w; n += (J.n - n) * w; } }
       }
-      // a finger kept down where this hand cannot reach any more (the hand pivoted to another finger) lifts
-      if (d > 0 && tr.stop[i] !== k + 1) d *= 1 - sstep((Math.abs(n - natN) - 0.45) / 0.35);
       const r = rest[i];
       S[i] = s + (natS - s) * r; Nn[i] = n + (natN - n) * r; Dd[i] = d * (1 - 0.85 * r);
     }
@@ -383,6 +386,7 @@ function buildTracks(ev, glob, P, info) {
   gaussInPlace(u, ms('strokeSmooth') * RATE);
   tr.u = u;
   tr.uS = gaussInPlace(Float32Array.from(u), ms('slowStroke') * RATE * 0.5);
+  tr.uL = gaussInPlace(Float32Array.from(u), 0.06 * RATE);          // (for the hand's lead over the stick)
   tr.dyn = gaussInPlace(dynS, 0.2 * RATE);
   // accents (the bow index presses into the stick): a stroke clearly louder than the one before, and the first stroke of a
   // run; quick attack, ~150 ms decay
@@ -429,6 +433,7 @@ function buildTracks(ev, glob, P, info) {
     }
   }
   tr.on = on; tr.rest = rest;
+  tr.playS = new Float32Array(L); for (let i = 0; i < L; i++) tr.playS[i] = on[i] * (1 - rest[i]); gaussInPlace(tr.playS, 0.08 * RATE);
   // ---- string level: smooth crossings centred a little before the event. With the fingering on, the bow plays the strings
   // the fingering chose for the notes (bow and left hand agree by construction; the solver keeps them near the capture's)
   const fing = info.fing, useF = !!(fing && fing.length && P.fingering > 0);
@@ -661,7 +666,7 @@ function buildTracks(ev, glob, P, info) {
   tr.nHead = [add(layer(1.2, 0.05, 0.9, 7), layer(info.cello ? 1.6 : 1.1, 1.0, 2.8, 6)), layer(1.5, 0.05, 0.8, 7), layer(0.9, 0.05, 0.9, 7)];
   tr.nTilt = noiseTrack(L, T, rand, P.tiltVar, 0.08, 0.6, 5);
   // ---- loop: the last 0.5 s ease into the first sample, so the loop point does not jump
-  const all = [tr.u, tr.uS, tr.dyn, tr.on, tr.rest, tr.s, tr.sArm, tr.sp, tr.pos, tr.shift, ...(tr.fdn || []), ...(tr.fS || []), ...(tr.fN || []), ...(tr.fD || []), ...(tr.ext ? [tr.ext] : []), ...(tr.sHand ? [tr.sHand, tr.hpos] : []), tr.acc, tr.vib, tr.vibEnv, tr.breath, tr.nod, tr.glance, tr.lean, tr.shiftR, tr.shiftY, tr.rel, tr.instLift, tr.tiltOS];
+  const all = [tr.u, tr.uS, tr.uL, tr.playS, tr.dyn, tr.on, tr.rest, tr.s, tr.sArm, tr.sp, tr.pos, tr.shift, ...(tr.fdn || []), ...(tr.fS || []), ...(tr.fN || []), ...(tr.fD || []), ...(tr.ext ? [tr.ext] : []), ...(tr.sHand ? [tr.sHand, tr.hpos] : []), ...(tr.sw || []), tr.acc, tr.vib, tr.vibEnv, tr.breath, tr.nod, tr.glance, tr.lean, tr.shiftR, tr.shiftY, tr.rel, tr.instLift, tr.tiltOS];
   const nb = Math.round(0.5 * RATE), iT = Math.floor(T * RATE);
   for (const a of all) {
     for (let k = 0; k <= nb; k++) { const i = iT - nb + k; if (i < 0 || i >= L) continue; const w = mjerk(k / nb); a[i] = a[i] * (1 - w) + a[0] * w; }
@@ -806,10 +811,27 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
   // unknowns: MCP flexion, PIP flexion, DIP flexion, MCP abduction. Rows: the contact point onto T (m); optionally the end
   // phalanx's direction onto dirT (weight wo, m per unit: fingertips coming down onto the string, not lying flat across the
   // board); the DIP coupled to the PIP (curve: natural curvature; weight wc, stiff unless a direction is asked for)
+  // a small dense solve (n x n+1 augmented, in place, partial pivoting) -> out; false if singular
+  const NE6 = new Float64Array(42), XS6 = new Float64Array(6), ROW6 = new Float64Array(18), E3 = new Float64Array(3);
+  function solveN(A, n, out) {
+    const m = n + 1;
+    for (let c = 0; c < n; c++) {
+      let pr = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r * m + c]) > Math.abs(A[pr * m + c])) pr = r;
+      if (Math.abs(A[pr * m + c]) < 1e-30) return false;
+      if (pr !== c) for (let q = 0; q < m; q++) { const t = A[c * m + q]; A[c * m + q] = A[pr * m + q]; A[pr * m + q] = t; }
+      for (let r = c + 1; r < n; r++) { const f = A[r * m + c] / A[c * m + c]; for (let q = c; q < m; q++) A[r * m + q] -= f * A[c * m + q]; }
+    }
+    for (let c = n - 1; c >= 0; c--) { let v = A[c * m + n]; for (let q = c + 1; q < n; q++) v -= A[c * m + q] * out[q]; out[c] = v / A[c * m + c]; }
+    return true;
+  }
   const NE = new Float64Array(20), CX = new Float64Array(4), CY = new Float64Array(4), CZ = new Float64Array(4), OX = new Float64Array(4), OY = new Float64Array(4), OZ = new Float64Array(4), XS = new Float64Array(4);
+  const A0R = new Float64Array(4);
+  let SOLVE_REG = 0.004;
+  const ABD_REG = 100;                                 // (x SOLVE_REG^2 for abduction: 10 x the pull)                                // m per rad: pulls every finger solve towards its (smooth) starting guess
   function solvePad(fz, Hp, Hq, ws, T, seg, t, pad, curve, iters, minPip = 0, dirT = null, wo = 0, wc = 0) {
     const E = V[30], r = V[34], k = V[35], d3 = V[26];
-    const wcc = (wc || 0.05) * ws;
+    const wcc = (wc || 0.05) * ws, rg2 = (SOLVE_REG * ws) ** 2;
+    A0R[0] = fz.ang[0]; A0R[1] = fz.ang[1]; A0R[2] = fz.ang[2]; A0R[3] = fz.abdAng;
     if (!dirT && curve > 0) fz.ang[2] = clamp(fz.ang[1] * curve, fz.lim[2][0], fz.lim[2][1]);
     let err = 0;
     for (let it = 0; it <= iters; it++) {
@@ -837,9 +859,11 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         const Ca = a === 1 ? -curve : a === 2 ? 1 : 0;
         for (let b = 0; b < 4; b++) {
           const Cb = b === 1 ? -curve : b === 2 ? 1 : 0;
-          NE[a * 5 + b] = CX[a] * CX[b] + CY[a] * CY[b] + CZ[a] * CZ[b] + woo * woo * (OX[a] * OX[b] + OY[a] * OY[b] + OZ[a] * OZ[b]) + wcc * wcc * Ca * Cb + (a === b ? lam : 0);
+          NE[a * 5 + b] = CX[a] * CX[b] + CY[a] * CY[b] + CZ[a] * CZ[b] + woo * woo * (OX[a] * OX[b] + OY[a] * OY[b] + OZ[a] * OZ[b]) + wcc * wcc * Ca * Cb + (a === b ? lam + rg2 * (a === 3 ? ABD_REG : 1) : 0);
         }
-        NE[a * 5 + 4] = CX[a] * ex + CY[a] * ey + CZ[a] * ez + woo * woo * (OX[a] * eox + OY[a] * eoy + OZ[a] * eoz) + wcc * wcc * Ca * rc;
+        // (abduction barely moves a contact: ill-conditioned, so it is held much closer to its guess)
+        const cur = a === 0 ? fz.ang[0] : a === 1 ? fz.ang[1] : a === 2 ? fz.ang[2] : fz.abdAng;
+        NE[a * 5 + 4] = CX[a] * ex + CY[a] * ey + CZ[a] * ez + woo * woo * (OX[a] * eox + OY[a] * eoy + OZ[a] * eoz) + wcc * wcc * Ca * rc + rg2 * (a === 3 ? ABD_REG : 1) * (A0R[a] - cur);
       }
       // Gaussian elimination with partial pivoting
       let ok = true;
@@ -858,6 +882,85 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
       if (fz.ang[0] !== a0 || fz.ang[1] !== a1 || fz.ang[2] !== a2 || fz.abdAng !== ab) fz.sat++;
     }
     return err;
+  }
+  // collision pass after the pad solve, per finger (instrument frame, bind units): the fingerboard's surface (the string plane
+  // minus the action) and the strings as capsules (radius strR). Sample points of the middle and end phalanx (skin radius
+  // tapering over the fingertip) must stay above the surface and clear every string by CLEAR, except the stopping pad on its
+  // own string; the worst point is pushed out by a least-squares joint step that keeps the pad where it is (weighted rows).
+  const CLEAR = 0.001, COL_T = [[1, 0.0], [1, 0.5], [2, 0.0], [2, 0.4], [2, PAD_T], [2, 0.88]];
+  const PJ = new Float64Array(12), DJ = new Float64Array(12);
+  const NBT = [[1, 0.0], [1, 0.5], [2, 0.0], [2, 0.4], [2, PAD_T]], NBP = NBT.map(() => new THREE.Vector3());
+  // every violating point adds its rows (pushed out by its depth along V[43]; point V[44]): the step is continuous in the
+  // depths, never a switch between points
+  function collRows(fz, ws, Mi, seg, need) {
+    const pw = V[44], dirW = V[46], q = V[48], k = V[49];
+    dirW.copy(V[43]).transformDirection(Mi).multiplyScalar(need * ws * 1.05);
+    for (let j = 0; j < 4; j++) {
+      if (j < 3) k.copy(fz.flex[j]).applyQuaternion(fz.W[j]); else k.copy(fz.abd).applyQuaternion(Q[12].copy(fz.QB).multiply(fz.qb[0]));
+      const P0 = fz.P[j < 3 ? j : 0], prox = j === 3 || j <= seg;
+      q.crossVectors(k, V[39].copy(pw).sub(P0));
+      PJ[j * 3] = prox ? q.x : 0; PJ[j * 3 + 1] = prox ? q.y : 0; PJ[j * 3 + 2] = prox ? q.z : 0;
+    }
+    for (let a = 0; a < 4; a++) {
+      for (let b = 0; b < 4; b++) NE[a * 5 + b] += PJ[a * 3] * PJ[b * 3] + PJ[a * 3 + 1] * PJ[b * 3 + 1] + PJ[a * 3 + 2] * PJ[b * 3 + 2];
+      NE[a * 5 + 4] += PJ[a * 3] * dirW.x + PJ[a * 3 + 1] * dirW.y + PJ[a * 3 + 2] * dirW.z;
+    }
+  }
+  function collideFinger(pl, fz, Hp, Hq, ws, Mi, Minv, ownS, pressing, passes = 4, padT = null, nb = null) {
+    // (the neighbouring finger solved before this one: its points, world)
+    if (nb) for (let c = 0; c < NBT.length; c++) fingerPoint(nb, NBT[c][0], NBT[c][1], 0, NBP[c]);
+    const LH = LH_HAND[pl.kind], nut = pl.inst.I.markers.nut[1], I = pl.inst;
+    const pw = V[44], pc = V[45], dirW = V[46], pad = V[47], q = V[48], k = V[49], best = V[43];
+    let worst = 0;
+    for (let pass = 0; pass < passes; pass++) {
+      fingerFK(fz, Hp, Hq, ws);
+      fingerPoint(fz, 2, PAD_T, 0, pad);
+      for (let i = 0; i < 20; i++) NE[i] = 0;
+      worst = 0; let nv = 0;
+      for (let c = 0; c < COL_T.length; c++) {
+        const seg = COL_T[c][0], t = COL_T[c][1];
+        const r = seg === 2 && t > PAD_T ? fz.padR[2] * Math.sqrt(Math.max(0, 1 - ((t - PAD_T) / (1 - PAD_T)) ** 2)) : fz.padR[seg];
+        fingerPoint(fz, seg, t, 0, pw); pc.copy(pw).applyMatrix4(Minv);
+        const yy = -pc.z;
+        if (yy >= I.yFbEnd && yy <= nut) {
+          const s0 = stringPoint(V[40], pl, 0, yy), x0 = s0.x, y0 = s0.y, s3 = stringPoint(V[42], pl, 3, yy), x3 = s3.x, y3 = s3.y;
+          const fr = clamp((nut - yy) / I.fbLen, 0, 1), act = LH.actionNut + (LH.actionEnd - LH.actionNut) * fr;
+          if (pc.x > Math.min(x0, x3) - 0.003 && pc.x < Math.max(x0, x3) + 0.003) {
+            const w = clamp((pc.x - x0) / (x3 - x0 || 1e-9), 0, 1), top = y0 + (y3 - y0) * w - act - LH.strR;
+            const need = top + r + 0.0003 - pc.y;
+            if (need > 0) { best.set(0, 1, 0); collRows(fz, ws, Mi, seg, need); nv++; if (need > worst) worst = need; }
+          }
+          for (let s2 = 0; s2 < 4; s2++) {
+            if (pressing && s2 === ownS && seg === 2 && t >= 0.4) continue;      // the stopping pad sits on its own string
+            const sp = stringPoint(V[42], pl, s2, yy), dx = pc.x - sp.x, dy = pc.y - sp.y, dd = Math.sqrt(dx * dx + dy * dy);
+            const need = r + LH.strR + CLEAR - dd;
+            if (need > 0) { if (dd > 1e-6) best.set(dx / dd, dy / dd, 0); else best.set(0, 1, 0); collRows(fz, ws, Mi, seg, need); nv++; if (need > worst) worst = need; }
+          }
+        }
+        if (nb) for (let c2 = 0; c2 < NBT.length; c2++) {                  // side by side with the neighbouring finger, not inside it
+          const qn = NBP[c2], dx = pw.x - qn.x, dy = pw.y - qn.y, dz = pw.z - qn.z, dd = Math.sqrt(dx * dx + dy * dy + dz * dz) / ws;
+          const need = 0.92 * (r + nb.padR[NBT[c2][0]]) - dd;
+          if (need > 0) { if (dd > 1e-6) best.set(dx, dy, dz).transformDirection(Minv); else best.set(0, 1, 0); collRows(fz, ws, Mi, seg, need); nv++; if (need > worst) worst = need; }
+        }
+      }
+      if (worst <= 2e-5) break;
+      // the pad held (weighted rows), damping
+      const wp = pressing ? 10 : 0.3;
+      for (let j = 0; j < 4; j++) {
+        if (j < 3) k.copy(fz.flex[j]).applyQuaternion(fz.W[j]); else k.copy(fz.abd).applyQuaternion(Q[12].copy(fz.QB).multiply(fz.qb[0]));
+        q.crossVectors(k, V[39].copy(pad).sub(fz.P[j < 3 ? j : 0]));
+        DJ[j * 3] = q.x; DJ[j * 3 + 1] = q.y; DJ[j * 3 + 2] = q.z;
+      }
+      const lam = (1e-6 + SOLVE_REG * SOLVE_REG) * ws * ws;
+      for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) NE[a * 5 + b] += wp * wp * (DJ[a * 3] * DJ[b * 3] + DJ[a * 3 + 1] * DJ[b * 3 + 1] + DJ[a * 3 + 2] * DJ[b * 3 + 2]) + (a === b ? lam : 0);
+      if (!solveN(NE, 4, XS)) break;
+      const st = Math.min(1, 0.3 / Math.max(Math.abs(XS[0]), Math.abs(XS[1]), Math.abs(XS[2]), Math.abs(XS[3]), 1e-9));
+      fz.ang[0] = clamp(fz.ang[0] + XS[0] * st, fz.lim[0][0], fz.lim[0][1]); fz.ang[1] = clamp(fz.ang[1] + XS[1] * st, fz.lim[1][0], fz.lim[1][1]);
+      fz.ang[2] = clamp(fz.ang[2] + XS[2] * st, fz.lim[2][0], fz.lim[2][1]); fz.abdAng = clamp(fz.abdAng + XS[3] * st, fz.abdLim[0], fz.abdLim[1]);
+      // (the stopping pad back exactly onto its stop: a short position-only solve from here, DIP free)
+      if (pressing && padT) solvePad(fz, Hp, Hq, ws, padT, 2, PAD_T, 0, 0.8, 2, 0, null, 0, 0.01);
+    }
+    return worst;
   }
   // the direction a left fingertip should come down in (world): into the fingerboard, from the side its knuckle is on
   const DIRW = new THREE.Vector3();
@@ -1163,7 +1266,7 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         fz.padR = [0, clamp(0.33 * J[2].distanceTo(J[1]), 0.005, 0.008), clamp(0.3 * J[3].distanceTo(J[2]), 0.0045, 0.0075)];
         // joint limits (rad): MCP flexion, PIP flexion, DIP flexion; MCP abduction (fingers fan out on the cello's long stops)
         fz.lim = thumb ? [[-0.5, 1.1], [-0.25, 1.1], [-0.2, 1.4]] : [[-0.35, 1.65], [0.0, 1.95], [0.0, 1.45]];
-        fz.abdLim = thumb ? [-0.9, 0.9] : [-0.55, 0.55];
+        fz.abdLim = thumb ? [-0.9, 0.9] : side === 'R' ? [-0.25, 0.25] : [-0.55, 0.55];     // (bow-hold fingers splay little)
         fz.sat = 0;                                             // how often a joint limit was reached (read-out)
         fingers[fn] = fz;
       }
@@ -1267,7 +1370,7 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
       ev: events?.players?.[name] || null, seed: players.length + 1, base, capSway, bonesAll, baseList: [...base.entries()],
       hold: {}, tr: null, pv: -1, P: null,
       cur: { np: new THREE.Vector3(), contact: new THREE.Vector3(), u: 0, s: 0, sp: 0, pos: 0, on: 0, rest: 0 },
-      out: { Mb: new THREE.Matrix4(), Mi: new THREE.Matrix4(), Mr: new THREE.Matrix4(), Ms: new THREE.Matrix4(), Ws: new THREE.Vector3(), Minv: new THREE.Matrix4(), Mt: new THREE.Matrix4() },
+      out: { MiL: new THREE.Matrix4(), Mb: new THREE.Matrix4(), Mi: new THREE.Matrix4(), Mr: new THREE.Matrix4(), Ms: new THREE.Matrix4(), Ws: new THREE.Vector3(), Minv: new THREE.Matrix4(), Mt: new THREE.Matrix4() },
     };
     resolve(pl);
     uprightPosture(pl, pl.P.posture);
@@ -1567,7 +1670,7 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
     const ws = pl.ws, Hl = pl.hands.L, cel = pl.group === 'cello';
     const nat = cel ? NAT_CELLO[0] : NAT_CHIN, grid = pl.kp.lh.posGrid;
     const ps = cel ? [grid[1], grid[4]] : [grid[1], grid[3]];
-    const Mi = M[2].compose(V[45].set(0, 0, 0), QI.identity(), V[46].set(ws, ws, ws));
+    const Mi = new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3(ws, ws, ws)), MiI = Mi.clone().invert();
     const hP = new THREE.Vector3(), hQ = new THREE.Quaternion(), tgt = new THREE.Vector3();
     const pen = (fz) => { let c = 0; for (let j = 0; j < 2; j++) { const [lo, hi] = fz.lim[j]; c += Math.max(0, fz.ang[j] - (hi - 0.2)) ** 2 + Math.max(0, lo + 0.15 - fz.ang[j]) ** 2; } const [alo, ahi] = fz.abdLim; c += Math.max(0, fz.abdAng - (ahi - 0.1)) ** 2 + Math.max(0, alo + 0.1 - fz.abdAng) ** 2; return c; };
     const cost = (A) => {
@@ -1576,11 +1679,14 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         lhFrameCanon(pl, p, hP, hQ, s); hP.multiplyScalar(ws);
         for (let k = 0; k < 4; k++) {
           const fz = Hl.list[k]; fz.ang[0] = 0.5; fz.ang[1] = 0.9; fz.ang[2] = 0.7; fz.abdAng = 0;
-          stopCanon(pl, tgt, s, p + nat[k], 1, 0).applyMatrix4(Mi);
+          stopCanon(pl, tgt, s, p + nat[k], 1, 0); tgt.y += fz.padR[2]; tgt.applyMatrix4(Mi);
           fingerFK(fz, hP, hQ, ws);
-          const e = solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, fz.padR[2] * ws, 0.8, 8, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC) / ws;
+          const e = solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, 0, 0.8, 8, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC) / ws;
           // + a natural, arched finger (MCP ~45 deg, PIP ~65 deg: knuckles above the board, fingertips coming down on the string)
-          c += (e / 0.0015) ** 2 + 40 * pen(fz) + NATW * ((fz.ang[0] - NAT_MCP) ** 2 + (fz.ang[1] - NAT_PIP) ** 2 + 1.5 * fz.abdAng ** 2);
+          // + what the collision pass cannot clear (fingers in the board or through other strings)
+          const col = collideFinger(pl, fz, hP, hQ, ws, Mi, MiI, s, true, 3);
+          fingerFK(fz, hP, hQ, ws); const e2 = fingerPoint(fz, 2, PAD_T, 0, V[38]).distanceTo(tgt) / ws;
+          c += (Math.max(e, e2) / 0.0015) ** 2 + 40 * pen(fz) + NATW * ((fz.ang[0] - NAT_MCP) ** 2 + (fz.ang[1] - NAT_PIP) ** 2 + 1.5 * fz.abdAng ** 2) + (col / 0.001) ** 2;
         }
         const tz = Hl.fingers.thumb; tz.ang[0] = 0.2; tz.ang[1] = 0.3; tz.ang[2] = 0.35; tz.abdAng = 0;
         lhTargetCanon(pl, tgt, p, 4, 0, true, true).applyMatrix4(Mi);
@@ -1617,9 +1723,9 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         lhFrameCanon(pl, ps[0], hP, hQ, s); hP.multiplyScalar(ws);
         for (let dn = -3; dn <= 1.5001; dn += 0.125) {
           const fz = Hl.list[k]; fz.ang[0] = 0.5; fz.ang[1] = 0.9; fz.ang[2] = 0.7; fz.abdAng = 0;
-          stopCanon(pl, tgt, s, ps[0] + nat[k] + dn, 1, 0).applyMatrix4(Mi);
+          stopCanon(pl, tgt, s, ps[0] + nat[k] + dn, 1, 0); tgt.y += fz.padR[2]; tgt.applyMatrix4(Mi);
           fingerFK(fz, hP, hQ, ws);
-          const e = solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, fz.padR[2] * ws, 0.8, 10, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC) / ws;
+          const e = solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, 0, 0.8, 10, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC) / ws;
           if (e < 0.0008 && pen(fz) < 0.01) { lo = Math.min(lo, nat[k] + dn); hi = Math.max(hi, nat[k] + dn); }
         }
       }
@@ -1652,16 +1758,21 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
     // solve in a canonical world: instrument mesh at the origin with scale ws (fingers' bone offsets are scaled by ws)
     const Mi = M[2].compose(V[45].set(0, 0, 0), QI.identity(), V[46].set(ws, ws, ws));
     const hP = new THREE.Vector3(), hQ = new THREE.Quaternion(), tgt = new THREE.Vector3();
+    // (continuation: each finger / state starts from its solution in the previous cell, positions and strings in order, so the
+    // table is smooth)
+    const prevA = new Float64Array(4 * 2 * 4);
+    for (let i = 0; i < 8; i++) prevA.set([0.5, 0.9, 0.7, 0], i * 4);
     for (let gi = 0; gi < NG; gi++) {
       for (let s = 0; s < 4; s++) {
         lhFrameCanon(pl, grid[gi], hP, hQ, s);
         hP.multiplyScalar(ws);                                 // canonical -> the scaled frame (hand bone offsets x ws)
         for (let k = 0; k < 4; k++) for (let dn = 0; dn < 2; dn++) {
-          const fz = Hl.list[k];
-          fz.ang[0] = 0.5; fz.ang[1] = 0.9; fz.ang[2] = 0.7; fz.abdAng = 0;
-          stopCanon(pl, tgt, s, grid[gi] + nat[k], dn === 0 ? 1 : 0, hov).applyMatrix4(Mi);
+          const fz = Hl.list[k], pa = (k * 2 + dn) * 4;
+          fz.ang[0] = prevA[pa]; fz.ang[1] = prevA[pa + 1]; fz.ang[2] = prevA[pa + 2]; fz.abdAng = prevA[pa + 3];
+          stopCanon(pl, tgt, s, grid[gi] + nat[k], dn === 0 ? 1 : 0, hov); tgt.y += fz.padR[2]; tgt.applyMatrix4(Mi);
           fingerFK(fz, hP, hQ, ws);
-          solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, fz.padR[2] * ws, 0.8, 10, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC);
+          solvePad(fz, hP, hQ, ws, tgt, 2, PAD_T, 0, 0.8, 10, 0.15, tipDir(fz, tgt, Mi, DIRW), TIP_W, TIP_WC);
+          prevA.set([fz.ang[0], fz.ang[1], fz.ang[2], fz.abdAng], pa);
           const o = ((gi * 4 + s) * 4 + k) * 8 + dn * 4;
           lt[o] = fz.ang[0]; lt[o + 1] = fz.ang[1]; lt[o + 2] = fz.ang[2]; lt[o + 3] = fz.abdAng;
         }
@@ -1731,15 +1842,23 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
     const hp = new THREE.Vector3(), hq = new THREE.Quaternion(), T0 = new THREE.Vector3();
     calibrateBowHand(pl);
     // (bow-mesh coordinates are metres of the bow, the hand's offsets x 1: the solves run at scale 1)
-    for (let di = 0; di < 3; di++) for (let pi = 0; pi < 3; pi++) {
+    // (continuation: the centre cell from the rest guess, every other cell from the centre's solution, regularised towards
+    // it, so the table is smooth and interpolating it never swings between solution branches)
+    const centre = new Float64Array(20);
+    const cellOrder = [[1, 1], [0, 1], [2, 1], [1, 0], [1, 2], [0, 0], [0, 2], [2, 0], [2, 2]];
+    const reg0 = SOLVE_REG;
+    for (const [di, pi] of cellOrder) {
       handInBow(pl, DEL[di], PHI[pi], 0, hp, hq);
+      SOLVE_REG = di === 1 && pi === 1 ? 0.001 : 0.006;
       for (let fi = 0; fi < 5; fi++) {
         const fz = Hr.list[fi], c = pl.hold.pad[fi];
-        bowGuess(fz, fi);
-        solvePad(fz, hp, hq, 1, T0.copy(c.p), c.seg, c.t, fz.padR[c.seg], fi === 4 ? 0.9 : 0.8, 10, fi === 4 ? 0.35 : fi === 3 ? 0.35 : 0);
+        if (di === 1 && pi === 1) bowGuess(fz, fi); else { fz.ang[0] = centre[fi * 4]; fz.ang[1] = centre[fi * 4 + 1]; fz.ang[2] = centre[fi * 4 + 2]; fz.abdAng = centre[fi * 4 + 3]; }
+        solvePad(fz, hp, hq, 1, T0.copy(c.p), c.seg, c.t, fz.padR[c.seg], fi === 4 ? 0.9 : 0.8, 12, fi === 4 ? 0.35 : fi === 3 ? 0.35 : 0);
         rt.set([fz.ang[0], fz.ang[1], fz.ang[2], fz.abdAng], ((di * 3 + pi) * 5 + fi) * 4);
+        if (di === 1 && pi === 1) centre.set([fz.ang[0], fz.ang[1], fz.ang[2], fz.abdAng], fi * 4);
       }
     }
+    SOLVE_REG = reg0;
     for (const fz of Hr.list) fz.sat = 0;
     pl.rt = rt;
     // read-out: the furthest stroke position the straight-ish arm (97 %) reaches per string at the calibration pose
@@ -1753,6 +1872,32 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         if (Wt.distanceTo(S) > lim) { pl.uMax[s] = Math.max(0.4, u - 0.025); break; }
       }
     }
+  }
+  // table guesses (smooth in their inputs): bow finger fi at hand displacement delta (along the stick) and turn phi; left finger k
+  // at hand position hp over string level sK, down dn. They are the starting point (and the regularisation's anchor) of every solve
+  function bowTable(pl, fz, fi, delta, phi) {
+    const dI = clamp((delta + 0.015) / 0.015, 0, 1.9999), pI = clamp((phi + 0.2) / 0.2, 0, 1.9999);
+    const d0 = dI | 0, p0 = pI | 0, fd = dI - d0, fp = pI - p0, rt = pl.rt;
+    const o00 = ((d0 * 3 + p0) * 5 + fi) * 4, o01 = ((d0 * 3 + p0 + 1) * 5 + fi) * 4, o10 = (((d0 + 1) * 3 + p0) * 5 + fi) * 4, o11 = (((d0 + 1) * 3 + p0 + 1) * 5 + fi) * 4;
+    const w00 = (1 - fd) * (1 - fp), w01 = (1 - fd) * fp, w10 = fd * (1 - fp), w11 = fd * fp;
+    fz.ang[0] = rt[o00] * w00 + rt[o01] * w01 + rt[o10] * w10 + rt[o11] * w11;
+    fz.ang[1] = rt[o00 + 1] * w00 + rt[o01 + 1] * w01 + rt[o10 + 1] * w10 + rt[o11 + 1] * w11;
+    fz.ang[2] = rt[o00 + 2] * w00 + rt[o01 + 2] * w01 + rt[o10 + 2] * w10 + rt[o11 + 2] * w11;
+    fz.abdAng = rt[o00 + 3] * w00 + rt[o01 + 3] * w01 + rt[o10 + 3] * w10 + rt[o11 + 3] * w11;
+  }
+  function lhTable(pl, fz, k, hp, sK, dn) {
+    const grid = pl.kp.lh.posGrid, NG = grid.length, lt = pl.lt;
+    let gi = 0; while (gi < NG - 2 && hp > grid[gi + 1]) gi++;
+    const fg = clamp((hp - grid[gi]) / (grid[gi + 1] - grid[gi]), 0, 1), s0 = Math.min(sK | 0, 2), fs = sK - s0;
+    let A0 = 0, A1 = 0, A2 = 0, AB = 0;
+    for (let c = 0; c < 4; c++) {
+      const g = gi + (c & 1), ss = s0 + (c >> 1), w = ((c & 1) ? fg : 1 - fg) * ((c >> 1) ? fs : 1 - fs);
+      if (w < 1e-6) continue;
+      const o = ((g * 4 + ss) * 4 + k) * 8;
+      A0 += w * (lt[o] * dn + lt[o + 4] * (1 - dn)); A1 += w * (lt[o + 1] * dn + lt[o + 5] * (1 - dn));
+      A2 += w * (lt[o + 2] * dn + lt[o + 6] * (1 - dn)); AB += w * (lt[o + 3] * dn + lt[o + 7] * (1 - dn));
+    }
+    fz.ang[0] = A0; fz.ang[1] = A1; fz.ang[2] = A2; fz.abdAng = AB;
   }
   function bowGuess(fz, fi) { if (fi === 4) { fz.ang[0] = 0.2; fz.ang[1] = 0.45; fz.ang[2] = 0.5; } else { fz.ang[0] = 0.6; fz.ang[1] = 0.6 + 0.7 * HOLD.curl; fz.ang[2] = 0.35 + 0.6 * HOLD.curl; } fz.abdAng = 0; }
   // the hand's place on the bow (once per player, on its own hand): coordinate descent on its offset along / down onto /
@@ -1974,20 +2119,46 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
     const Hr = pl.hands.R, hairL = pl.bow.hairLen * ws;
     const fa = P.fingerAbsorb, fw = P.wristFlex;
     const xF = x + LD.hand * P.fingerLead * 1e-3 * RATE, xW = x + LD.wrist * P.handLead * 1e-3 * RATE;
-    const uF = sampleAt(tr.u, xF), uSF = sampleAt(tr.uS, xF);
-    const uW = sampleAt(tr.u, xW), uSW = sampleAt(tr.uS, xW);
+    // the hand's lead over the stick (finger stroke `delta` along the stick, wrist turn `phi`), from the stroke smoothed over ~40 ms
+    // and softly saturated: it passes smoothly through every bow change (a hard clamp of the raw lead made a square wave)
+    const uF = sampleAt(tr.uL, xF), uSF = sampleAt(tr.uS, xF);
+    const uW = sampleAt(tr.uL, xW), uSW = sampleAt(tr.uS, xW), uL0 = sampleAt(tr.uL, x);
     const playW = on * (1 - rest);
     const uH = uSF + (1 - fa) * (uF - uSF), uWr = uSW + (1 - fw) * (uW - uSW);
-    const lim = 0.014;
-    const delta = playW * lim * Math.tanh((uH - u0) * pl.bow.hairLen / lim);
+    const lim = cello ? 0.005 : 0.008;
+    const delta = playW * lim * Math.tanh((uH - uL0) * pl.bow.hairLen / (2.5 * lim));
     const rP = 0.075;
-    const phi = playW * clamp(((uWr - uH) * pl.bow.hairLen) / rP, -0.2, 0.2);
+    const phi = playW * 0.15 * Math.tanh(((uWr - uH) * pl.bow.hairLen) / rP / 0.4);
     // bow hold through the stroke: the knuckles ride higher at the frog (fingers flexed) and lower at the tip (fingers
     // extended); pronation grows towards the tip and with accents (the index presses into the stick)
     const acc = sampleAt(tr.acc, x) * P.indexAccent * playW;
     const pron = (12 * (uS - 0.5) + 4 * acc) * D2R * playW;
     const bowLift = P.bowFingerFlex * playW * (0.0065 * (1 - u) - 0.0035) * (cello ? 0.7 : 1);
     handWorld(pl, Mb, delta, phi, pron, Hr.W, Hr.qT, bowLift);
+    if (P.fingering > 0 && P.handFit > 0 && playW > 0.02) {
+      // the hand fitted to its contacts: every finger pre-solved from this hand pose, then the small rotation (about the hand)
+      // and translation that best close what they miss (weighted linear least squares on omega x (p - c) + t), twice
+      const MmB = M[7].multiplyMatrices(Mb, pl.bow.rel);
+      for (let pass = 0; pass < 1; pass++) {
+        for (let i = 0; i < 42; i++) NE6[i] = 0;
+        const c0 = Hr.W;
+        for (let fi = 0; fi < 5; fi++) {
+          const fz = Hr.list[fi], c = pl.hold.pad[fi], T = V[57].copy(c.p).applyMatrix4(MmB);
+          bowTable(pl, fz, fi, delta, phi);
+          solvePad(fz, Hr.W, Hr.qT, ws, T, c.seg, c.t, fz.padR[c.seg] * ws, fi === 4 ? 0.9 : P.fingerCurve, 3, fi >= 3 ? 0.35 : 0);
+          const p0 = fingerPoint(fz, c.seg, c.t, fz.padR[c.seg] * ws, V[56]), e = V[58].copy(T).sub(p0), r = p0.sub(c0), w = BOWFIT_W[fi];
+          // rows: e = omega x r + t  ->  [ -[r]x | I ] [omega; t]
+          ROW6.fill(0); ROW6[1] = r.z; ROW6[2] = -r.y; ROW6[3] = 1; ROW6[6] = -r.z; ROW6[8] = r.x; ROW6[10] = 1; ROW6[12] = r.y; ROW6[13] = -r.x; ROW6[17] = 1; E3[0] = e.x; E3[1] = e.y; E3[2] = e.z;
+          for (let k = 0; k < 3; k++) for (let a = 0; a < 6; a++) { const ra = ROW6[k * 6 + a]; if (!ra) continue; NE6[a * 7 + 6] += w * ra * E3[k]; for (let b = 0; b < 6; b++) NE6[a * 7 + b] += w * ra * ROW6[k * 6 + b]; }
+        }
+        for (let a = 0; a < 6; a++) NE6[a * 7 + a] += (a < 3 ? 4e-3 : 2e-4) * ws * ws;          // (damped: never a big jump)
+        if (!solveN(NE6, 6, XS6)) break;
+        const g = playW * P.handFit, wx = XS6[0] * g, wy = XS6[1] * g, wz = XS6[2] * g, an = Math.sqrt(wx * wx + wy * wy + wz * wz);
+        if (an > 1e-7) { Q[13].setFromAxisAngle(V[55].set(wx / an, wy / an, wz / an), 0.15 * Math.tanh(an / 0.15)); Hr.qT.premultiply(Q[13]); }
+        const tl = Math.sqrt(XS6[3] * XS6[3] + XS6[4] * XS6[4] + XS6[5] * XS6[5]) * g, ts = tl > 1e-9 ? g * 0.012 * ws * Math.tanh(tl / (0.012 * ws)) / tl : g;
+        Hr.W.x += XS6[3] * ts; Hr.W.y += XS6[4] * ts; Hr.W.z += XS6[5] * ts;
+      }
+    }
     const pole = Hr.pole;
     {
       // the arm's plane from the string level the elbow follows (anticipated), not the bow's own tilt
@@ -2041,6 +2212,8 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
       const MmB = M[7].multiplyMatrices(Mb, pl.bow.rel);
       const Ab = V[45].set(0, 0, -1).transformDirection(MmB);
       const short = V[46].copy(Hr.W).sub(Hr.wc).dot(Ab) / ws;
+      pl.cur.delta = delta; pl.cur.phi = phi; pl.cur.short = short;
+      const shortW = Hr.W.distanceTo(worldP(V[55], Hr.hand)) / ws;          // the arm's shortfall, m
       const dI = clamp((delta + short + 0.015) / 0.015, 0, 1.9999), pI = clamp((phi + 0.2) / 0.2, 0, 1.9999);
       const d0 = dI | 0, p0 = pI | 0, fd = dI - d0, fp = pI - p0, rt = pl.rt;
       const solve = P.fingering > 0 || pl.contactsAlways;
@@ -2062,9 +2235,13 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
           if (fi === 0 && acc > 0) T.addScaledVector(pl.hold.D, 0.0015 * acc);                       // index presses in
           T.applyMatrix4(MmB);
           const curve = fi === 4 ? 0.9 : fi === 3 ? 0.75 * (1 - 0.4 * light) : P.fingerCurve;
-          solvePad(fz, Hp, Hq, ws, T, c.seg, c.t, fz.padR[c.seg] * ws, curve, 4, fi === 4 ? 0.35 : fi === 3 ? 0.35 * (1 - light) : 0);
-          // (blend back to the table pose as the bow leaves the string)
-          const w = clamp(playW, 0, 1);
+          // (where the arm falls short of the hand's place the contacts cannot be reached: the fingers then stay near their
+          // smooth guess instead of straining between saturated poses)
+          const reg0 = SOLVE_REG; SOLVE_REG = reg0 + 0.6 * shortW;
+          solvePad(fz, Hp, Hq, ws, T, c.seg, c.t, fz.padR[c.seg] * ws, curve, 6, fi === 4 ? 0.35 : fi === 3 ? 0.35 * (1 - light) : 0);
+          SOLVE_REG = reg0;
+          // (blend back to the table pose as the bow leaves the string: on a smoothed play weight, never within a frame)
+          const w = clamp(sampleAt(tr.playS, x), 0, 1);
           writeFingerAngles(fz, A0 + (fz.ang[0] - A0) * w, A1 + (fz.ang[1] - A1) * w, A2 + (fz.ang[2] - A2) * w, AB + (fz.abdAng - AB) * w);
         } else writeFingerAngles(fz, A0, A1, A2, AB);
       }
@@ -2079,6 +2256,21 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
     Mi.decompose(V[41], Q[11], V[42]);
     hP.multiplyScalar(1).applyMatrix4(Mi);                 // canonical -> world (instrument scale ws applies)
     hQ.premultiply(Q[11]);
+    // the hand placed so that the fingers that are down (above all the sounding one) reach their stops exactly: each is pre-solved
+    // from this hand frame and the hand moves by their weighted miss (the arm then puts it there; continuous weights)
+    if (useF && P.handFit > 0) {
+      const sh = V[59].set(0, 0, 0); let wsum = 0;
+      for (let k = 0; k < 4; k++) {
+        const dk = sampleAt(tr.fD[k], x); if (dk < 0.05) continue;
+        const w = dk * (0.03 + sampleAt(tr.sw[k], x)); if (w < 0.02) continue;
+        const sKk = clamp(sampleAt(tr.fS[k], x), 0, 3), fz = Hl.list[k], T = stopCanon(pl, V[57], sKk, sampleAt(tr.fN[k], x), dk, L.hover * P.hover); T.y += fz.padR[2]; T.applyMatrix4(Mi);
+        lhTable(pl, fz, k, hPos, sKk, dk);
+        fingerFK(fz, hP, hQ, ws);
+        solvePad(fz, hP, hQ, ws, T, 2, PAD_T, 0, P.fingerCurve, 4, 0.15, tipDir(fz, T, Mi, DIRW), TIP_W, TIP_WC);
+        sh.addScaledVector(V[58].copy(T).sub(fingerPoint(fz, 2, PAD_T, 0, V[56])), w); wsum += w;
+      }
+      if (wsum > 0) hP.addScaledVector(sh, P.handFit / Math.max(wsum, 0.3));
+    }
     const sL = clamp(sampleAt(tr.s, x + 0.04 * RATE), 0, 3);
     // the hand travel that gives the measured pitch extent at this position: stopped length x (2^(cents/2 / 1200) - 1)
     const cents = (PP_MEASURED[pl.kind]?.vib?.cents || 30) * P.vibWidth;
@@ -2119,7 +2311,7 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
       let s0 = Math.min(sL | 0, 2), fs = sL - s0;
       const lt = pl.lt;
       const Hp = useF ? worldP(V[56], Hl.hand) : null, Hq = useF ? worldQ(Q[16], Hl.hand) : null;
-      const hov = L.hover * P.hover, dbg = pl.dbgL;
+      const hov = L.hover * P.hover, dbg = pl.dbgL, MiInvL = useF ? pl.out.MiL.copy(Mi).invert() : null;
       for (let k = 0; k < 4; k++) {
         let dn, sK = sL, nK = 0;
         if (useF) {
@@ -2138,12 +2330,14 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
         if (useF) {
           fz.ang[0] = A0; fz.ang[1] = A1; fz.ang[2] = A2; fz.abdAng = AB;
           // the stop: string length and pitch give the place (y), the string pressed to the fingerboard (action) under the pad
-          const T = stopCanon(pl, V[57], sK, nK, dn, hov);
+          const T = stopCanon(pl, V[57], sK, nK, dn, hov); T.y += fz.padR[2];          // the fingertip's centre straight above the stop
           if (dbg) { const o = k * 8; dbg[o] = T.x; dbg[o + 1] = T.y; dbg[o + 2] = T.z; dbg[o + 3] = dn; dbg[o + 4] = nK; dbg[o + 5] = sK; }
           T.applyMatrix4(Mi);
           fingerFK(fz, Hp, Hq, ws);
-          const e = solvePad(fz, Hp, Hq, ws, T, 2, PAD_T, fz.padR[2] * ws, P.fingerCurve, 4, 0.15, tipDir(fz, T, Mi, DIRW), TIP_W, TIP_WC) / ws;
+          const e = solvePad(fz, Hp, Hq, ws, T, 2, PAD_T, 0, P.fingerCurve, 4, 0.15, tipDir(fz, T, Mi, DIRW), TIP_W, TIP_WC) / ws;
           if (dbg) dbg[k * 8 + 6] = e;
+          // no finger through the fingerboard or a string it does not stop (the stopping pad stays on its own string)
+          if (P.collide > 0) collideFinger(pl, fz, Hp, Hq, ws, Mi, MiInvL, Math.round(sK), dn > 0.5, 3, T, k > 0 ? Hl.list[k - 1] : null);
           writeFingerAngles(fz, fz.ang[0], fz.ang[1], fz.ang[2], fz.abdAng);
         } else writeFingerAngles(fz, A0, A1, A2, AB);
       }
@@ -2302,17 +2496,19 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
       out.stopFinger = k;
       if (k > 0 && dK > 0.95 && pl.cur.on > 0.95 && pl.cur.rest < 0.05) {
         const fz = Hl.list[k - 1];
-        const pad = toC(fingerPoint(fz, 2, PAD_T, fz.padR[2] * ws, new THREE.Vector3()));
+        const pad = toC(fingerPoint(fz, 2, PAD_T, 0, new THREE.Vector3())); pad.y -= fz.padR[2];      // the fingertip's lowest skin
         const nNote = sampleAt(tr.sn, x), sK = clamp(sampleAt(tr.fS[k - 1], x), 0, 3), nK = sampleAt(tr.fN[k - 1], x);
         // the pad's place along its string: project onto the string line
         const S = stringPoint(new THREE.Vector3(), pl, sK, nut), Sb = stringPoint(new THREE.Vector3(), pl, sK, pl.inst.I.markers.bridge_top[1]);
         const dir = Sb.clone().sub(S), len = dir.length(); dir.multiplyScalar(1 / len);
-        const along = pad.clone().sub(S).dot(dir);                                 // metres from the nut along the string
-        const yTh = nut - alongOfSemi(pl, nNote);                                  // theoretical stop, metres from the nut
-        const nPad = -12 * Math.log2(Math.max(1 - along / L0, 1e-6));
-        out.stopErr_mm = (along - yTh) * 1000;
+        // the pad's place along its string as a fraction of the string (nut 0 .. bridge 1) against the note's (1 - 2^(-n/12));
+        // in mm along the real string (it is slanted against the instrument's axis)
+        const along = pad.clone().sub(S).dot(dir) / len;
+        const tTh = 1 - Math.pow(2, -nNote / 12), tK = 1 - Math.pow(2, -nK / 12);
+        const nPad = -12 * Math.log2(Math.max(1 - along, 1e-6));
+        out.stopErr_mm = (along - tTh) * len * 1000;
         out.cents = (nPad - nNote) * 100;
-        out.targetVsNote_mm = (nut - alongOfSemi(pl, nK) - yTh) * 1000;            // the finger's own target vs the note (guides)
+        out.targetVsNote_mm = (tK - tTh) * len * 1000;                             // the finger's own target vs the note (guides)
         const press = stopCanon(pl, new THREE.Vector3(), sK, nNote, 1, 0);
         out.padToString_mm = pad.distanceTo(press) * 1000;
         out.note = nNote; out.string = sK;
@@ -2344,14 +2540,14 @@ export function createProcPlay(events, userParams = {}, opts = {}) {
           const xa = Math.min(s0p.x, s3p.x) - 0.003, xb = Math.max(s0p.x, s3p.x) + 0.003;
           if (f < 4 && q >= 4 && pc.x > xa && pc.x < xb) {               // (middle and end phalanx: the index base rests on the neck)
             const w = clamp((pc.x - s0p.x) / (s3p.x - s0p.x || 1e-9), 0, 1), top = s0p.y + (s3p.y - s0p.y) * w - act;
-            const dep = (top - (pc.y - r)) * 1000 - 2.0;                                // 2 mm pad compression allowed
+            const dep = (top - (pc.y - r)) * 1000 - 1.0;                                // skin below the board (1 mm pad compression)
             if (dep > fb) { fb = dep; out.fbWorst = [f, q]; }
           }
           for (let s2 = 0; s2 < 4; s2++) {
             if (q >= 9 && downOn[f] === s2) continue;                                   // its own string under a pressing pad
             const sp2 = stringPoint(new THREE.Vector3(), pl, s2, yy);
             const dd = Math.hypot(pc.x - sp2.x, pc.y - sp2.y);
-            const dep = (0.6 * r - dd) * 1000;                                          // the string inside the finger's core
+            const dep = (r + LH.strR - dd) * 1000 - 0.5;                                // a string inside the finger's skin
             if (dep > str) { str = dep; out.strWorst = [f, q, s2]; }
           }
         }

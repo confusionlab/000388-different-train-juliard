@@ -9,7 +9,7 @@
  "players": {
   "viola_right": {
    "file": "viola_right.glb",
-   "mb": 10.45,
+   "mb": 10.44,
    "triangles": 70555,
    "textures": {
     "0:normal": [
@@ -68,7 +68,7 @@
   },
   "cellist": {
    "file": "cellist.glb",
-   "mb": 12.44,
+   "mb": 12.43,
    "triangles": 69896,
    "textures": {
     "0:normal": [
@@ -127,7 +127,7 @@
   },
   "violin_left": {
    "file": "violin_left.glb",
-   "mb": 12.97,
+   "mb": 12.96,
    "triangles": 69400,
    "textures": {
     "0:normal": [
@@ -186,7 +186,7 @@
   },
   "violin_right": {
    "file": "violin_right.glb",
-   "mb": 11.74,
+   "mb": 11.73,
    "triangles": 69400,
    "textures": {
     "0:normal": [
@@ -244,7 +244,7 @@
    "clip_baked": "violin_right_human"
   }
  },
- "total_mb": 47.6,
+ "total_mb": 47.56,
  "scale": 0.95,
  "segment": {
   "source": "287_0880.MXF",

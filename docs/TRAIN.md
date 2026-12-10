@@ -845,6 +845,7 @@ no tuning.
 | `seed` | 1 | random seed of the organic layers |
 | `fingering` / `noteConf` / `bowString` | 1 / 0.35 / 1 | left hand from the notes and the fingering solver (0: the capture's finger estimate) / notes read with less confidence get a plausible fingering (capture string and finger) / the bow plays the string the fingering chose |
 | `fingerCurve` / `prePlace` / `keepDown` / `guide` / `hover` | 0.8 / 35 ms / 1 / 1 / 1 | end-joint bend as a share of the middle joint's / a finger is down this long before its note / lower fingers stay down / guide finger slides at shifts / lifted-finger height (x 9 mm, cello 12 mm) |
+| `collide` / `handFit` | 1 / 1 | fingers kept out of the fingerboard, clear of the strings they do not stop and of each other / hands placed so the down fingers reach their stops and the bow fingers their contacts |
 | `bowFingerFlex` / `pinkyLight` / `indexAccent` | 1 / 1 / 1 | bow fingers flexed at the frog, extended at the tip / pinky lifts and straightens towards the tip / index presses into accents |
 
 **Controls.** Desktop bar: **Animation: Captured | Procedural** and the **Procedural** panel (scope all / one player, a
@@ -939,21 +940,42 @@ guide (lightly down); a finger drops `fingerDrop` before `prePlace` and stays do
 on the same string, quick figures across strings, repeated notes), lifts before a lower note sounds on its string, when needed
 elsewhere, at a shift or a rest; free fingers hover over their natural places. Vibrato (measured rate, width, onset, share by
 note length) only on stopped notes, rocking about the stopping finger's actual stop.
-*Per frame* the left hand's frame sits on the neck at the hand position over the (smoothed) sounding string, and every pad is
-solved onto its target: the stop's place from the string length and the pitch (`L·(1 - 2^(-n/12))` from the nut), the string
-pressed to the fingerboard (action at that place, `LH_HAND`), or hovering above it. The solver (`solvePad`) is damped least
-squares on MCP flexion, abduction, PIP and DIP (DIP coupled to PIP by `fingerCurve`), with a fingertip-direction objective
-(end phalanx coming down onto the string at ~55 deg) in the first iterations and position-only ones last, joint limits,
-4 iterations from a table guess (pure function of time). Each player's hand frame is **calibrated** at load (knuckle place,
-pitch, lean, roll and their change across strings, by coordinate descent: all four pads on their natural stops with arched,
-mid-range joints), and each finger's comfortable reach is measured: the rigs' fingers are 45-65 % of a real player's (cello
-index 46 mm), too short to span a cello's first position, so the hand frame pivots towards each stopping finger (as small-handed
-cellists do) and kept-down fingers that this hand cannot reach lift. Thumb: under the neck's bass side opposite fingers 1-2
-(violin, viola), behind the neck (cello). *Bow hand*: the contacts are pads on the stick's surface (thumb bent under the frog,
-middle and ring draped over at the end joint, index at its middle joint, pinky curved on top; the cello's hold flatter,
-`HOLD_KIND`); the hand's place on the bow is calibrated per player; per frame the knuckles ride higher at the frog and lower at
-the tip (`bowFingerFlex`), pronation grows to the tip and with accents (`indexAccent`), the pinky lightens towards the tip
-(`pinkyLight`), finger strokes at bow changes come from the hand leading the stick; every contact solved per frame.
+*Hands at the source.* The Meshy auto-rig had squeezed every finger's joints into the middle of the finger (knuckle bones ~2 cm
+too far out, phalanges 15-22 mm, the tip bone ~25 mm short of the skin's tip; the hand MESHES were about full length, 0.110-0.124 x
+stature). `tools/train3d/arm_lengthen.py` now has a hand stage (after the arms; `--no-hands` skips it): each hand is scaled about
+the wrist to 0.108 x stature (`hand` in quartet3d_assets.json), each finger's joints are placed along its own skin axis (PCA of its
+vertices) from the fingertip back (MCP-tip = 0.51 x hand length x 0.89 / 1 / 0.95 / 0.75 for index / middle / ring / little;
+phalanges 0.47 / 0.29 / 0.24; thumb from its CMC 0.43 / 0.31 / 0.26) and the hand's skin weights are redistributed to those joints
+(each vertex keeps its finger, palm vertices join a finger only inside its proximal phalanx, ±4 mm joint blends; names, vertex
+order, materials and UVs unchanged). Fingers are now 81-101 mm (index-middle). GLBs and `*_anim.blend` were regenerated with the
+arm step's chain (`perf_run.py ... --stages dump,solve,verify,build,pack --force --frames 1700`, mocap-out
+`perf_long/gemx_tmp/out_000`); backup of the previous state `perf_long/backup_r4_before_hands`. The small-hand workarounds of round
+1 (hand pivoting to each finger, unreachable kept fingers lifting) are gone.
+
+*Per frame* the left hand's frame sits on the neck at the hand position over the (smoothed) sounding string; the hand opens
+around a stretch (low 1, extended 4: the frame moves half the stretch for that note). The fingers that are down (above all the
+sounding one, by continuous weights) are pre-solved from that frame and the hand is moved by their weighted miss before the arm's
+IK (so the sounding pad lands exactly). Every pad target is the fingertip's CENTRE one pad radius straight above its stop (a
+vertical contact: the skin under it is on the string, the fingertip never rolls onto a neighbouring string): the stop's place from
+the string length and the pitch (string fraction 1 - 2^(-n/12)), the string pressed to the fingerboard (`LH_HAND` action), or
+hovering above it. The solver (`solvePad`) is damped least squares on MCP flexion, abduction, PIP and DIP, a fingertip-direction
+objective (end phalanx at ~70 deg to the board) in the first iterations and position-only last, joint limits, and a Tikhonov
+pull towards its starting guess (abduction 10 x stronger: it barely moves a contact) so the solution is a smooth function of
+time; the guesses come from tables built by continuation (each cell from its neighbour's solution). Then a **collision pass**
+(`collideFinger`, `collide`): sample points of the middle and end phalanx against the fingerboard's surface (string plane minus the
+action) and the strings as capsules (radius `strR`, clearance 1 mm), and against the finger solved before it (side by side, not
+inside); every violating point adds its push to a least-squares joint step that holds the stopping pad on its stop, up to 4
+passes. Each player's hand frame is calibrated at load (knuckle place, pitch, lean, roll and their change across strings, by
+coordinate descent: pads on their natural stops with arched, mid-range joints and what the collision pass cannot clear). Thumb:
+under the neck's bass side opposite fingers 1-2 (violin, viola), behind the neck (cello). *Bow hand*: the contacts are pads on the
+stick's surface (thumb bent under the frog, middle and ring draped over at the end joint, index at its middle joint, pinky curved
+on top; knuckles ~4.5-5 cm above the stick for the real-length fingers; the cello's hold flatter, `HOLD_KIND`); the hand's place on
+the bow is calibrated per player, and per frame fitted to its five contacts (every finger pre-solved, then the damped small
+rotation + translation that closes their misses, twice) before the arm's IK; the knuckles ride higher at the frog and lower at the
+tip (`bowFingerFlex`), pronation grows to the tip and with accents (`indexAccent`), the pinky lightens towards the tip
+(`pinkyLight`). Finger strokes at bow changes come from the hand's lead over the stick, computed from the stroke smoothed over
+60 ms and softly saturated (round 1 clamped the raw lead: a square wave that made the bow fingers jump 60-115 deg per frame);
+bow-hold fingers splay at most ±0.25 rad; where the arm falls short of the hand's place the finger solve stays near its guess.
 
 **Hand metrics** (all 1700 frames, `node .work/procplay/hands_metrics.mjs` → `.work/procplay/hands_metrics.json`; stop error = the
 sounding finger's pad along its string against the theoretical stop of the note):
@@ -978,10 +1000,31 @@ sounding finger's pad along its string against the theoretical stop of the note)
 
 Cost: procplay.update for all four players 0.30 ms per frame measured while other renders ran on the PC (0.24-0.29 ms idle; the hands add ~0.08 ms); no per-frame allocation in the hot path.
 
-Limits: the cello's hand reaches the extreme first-position stops only with residuals (rig fingers half length); violin_left's
-bow hand falls short of the bow in the upper half (the arm-reach issue below: 27 mm at p50), so his bow contacts are off there;
-violin_right's small fingers (pinky 23 mm) do not reach every bow contact; adjacent strings touch the side of some stopping
-fingers (string inside a finger's core); the Meshy hands are coarse meshes, so close-ups read as stylised hands.
+The table above is round 1 (committed 1a3fe63). **Round 2** (anatomical hands, collision pass, hand fits, smooth bow fingers;
+all 1700 frames, `hands_metrics.json` keeps both):
+
+| round 1 → round 2 | cellist | violin_left | viola_right | violin_right |
+|---|---|---|---|---|
+| stops within 2 mm | 8.3 % → 96.4 % | 99.0 % → 98.7 % | 99.7 % → 99.7 % | 98.2 % → 97.9 % |
+| stop error mm p50 / p95 | 2.99 / 8.79 → 0.39 / 0.98 | 0.16 / 0.5 → 0.08 / 0.67 | 0.02 / 1.17 → 0.03 / 0.3 | 0.22 / 0.8 → 0.31 / 1.93 |
+| cents p50 / p95 | 10.77 / 33.6 → 1.38 / 2.87 | 1.03 / 4 → 0.53 / 4.28 | 0.11 / 8.24 → 0.15 / 2.06 | 1.41 / 6.84 → 1.94 / 10.94 |
+| pad to pressed string mm p50 / p95 | 0.87 / 7.76 → 0.29 / 1.97 | 0.4 / 0.52 → 0.23 / 1.08 | 0.83 / 0.93 → 0.28 / 0.39 | 1.08 / 1.14 → 0.45 / 2.09 |
+| finger below the board (frames) | 35.6 % → 0.2 % | 65.8 % → 0.7 % | 72.7 % → 4.3 % | 42.5 % → 2.7 % |
+| string through a finger (frames) | 13.9 % → 10.6 % | 66.6 % → 0.6 % | 74.8 % → 4.4 % | 40.6 % → 5.4 % |
+| fingers inside each other (frames) | 0.2 % → 0.0 % | 0.1 % → 0.2 % | 27.4 % → 0.0 % | 0.0 % → 0.0 % |
+| bow contacts p50 mm thumb / middle / pinky | 1.91 / 1.41 / 5.49 → 1.87 / 1.58 / 2.58 | 27.19 / 13.84 / 10.15 → 3.67 / 9.14 / 11.12 | 0.21 / 0.65 / 0.02 → 1.32 / 2.79 / 2.08 | 22.84 / 2.86 / 19.07 → 0.49 / 5.78 / 4.94 |
+| bow contacts p95 mm thumb / middle / pinky | 6.75 / 15.2 / 16.08 → 3.65 / 3.38 / 4.77 | 78.46 / 78.98 / 71.45 → 37.67 / 57.24 / 42.04 | 0.79 / 2.93 / 3.28 → 2.06 / 3.27 / 4.08 | 51.9 / 22.45 / 25.1 → 38.11 / 47.55 / 39.29 |
+| bow fingers max deg/frame (frames > 15) | 64.5 (680) → 23.99 (16) | 93.3 (529) → 13.87 (0) | 66.2 (95) → 12.91 (0) | 115.2 (245) → 26.82 (4) |
+| left fingers max deg/frame (frames > 15) | 72 (86) → 33.26 (38) | 83.1 (141) → 23.55 (10) | 51.4 (17) → 18.48 (2) | 28.2 (21) → 28.39 (4) |
+
+Cost: 0.30-0.32 ms per frame for all four players, idle (round 1: 0.24-0.29; the collision pass and the hand fits are the
+increase; at the ~0.3 ms budget). Bake vs live (clean bake): max 0.04 deg.
+
+Limits (round 2): strings touch the side of a finger in 4-10 % of the frames on cello, viola and violin_right (the 1 mm clearance
+is met in 95 % / 90 %; target was 98 %), fingerboard contact 4 % on viola and violin_right; the violins' bow contacts stay at 5-10
+mm at p50 (their contacts need more finger splay than a natural hold allows at this knuckle height) and 37-56 mm at p95, where the
+arm falls short of the extreme upper-half strokes (reach, below); the left fingers' fastest motions (18-33 deg per frame) are the
+45 ms drops; the Meshy hands are coarse meshes.
 
 ### Headless bake: the single source for Unreal
 
@@ -1002,13 +1045,18 @@ the captured clip at three frames (to check the conversion) and `bake_report.jso
 to `car_body.json`). `blender_procplay_keys.py` keys the bake onto the `*_anim.blend` armatures as `<player>_procplay` (glTF →
 Blender: the exporter writes `parent.matrix^-1 @ bone.matrix`, root bones behind the Y-up conversion; checked on the captured
 clip first: p95 0.0 deg / 0.0002 mm), then Unreal and the MetaHuman read it (docs/UNREAL.md, "Procedural bake").
-Measured: bake 15 s for 4 x 1700 frames; bake vs live max 0.04 deg (mean 0.00006); Blender read-back vs bake ≤ 0.056 deg,
-0.0005 mm; exported FBX vs keyed action ≤ 0.004 mm.
+Measured: bake 15 s for 4 x 1700 frames; bake vs live max 0.04 deg (mean 0.00006; measured on the clean bake, `--post none`, which
+also loads the page with `shake=0`: the live train-motion layer runs on its own clock); Blender read-back vs bake ≤ 0.056 deg,
+0.0005 mm; exported FBX vs keyed action ≤ 0.004 mm. For Unreal the players are baked WITH the passenger response:
+`--post tools/train3d/trainshake_bake_adapter.js` (the train-motion agent's adapter, 22 m/s; the whole chain in
+`T:\dt-work\quartet3d\trainshake\unreal_chain.sh`).
 
-**Not done, limits.** violin_left's captured strokes lie at 0.65-0.87 of the hair, beyond what his (lengthened) arm
-reaches with this hold (≈ 0.75 at 97 % of the arm): his bow hand falls short in the upper half (p50 38 mm); either the
-solve's stroke positions for him are biased towards the tip (his bow hand is hidden behind the cellist in the footage)
-or his arm is still short; no reach workaround is built in. violin_right: clearance to the viola player's head and his
+**Not done, limits.** violin_left's captured strokes lie at 0.65-0.87 of the hair. Round 2 checked whether that region is
+unreliable (his bow hand is hidden behind the cellist): the second violin, seen clearly, plays the same passages at a median
+stroke centre of 0.78 while both play, so the capture is consistent with the music and his stroke region is NOT remapped
+(`procplay_events.py --remap-stroke violin_left` would move it to the other violin's centre: a shift of 0.014). What was wrong was
+his hold: at 42 deg azimuth his wrist needed 1.02-1.14 x his arm's length in the upper half; he now holds the violin flatter, 32
+deg (`PP_PLAYERS`), and reaches at p50 (short 0 mm; p95 42 mm on the extreme strokes, bow clearance to the neighbours 69 mm). violin_right: clearance to the viola player's head and his
 reach pull against each other (`PP_PLAYERS` azimuth 46 deg: 54 mm on 13 frames, 72 frames with the hand > 15 mm short).
 The cellist's upper arm still enters the cello's side a little (p95 14 mm, from 39). violin_right's jaw sits at the
 chinrest's outer edge (as in the corrector). No eye bones, so glances are head turns. The stroke speed profile
