@@ -192,7 +192,11 @@ try:
         EAL.save_asset(p2, only_if_is_dirty=False)
         info["clothed_bp"] = p2
         log("clothed variant", p2)
-    json.dump(info, open(f"{WORK}/dress_{PV}.json", "w"), indent=1)
+    _df = f"{WORK}/dress_{PV}.json"                   # keep entries other steps own (ue_accessory.py's "hat": viola_right's glasses)
+    if os.path.exists(_df):
+        for k, v in json.load(open(_df)).items():
+            info.setdefault(k, v)
+    json.dump(info, open(_df, "w"), indent=1)
     log("DRESS STOCK OK", PV)
 except Exception:
     log("DRESS STOCK FAILED\n" + traceback.format_exc())
