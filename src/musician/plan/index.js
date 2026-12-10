@@ -15,7 +15,10 @@ export function planPlayer(score, playerName, opts = {}) {
   const fing = planFingering(inst, P.notes, opts);
   const bow = planBowing(inst, P.notes, fing, opts);
   const end = Math.max(P.end, P.duration + 2.5);
-  const posture = planPosture(P.kind, P.notes, end, opts);
+  // per-player posture parameters may come from the score (players.<name>.posture, e.g. { restMin: 1e6 }: the instrument stays up
+  // through every rest, as in the carriage footage); explicit opts win
+  const scorePosture = score.players?.[P.name]?.posture;
+  const posture = planPosture(P.kind, P.notes, end, scorePosture ? { ...opts, posture: { ...scorePosture, ...(opts.posture || {}) } } : opts);
   const notes = P.notes.map((nt, k) => ({
     i: k, t0: nt.t0, t1: nt.t1, dur: nt.dur, midi: nt.midi, chord: nt.chord, dyn: nt.dyn, artic: nt.art, slur: nt.slur,
     group: nt.group, strength: nt.strength, beat: +nt.beat.toFixed(3), ioi: nt.ioi, restBefore: nt.restBefore,

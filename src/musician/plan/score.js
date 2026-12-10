@@ -76,6 +76,7 @@ export function readPlayer(score, playerName) {
       fingerHint: Number.isInteger(n.finger) ? n.finger : null,
       stringHint: n.string ?? null, beat: beatPos, strength,
       vibrato: n.vibrato ?? null,          // optional override: true / false / 0..1 (width share)
+      bowU: Array.isArray(n.bowU) && n.bowU.length === 2 && n.bowU.every(Number.isFinite) ? n.bowU : null,   // optional: [u0, u1] where a recording played this stroke (bowing.js BOW_U_HINT)
       dynMean: null,
     });
   }

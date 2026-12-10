@@ -65,6 +65,10 @@ export const SPIC_IOI = 0.17;
 // splitting: a stroke is split when its minimum (Schelleng-feasible) bow exceeds SPLIT.min of the hair, or when playing
 // it in one bow would slow the bow to less than 1 / SPLIT.slow of the speed its dynamic wants
 export const SPLIT = { min: 0.88, slow: 1.6, minPart: 0.35 };
+// optional per-note `bowU` [u0, u1] (score input: where on the hair a recording played the stroke, e.g. the carriage capture's bow
+// changes, tools/musician/perf/score_from_capture.mjs): the stroke's start / end are pulled towards it, weight per (du / sd)^2.
+// Physics (Schelleng, the stroke's wanted length) still decides; the hint only chooses between plausible distributions.
+export const BOW_U_HINT = { w: 1.0, sd: 0.08 };
 const NBIN = 49;                                          // bow-position grid for the DP (2 % of the hair)
 const binU = (b) => U_MIN + (U_MAX - U_MIN) * (b / (NBIN - 1));
 const uBin = (u) => Math.max(0, Math.min(NBIN - 1, Math.round(((u - U_MIN) / (U_MAX - U_MIN)) * (NBIN - 1))));
@@ -370,6 +374,7 @@ export function planBowing(inst, notes, fing, opts = {}) {
           const um = 0.5 * (u0 + u1);
           let cr = st.regionT != null ? st.regionW * Math.pow((um - st.regionT) / 0.15, 2) : 0;
           if (L < 0.4) cr += 0.6 * (sstep((0.08 - Math.min(u1 - U_MIN, U_MAX - u1)) / 0.06));
+          if (fresh && first.bowU && lastNote.bowU) cr += BOW_U_HINT.w * (((u0 - first.bowU[0]) / BOW_U_HINT.sd) ** 2 + ((u1 - lastNote.bowU[1]) / BOW_U_HINT.sd) ** 2);
           const unary = cd + cl + cr;
           let best = INF, bi = -1;
           if (j === 0) {
