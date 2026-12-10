@@ -81,10 +81,29 @@ if HEAD and os.path.exists(HEAD):
     def body_bone(n):
         while n and n not in R: n = parent.get(n)
         return n
+    # The head mesh's collar overlaps the body only partly: the MetaHuman body mesh ends low at the neck, so the neck's sides,
+    # the top of the trapezius and the collarbones exist ONLY in the head mesh. Keep head points carried by spine / clavicle
+    # bones where the body has no surface within 12 mm (round 2 dropped them all: the violin's collarbone landmark then fell
+    # 8 cm low onto the chest).
+    bodyP = np.array([q for lst in pts.values() for q, _ in lst])
+    cellB = {}
+    for i, q in enumerate(bodyP): cellB.setdefault(tuple(np.floor(q / 0.012).astype(int)), []).append(i)
+    def body_near(q, r=0.012):
+        c = np.floor(q / 0.012).astype(int)
+        for a in (-1, 0, 1):
+            for b2 in (-1, 0, 1):
+                for e in (-1, 0, 1):
+                    for i in cellB.get((c[0] + a, c[1] + b2, c[2] + e), ()):
+                        if np.linalg.norm(bodyP[i] - q) < r: return True
+        return False
+    kept = 0
     for b, lst in hp.items():
         bb = body_bone(b) or "head"
-        if bb.startswith(("spine_", "clavicle")): continue        # the head mesh's collar overlaps the body
+        if bb.startswith(("spine_", "clavicle")):
+            lst = [(q, n) for q, n in lst if not body_near(q)]
+            kept += len(lst)
         pts.setdefault(bb, []).extend(lst)
+    print("SKIN head-mesh collar points kept (no body surface within 12 mm):", kept)
 res = {"character": CHAR, "body_fbx": BODY, "head_fbx": HEAD, "voxel": VOX, "voxel_head": VOXH, "head_check_m": head_check, "bones": {}}
 total = 0
 for b, lst in sorted(pts.items()):

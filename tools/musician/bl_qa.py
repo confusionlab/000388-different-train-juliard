@@ -291,6 +291,11 @@ def views(dbg):
         "left": (Vector((2.2, -0.3, 1.0)), Vector((0.0, -0.25, 0.8)), 45),
         "right": (Vector((-2.2, -0.3, 1.0)), Vector((0.0, -0.25, 0.8)), 45),
         "head": (HP + Vector((0.12, -0.75, 0.05)), HP + Vector((0.05, -0.1, -0.05)), 45),
+        # violin / viola hold close-ups around the head and the left shoulder (body frame of the rest pose: +x left, -y forward)
+        "vh_front": (HP + Vector((0.10, -0.80, -0.10)), HP + Vector((0.08, -0.10, -0.12)), 50),
+        "vh_left": (HP + Vector((0.80, -0.20, -0.05)), HP + Vector((0.06, -0.12, -0.12)), 50),
+        "vh_top": (HP + Vector((0.15, -0.35, 0.65)), HP + Vector((0.10, -0.15, -0.10)), 50),
+        "vh_right": (HP + Vector((-0.75, -0.45, 0.05)), HP + Vector((0.06, -0.15, -0.12)), 50),
         "top": (Vector((0.0, -0.45, 2.6)), Vector((0.0, -0.3, 0.7)), 40),
         "low": (Vector((0.15, -1.5, 0.5)), Vector((0.0, -0.3, 0.42)), 40),
     }
