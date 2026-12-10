@@ -1,7 +1,7 @@
 // One musician on the MetaHuman: MusicianState(t) + instrument / bow spec + body base pose -> bone locals and prop transforms
 // for a frame. Order per frame: body base (torso, head, legs) -> instrument hold -> bow placement -> left hand frame -> left
 // arm -> left fingers and thumb -> bow hand grip -> right arm -> right fingers -> legs against the instrument.
-import { v3, m3, DEG, xf, smooth, slerpM3 } from './math.js';
+import { v3, m3, DEG, xf, smooth, slerpM3, lerp } from './math.js';
 import { BasePose, carry } from './body.js';
 import { celloHold, CELLO_STYLE, violinHold, violinRest, blendHold, VIOLIN_STYLE, VIOLIN_STYLE_BY_BODY } from './hold.js';
 import { clearance } from './collide.js';
@@ -10,6 +10,8 @@ import { Arm, reachClavicle } from './arm.js';
 import { FINGERS } from './rig.js';
 import { solveLin } from './chain.js';
 import { BowPlacer, BowHand } from './bow.js';
+
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 export class Performer {
   constructor(rig, kind, specs, baseAnim, opts = {}) {
@@ -346,7 +348,19 @@ export class Performer {
       }
     }
     // ---------------- left arm + hand
-    const L = S.left;
+    let L = S.left;
+    // round 6: the cello thumb anticipates the move into thumb position (the brain's slide rises in 3-4 frames; the thumb swung 40
+    // deg per frame round the board's edge): the motion's slide is the larger of the brain's and its mean over the next 0.25 s, so it
+    // starts earlier and still arrives when the brain's does (the way out keeps the brain's timing)
+    if (this.cello && stateAt && L && !process.env.MOTION_NOTPANT) {
+      let m = 0, stop = null, down = 0; const TPA = +(process.env.TP_ANT ?? 0.25);
+      for (let k2 = 1; k2 <= 6; k2++) { const th = stateAt(t + TPA * k2 / 6).left?.thumb; const sl = th?.stop ? clamp01(th.slide ?? (th.mode === 'thumbpos' ? 1 : 0)) : 0; m += sl; if (th?.stop && !stop) { stop = th.stop; down = th.down ?? 0; } }
+      m /= 6;
+      const cur = L.thumb?.stop ? clamp01(L.thumb.slide ?? (L.thumb.mode === 'thumbpos' ? 1 : 0)) : 0;
+      if (m > cur + 1e-3 && stop) L = { ...L, thumb: { ...(L.thumb || {}), stop: L.thumb?.stop || stop, slide: m, down: L.thumb?.stop ? L.thumb.down : Math.min(down, 0.5) } };
+      // leaving: it starts earlier the same way (slide = the smaller of the brain's and the mean ahead), on the stop it holds now
+      else if (m < cur - 1e-3 && L.thumb?.stop) { const sl = Math.max(m, cur - 0.18); L = { ...L, thumb: { ...L.thumb, slide: sl, down: Math.min(L.thumb.down ?? 0, sl) } }; }
+    }
     const Sh = pose.p.get('upperarm_l');
     // elbow: out to the side (player's left), a little forward and down from the shoulder-wrist line
     // in thumb position the elbow lifts so the forearm comes across over the board
@@ -371,7 +385,7 @@ export class Performer {
     const res = this.lh.solve(L, T, { S: Sh, Rclav: pose.R.get('clavicle_l'), arm: this.armL, pole, poleWeight: this.cello ? 1.2 : 4.0, bodyCloud: this._bodyCloud, rest: this.cello ? 0 : 1 - smooth(blendP) });
     Object.assign(locals, res.locals);
     const sol = res.sol;
-    report.left = { heel_mm: res.heel === null || res.heel === undefined ? null : +(res.heel * 1000).toFixed(1), short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat, cross: r.cross_mm, sepPen: r.sep_pen_mm, ovl: r.ovl_mm })) };
+    report.left = { heel_mm: res.heel === null || res.heel === undefined ? null : +(res.heel * 1000).toFixed(1), short_mm: sol.short * 1000, wrist_deg: { flex: sol.wrist.flex / DEG, dev: sol.wrist.dev / DEG, twist: sol.wrist.twist / DEG }, x: res.x, fingers: res.report.map((r) => ({ f: r.finger, down: r.down, role: r.role, err: r.err_mm, along: r.along_mm, anat: r.anat, cross: r.cross_mm, sepPen: r.sep_pen_mm, ovl: r.ovl_mm, cft: r.cft_mm, appr: r.appr_deg, apprT: r.appr_target, flat: r.flat, ntc: r.ntc_mm, yielded: r.yielded, inst: r.inst_mm })) };
     report.debug = { hook_mm: res.report.find((q) => q.finger === 0)?.hook_mm, heel_mm: report.left.heel_mm, heelDbg: this.lh._heelDbg, targets: res.report.map((r) => r.target), contacts: res.report.map((r) => r.contact), elbowL: sol.E, wristL: sol.W, K: res.base.K, wristLdeg: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG] };
     pose = rig.fk(locals, localP);
     shR = pose.p.get('upperarm_r');
@@ -451,6 +465,13 @@ export class Performer {
         Cw = v3.add(m3.mulv(T.R, [xC, yC, this.inst.boardZ(xC, yC)]), T.p);
       }
       const thA = bh.chains.thumb.fromAnat({ cmcFlex: 15, cmcAbd: 30, mcpFlex: 15, ipFlex: 15, cmcRoll: 0 });
+      // round 6 (lab m7c): violin / viola pizz - the elbow stays low and out to the right, the hand comes to the end of the board
+      // from below / outside; the bow-arm pole had put the elbow 26-30 cm above the shoulder and the forearm across the face
+      const pzArm = !this.cello && !process.env.PZ_OLDARM;
+      const polePz = pzArm ? v3.norm([-0.55, 0.15, -0.8]) : poleUse, poleWPz = pzArm ? Math.max(poleWR, 3) : poleWR;
+      const headC = v3.add(pose.p.get('head'), [0, -0.02, 0.08]), shZ = shR[2];
+      const segD = (q, a2, b2) => { const ab = v3.sub(b2, a2); const u2 = Math.max(0, Math.min(1, v3.dot(v3.sub(q, a2), ab) / v3.dot(ab, ab))); return v3.dist(q, v3.madd(a2, ab, u2)); };
+      const armTerms = (so) => pzArm ? [Math.max(0, so.E[2] - (shZ + (+(process.env.PZ_EZ ?? 0.04)))) / 0.02, Math.max(0, (+(process.env.PZ_HC ?? 0.17)) - segD(headC, so.E, so.W)) / 0.01] : [0, 0];
       const prevPz = this._pz && Math.abs(t - this._pz.t) < 0.1 ? this._pz : null;
       if (prevPz) {
         // continuing pizz: start from the previous frame's hand, carried with the pluck point (no new discrete turn search)
@@ -464,8 +485,8 @@ export class Performer {
         let best = null;
         for (let a = -90; a <= 90; a += 5) {
           const Rr = m3.axisAngle(fa, a * DEG), R2 = m3.mul(Rr, Rp), W2 = v3.add(Pt, m3.mulv(Rr, v3.sub(Wp, Pt)));
-          const so = this.armR.solve(shR, W2, R2, poleUse, { ...this.bowHand.armSd, poleWeight: poleWR, coarse: true });
-          let c = ((so.wrist.twist / DEG + 50) / 25) ** 2 + (so.wrist.flex / (25 * DEG)) ** 2 + (so.wrist.dev / (20 * DEG)) ** 2 + (so.short * 1000 / 3) ** 2 + (a / 60) ** 2;
+          const so = this.armR.solve(shR, W2, R2, polePz, { ...this.bowHand.armSd, poleWeight: poleWPz, coarse: true });
+          let c = armTerms(so).reduce((q2, v) => q2 + v * v, 0) + ((so.wrist.twist / DEG + 50) / 25) ** 2 + (so.wrist.flex / (25 * DEG)) ** 2 + (so.wrist.dev / (20 * DEG)) ** 2 + (so.short * 1000 / 3) ** 2 + (a / 60) ** 2;
           if (Cw) { const tc = bh.chains.thumb, tip = tc.support(tc.fk({ R: R2, p: W2 }, thA)[2], tc.seg3, v3.neg(nW)); c += (v3.dist(tip, Cw) / 0.012) ** 2; }
           if (!best || c < best.c) best = { c, R2, W2, a };
         }
@@ -480,13 +501,14 @@ export class Performer {
         const thRes = (fk) => v3.sub(tc.support(fk[2], tc.seg3, v3.neg(nW)), Cw);
         const evalX = (x, it = 6) => {
           const rv = x.slice(3, 6), ang = v3.len(rv), R = ang > 1e-12 ? m3.mul(m3.axisAngle(rv, ang), R0) : R0;
-          const so = this.armR.solve(shR, v3.add(W0, x.slice(0, 3)), R, poleUse, { ...this.bowHand.armSd, poleWeight: poleWR, coarse: true });
+          const so = this.armR.solve(shR, v3.add(W0, x.slice(0, 3)), R, polePz, { ...this.bowHand.armSd, poleWeight: poleWPz, coarse: true });
           const hand = { R, p: so.W };
           const fs1 = ch.solve(bh.metaFrom(hand, fi), thPl, (fk, th) => { const r = padRes(fk).map((v) => v * 2000); for (let j = 0; j < th.length; j++) r.push((th[j] - thPl[j]) * 0.15); return r; }, it);
           const r = padRes(ch.fk(bh.metaFrom(hand, fi), fs1.th)).map((v) => v / 0.0005);
           for (let j = 0; j < 4; j++) r.push((fs1.th[j] - thPl[j]) / (25 * DEG));
           if (Cw) { const ts1 = tc.solve(hand, thA, (fk, th) => { const rr2 = thRes(fk).map((v) => v * 2000); for (let j = 0; j < th.length; j++) rr2.push((th[j] - thA[j]) * 0.15); return rr2; }, it); r.push(...thRes(tc.fk(hand, ts1.th)).map((v) => v / 0.001)); }
           r.push((so.wrist.twist / DEG + 50) / 25, so.wrist.flex / (25 * DEG), so.wrist.dev / (20 * DEG), so.short * 1000 / 2);
+          r.push(...armTerms(so));
           r.push(...x.slice(0, 3).map((v) => v / (prevPz ? 0.006 : 0.04)), ...rv.map((v) => v / ((prevPz ? 6 : 35) * DEG)));
           return { r, R, W: so.W };
         };
@@ -512,7 +534,7 @@ export class Performer {
       const b0 = v3.add(v3.lerp(Wa, Wp, 0.33), lift), c0 = v3.add(v3.lerp(Wa, Wp, 0.66), v3.scale(lift, 0.8)), mu = 1 - k;
       const W = [0, 1, 2].map((i) => mu * mu * mu * Wa[i] + 3 * mu * mu * k * b0[i] + 3 * mu * k * k * c0[i] + k * k * k * Wp[i]);
       const Rh = slerpM3(Ra, Rp, k);
-      const sol = this.armR.solve(shR, W, Rh, poleUse, { ...bh.armSd, poleWeight: poleWR });
+      const sol = this.armR.solve(shR, W, Rh, pzArm ? v3.norm(v3.lerp(poleUse, polePz, k)) : poleUse, { ...bh.armSd, poleWeight: pzArm ? lerp(poleWR, poleWPz, k) : poleWR });
       const uB = B.u * (1 - k), lvB = B.level + (lvP - B.level) * k;
       rr = bh.holdFromHand({ R: Rh, p: sol.W }, sol, uB, lvB, ctxR);
       Tb = rr.Tb;

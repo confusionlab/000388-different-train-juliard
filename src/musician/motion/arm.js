@@ -55,7 +55,8 @@ export class Arm {
       return c;
     };
     let phi = 0;
-    if (opts.free !== false) {
+    if (Number.isFinite(opts.phi)) phi = opts.phi;          // round 6: the swivel given (a variable of the left hand's joint solve)
+    else if (opts.free !== false) {
       // coarse scan then golden-section refinement around the best sample
       const c0 = opts.center ?? 0;
       let best = c0, bc = wristCost(c0);

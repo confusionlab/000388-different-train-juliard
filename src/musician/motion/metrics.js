@@ -11,6 +11,9 @@ const stats = (a) => {
   return { n: a.length, mean: +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(3), p50: +q(0.5).toFixed(3), p95: +q(0.95).toFixed(3), max: +s[s.length - 1].toFixed(3) };
 };
 
+// mean contact distance from the fingertip per band of the brain's requested flatness (shows the contact sliding tip -> pad)
+const flatBins = (a) => { const B = [[0, 0.2], [0.2, 0.4], [0.4, 0.6], [0.6, 0.8], [0.8, 1.01]]; return B.map(([lo, hi]) => { const v = a.filter(([f]) => f >= lo && f < hi).map(([, c]) => c); return { flat: `${lo}-${Math.min(hi, 1)}`, n: v.length, cft_mm: v.length ? +(v.reduce((x, y) => x + y, 0) / v.length).toFixed(2) : null }; }); };
+
 export class Metrics {
   constructor(rig, specs, performer) {
     this.rig = rig; this.specs = specs; this.P = performer;
@@ -20,15 +23,19 @@ export class Metrics {
     this.worst = [];
     this.pops = { left: 0, right: 0, leftMusical: 0, bones: {} };
     this.prevDown = null;
-    this.d.cross = []; this.crossFrames = 0; this.crossLifted = 0; this.crossPressed = 0;
+    this.d.cross = []; this.d.thumbInst = []; this.d.cft = []; this.d.apprErr = []; this.d.cftFlat = []; this.d.ntc = []; this.crossFrames = 0; this.crossLifted = 0; this.crossPressed = 0;
   }
   add(i, t, S, fr) {
     const L = fr.report.left;
     if (L) {
       for (const f of L.fingers) {
-        if (f.f === 0) { this.d.thumbErr.push(f.err); continue; }
+        if (f.f === 0) { this.d.thumbErr.push(f.err); if (Number.isFinite(f.inst)) this.d.thumbInst.push(f.inst); continue; }
         if (f.down >= 0.99) {
           this.d.stopPressing.push(f.err);
+          // round 6: where on the fingertip the string is (mm behind the tip along the end phalanx), the realised end-phalanx angle vs the
+          // brain's contact style, and the clearance to the neighbouring strings
+          if (Number.isFinite(f.cft)) { this.d.cft.push(f.cft); this.d.apprErr.push(Math.abs(f.appr - f.apprT)); if (Number.isFinite(f.flat)) this.d.cftFlat.push([f.flat, f.cft]); }
+          if (Number.isFinite(f.ntc)) this.d.ntc.push(f.ntc);
           if (f.role === 'stop') { this.d.stopSounding.push(f.err); this.d.alongSounding.push(Math.abs(f.along)); if (f.err > 1) this.worst.push({ frame: i, t: +t.toFixed(3), finger: f.f, err_mm: +f.err.toFixed(2) }); }
         }
       }
@@ -120,7 +127,8 @@ export class Metrics {
       finger_deg_per_frame: s.fingerVel, finger_jerk: s.fingerJerk, frames_with_finger_pops: this.worst.filter((w) => w.finger_pop_deg).length,
       pops: { left: this.pops.left, right: this.pops.right, left_musical_drops: this.pops.leftMusical, by_bone: Object.fromEntries(Object.entries(this.pops.bones).sort((a, b) => b[1] - a[1]).slice(0, 12)) },
       bow_gap_mm: s.bowGap, bow_contact_from_bridge_mm: s.bowBridge, bow_frames_within_5mm_of_bridge: this.d.bowBridge.filter((v) => v < 5).length, bow_sounding_point_err_mm: s.bowSP, bow_skew_deg: s.bowSkew, bow_slip_mps: s.bowSlip,
-      wrist_right_deg: { flex: s.wristFlexR, dev: s.wristDevR }, reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
+      wrist_right_deg: { flex: s.wristFlexR, dev: s.wristDevR },
+      thumb_to_instrument_high_mm: s.thumbInst, contact_from_tip_mm: s.cft, contact_style_angle_err_deg: s.apprErr, neighbour_string_clearance_mm: s.ntc, contact_vs_flat: flatBins(this.d.cftFlat), reach_short_right_mm: s.shortR, bow_grip_err_mm: s.gripErr,
     };
     return { headline, worst: this.worst.slice(0, 400) };
   }

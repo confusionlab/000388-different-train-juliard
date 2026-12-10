@@ -35,6 +35,25 @@ export class PointCloud {
     // inside a thin part the normal test is unreliable far from the surface; trust it near the surface
     return { d: s >= 0 ? dist : -dist, dist, i: best };
   }
+  // smooth signed distance (m, + outside) for solvers (round 6): a Gaussian-weighted mean of the plane distances to the surface
+  // points within R (moving-least-squares surface), continuous in q - nearest() flips sign between neighbouring surface points,
+  // which stalled the left hand's least-squares steps. null when no point is within R.
+  sdf(q, R = 0.01, sig = 0.003) {
+    const c = this.cell, n = Math.ceil(R / c);
+    const ci = Math.floor(q[0] / c), cj = Math.floor(q[1] / c), ck = Math.floor(q[2] / c);
+    let w = 0, s = 0; const R2 = R * R, k2 = 1 / (sig * sig);
+    for (let a = -n; a <= n; a++) for (let b = -n; b <= n; b++) for (let e = -n; e <= n; e++) {
+      const L = this.grid.get(this.key(ci + a, cj + b, ck + e));
+      if (!L) continue;
+      for (const i of L) {
+        const p = this.P[i], dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > R2) continue;
+        const wi = Math.exp(-d2 * k2) * (1 - d2 / R2) ** 2, nn = this.N[i];
+        w += wi; s += wi * (dx * nn[0] + dy * nn[1] + dz * nn[2]);
+      }
+    }
+    return w > 1e-12 ? s / w : null;
+  }
   // subset by a predicate on the point (e.g. only the neck and the pegbox)
   filter(pred) {
     const P = [], N = [];

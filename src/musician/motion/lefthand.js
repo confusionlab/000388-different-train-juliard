@@ -74,6 +74,7 @@ export const VIOLIN_LH = {
   thumbHigh: { from: 7, to: 11, phi: -10, dy: 0.016 },
   thumbAtFinger: 1.5,
   vibHand: 1.0,
+  phiArm: 20,                   // round 6: joint solve - elbow swivel pulled (deg sd) towards the arm solver's own wrist-aware choice
   pad: 0.003,
 };
 
@@ -132,6 +133,23 @@ export class LeftHand {
       if (pen > worst && pen < 0.007) worst = pen;
     }
     return worst;
+  }
+
+  // per palm / web skin point (every 2nd of heelPts.hand) its depth in the fingerboard's slab (m, 0 outside): a vector for the joint
+  // solve (a single max() gave its least-squares step no direction)
+  palmBoardVec(T, handW) {
+    const inst = this.inst, out = [];
+    for (let i = 0; i < this.heelPts.hand.length; i += 2) {
+      const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, this.heelPts.hand[i])), T.p));
+      let pen = 0;
+      if (this.instCloud) {
+        // violin / viola: depth into the real neck / board / upper bout (smooth signed distance; the slab test's depth cut-off
+        // made the cost jump for the hand around the neck in rest position)
+        if (q[1] > inst.fb.end_y - 0.02 && Math.abs(q[0]) < inst.boardHalfWidth(Math.min(q[1], inst.fb.nut_y)) + 0.02) { const d = this.instCloud.sdf(q, 0.01); if (d !== null) pen = -d; }
+      } else if (q[1] >= inst.fb.end_y && q[1] <= inst.fb.nut_y && Math.abs(q[0]) <= inst.boardHalfWidth(q[1])) { pen = inst.boardZ(q[0], q[1]) - q[2]; if (pen < 0 || pen > 0.008) pen = 0; }
+      out.push(pen);
+    }
+    return out;
   }
 
   // thumb position weight (cello): 0 thumb behind the neck .. 1 thumb across the strings
@@ -346,6 +364,17 @@ export class LeftHand {
     const regR = ((this.style.regR ?? 14) + 22 * wtp + 40 * rest) * DEG, regK = (this.style.regK ?? 0.012) + 0.02 * rest, wFlex = ((this.style.wristFlexSd ?? 25) - 10 * wtp) * (1 - 0.6 * rest) * DEG, wDev = (14 - 4 * wtp) * DEG;
     const IB = this.style.indexBase, ibW = IB && this.ibLocal ? (1 - rest) * (1 - smooth(clamp((L.pos - IB.fade[0]) / (IB.fade[1] - IB.fade[0]), 0, 1))) : 0;
     const KN = this.style.knuckles;
+    // round 6: one joint solve of the hand frame, the four fingers and the thumb (solveJoint); the round-5 nested solve below
+    // (frame outside, fingers one at a time inside) stays for the first frame of a take (it seeds the joint solve) and for
+    // comparison (LH_R5=1)
+    // first frame of a take / window: the round-5 solve seeds it, then the joint solve settles it without its temporal terms (a cold
+    // seed was 10 mm off on the cello and the velocity limits made it crawl back over ~30 frames)
+    if (!process.env.LH_R5 && !(this.prev && this.prevX) && !this._seeding) {
+      this._seeding = true; this.solve(L, T, ctx); this._seeding = false;
+      this._settle = true; let res; for (let i = 0; i < 6; i++) res = this.solve(L, T, ctx); this._settle = false;
+      return res;
+    }
+    if (!process.env.LH_R5 && this.prev && this.prevX) return this.solveJoint(L, T, ctx, { base, LF, targets, thumbT, wtp, rest, regR, regK, wFlex, wDev, IB, ibW, KN });
     const evalX = (x, iters, commit) => {
       const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
       const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
@@ -420,6 +449,7 @@ export class LeftHand {
     if (L.vibrato && L.vibrato.finger && L.vibrato.cents) vib = this.vibTravel(L) * st.vibHand;
     const d = inst.stopDist(s, L.pos + (st.thumbAtFinger - 1)) - vib;
     let y = Math.max(inst.stringPoint(s, d)[1], inst.spec.neck.heel_y + 0.01), phi = st.thumbPhi;
+    this._thumbHigh = 0;
     if (st.thumbHigh) {
       // violin / viola by position (round 5, user feedback; Galamian, Flesch, Fischer): 1st-3rd the thumb opposite fingers 1-2 on
       // the neck's G side; from 4th it travels with the hand to the heel and stays there (the palm's base touches the rib); from 5th
@@ -427,6 +457,7 @@ export class LeftHand {
       // shoulder
       const TH = st.thumbHigh, hp = smooth(clamp((L.pos - TH.from) / (TH.to - TH.from), 0, 1));
       phi = lerp(st.thumbPhi, TH.phi, hp);
+      this._thumbHigh = hp;
       y = Math.max(y, inst.spec.neck.heel_y + lerp(0.01, TH.dy, hp));
     }
     const { p, n } = inst.neckSurface(y, inst.trebleSign * phi * DEG);
@@ -477,7 +508,7 @@ export class LeftHand {
       }
       return worst;
     };
-    this._edgeHook = edgeHook;
+    // (round 6: the joint solve has its own _edgeHookT)
     let capsPrev = null, ordPrev = null;
     const solved = [];
     // Fingers never cross (round 5, user feedback twice: the 2nd and 3rd in fast moves; in m7 the index tucked under the middle
@@ -650,5 +681,327 @@ export class LeftHand {
     if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this.prevDown = (this._LF || L.fingers).map((f) => f.down); this._trial = null; }
     else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
     return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------------------------------
+  // Round 6: ONE solve per frame of the hand frame (6), the four fingers (4 x 4) and the thumb (5) together.
+  //
+  // Round 5 solved the frame outside and each finger inside on its own, then re-solved neighbours that crossed one at a time;
+  // in high positions (semitones 8-12 mm apart, narrower than two fingertips) that could not fit them and the re-solves flipped
+  // end joints. Here every residual is in one damped least-squares problem: the stops (0.1 mm scale), the skin-level
+  // no-crossing / no-penetration between neighbours (same scale: hard), the no-touch on the neighbouring strings (hard), the
+  // brain's contact style (approach / lean / slant, soft), comfort bands, wrist, the technique frame and - temporal coherence -
+  // a pull to the previous frame plus a velocity hinge (no joint may turn more than LH_VLIM deg per frame, 40 for a finger
+  // dropping onto / lifting off the string within the frame). Warm-started from the previous frame (the branch stays), the
+  // frame can turn / roll / spread so that the fingers fit. Jacobian by blocks (a finger's parameters touch only its own
+  // residuals and its two neighbour pairs), so a frame costs ~6 full evaluations per iteration instead of nested solves.
+  _boardPen(T, pts, tol = 0) {
+    const inst = this.inst; let worst = 0;
+    for (const w of pts) {
+      const q = m3.tmulv(T.R, v3.sub(w, T.p));
+      if (q[1] < inst.fb.end_y || q[1] > inst.fb.nut_y || Math.abs(q[0]) > inst.boardHalfWidth(q[1]) - 0.0005) continue;
+      const pen = inst.boardZ(q[0], q[1]) - q[2] - tol;
+      if (pen > 0.007) continue;
+      if (pen > worst) worst = pen;
+    }
+    return worst;
+  }
+  _edgeHookT(T, fk, ch) {
+    const inst = this.inst; let worst = 0;
+    for (let j = 0; j < 2; j++) for (const q0 of ch.samples[j]) {
+      const q = m3.tmulv(T.R, v3.sub(v3.add(fk[j].p, m3.mulv(fk[j].R, q0)), T.p));
+      if (q[1] < inst.fb.end_y || q[1] > inst.fb.nut_y) continue;
+      const hw = inst.boardHalfWidth(q[1]), out = q[0] * inst.trebleSign - hw;
+      if (out < -0.002 || out > 0.03) continue;
+      const pen = inst.boardZ(inst.trebleSign * (hw - 0.0005), q[1]) - 0.002 - q[2];
+      if (pen > worst) worst = pen;
+    }
+    return worst;
+  }
+  // the pair (earlier A, later B) as lefthand.solveFingers' sepViol: lateral order along the knuckle line `lat` of tip, distal
+  // phalanx, DIP and middle phalanx (>= gap), and skin samples into the other's capsules (<= tol), both ways (metres, >= 0)
+  _sepViol(lat, chA, fkA, chB, fkB, gap, tol) {
+    const pts = (ch, fk) => { const tip = ch.tip(fk[2]); return [tip, v3.lerp(fk[2].p, tip, 0.5), fk[2].p, v3.lerp(fk[1].p, fk[2].p, 0.5)]; };
+    const a = pts(chA, fkA), b = pts(chB, fkB);
+    const out = a.map((x, j) => Math.max(0, gap - v3.dot(v3.sub(b[j], x), lat)));
+    out.push(Math.max(0, chB.overlap(fkB, chA.capsules(fkA)) - tol), Math.max(0, chA.overlap(fkA, chB.capsules(fkB)) - tol));
+    return out;
+  }
+  // the same as a vector for the solver: the 4 order points, then every middle / end phalanx skin sample's penetration into the
+  // other finger's capsules (both ways) - one residual per sample, so the least-squares step sees every active contact (a single
+  // max() over the samples stalled the joint solve)
+  _sepVec(lat, chA, fkA, chB, fkB, gap, tol) {
+    const pts = (ch, fk) => { const tip = ch.tip(fk[2]); return [tip, v3.lerp(fk[2].p, tip, 0.5), fk[2].p, v3.lerp(fk[1].p, fk[2].p, 0.5)]; };
+    const a = pts(chA, fkA), b = pts(chB, fkB);
+    const out = a.map((x, j) => Math.max(0, gap - v3.dot(v3.sub(b[j], x), lat)));
+    const pen = (ch, fk, caps) => {
+      for (let j = 1; j < 3; j++) for (const q of ch.samples[j]) {
+        const p = v3.add(fk[j].p, m3.mulv(fk[j].R, q));
+        let worst = 0;
+        for (const c of caps) {
+          const ab = v3.sub(c.b, c.a), t = clamp(v3.dot(v3.sub(p, c.a), ab) / v3.dot(ab, ab), 0, 1);
+          const d = (c.r - 0.0008) - v3.dist(p, v3.madd(c.a, ab, t));
+          if (d > worst) worst = d;
+        }
+        out.push(Math.max(0, worst - tol));
+      }
+    };
+    pen(chB, fkB, chA.capsules(fkA)); pen(chA, fkA, chB.capsules(fkB));
+    return out;
+  }
+  // The brain's finger contact (round-3 contract, docs/MUSICIAN.md "Finger contact") as a target for the end phalanx: its
+  // direction from the tip towards the DIP (`u`) and the finger's plane (`g` lies in it, across `u`).
+  //  * approach: the end phalanx's angle to the board (flat -> pad, upright -> tip). The contact point is the end phalanx's skin
+  //    point deepest towards the board (soft support), so a flatter finger slides the contact from behind the nail onto the pad
+  //    middle on the real skin by itself;
+  //  * lean (-1..1, 1 = LEAN deg): a roll about the string, + the finger's body over the higher (treble-side) neighbour. The
+  //    finger comes from the side its knuckle is on, so a lean towards that side lowers the end phalanx and away raises it;
+  //  * slant (-1..1, 1 = SLANT deg): a tilt about the across-string axis, + the finger's body towards the bridge (Fischer's fan:
+  //    the 1st finger leans towards the scroll, the 4th towards the bridge); it also rolls the pad so the contact comes onto the
+  //    pad's side - which is what lets semitone neighbours in high positions stand side by side.
+  _styleTarget(k, fs, tg, T, base) {
+    const st = this.style, ts = this.inst.trebleSign;
+    const n = tg.n, es = tg.es, eb = v3.neg(es);
+    const eaT = v3.norm(v3.perp(m3.mulv(T.R, [ts, 0, 0]), n));
+    const mw = this.metaFrom({ R: base.Rh, p: base.W })[k];
+    const mcp = v3.add(mw.p, m3.mulv(mw.R, this.fingers[k].bones[0].lp));
+    const side = v3.dot(v3.sub(mcp, tg.target), eaT) >= 0 ? 1 : -1;
+    const c = fs.contact || {};
+    const appr = Number.isFinite(c.approach) ? clamp(c.approach, 20, 85) : st.approach;
+    const lean = clamp(Number.isFinite(c.lean) ? c.lean : 0, -1, 1), slant = clamp(Number.isFinite(c.slant) ? c.slant : 0, -1, 1);
+    const e = clamp(appr - side * lean * (st.leanDeg ?? 15), 15, 100) * DEG;
+    let u = v3.add(v3.scale(eaT, side * Math.cos(e)), v3.scale(n, Math.sin(e)));
+    let f = es;
+    let a = eaT; if (v3.dot(v3.cross(a, n), eb) < 0) a = v3.neg(a);
+    if (slant) { const R = m3.axisAngle(a, slant * (st.slantDeg ?? 15) * DEG); u = m3.mulv(R, u); f = m3.mulv(R, f); }
+    return { u, g: v3.norm(v3.cross(f, u)), n, eb, e: e / DEG, side };
+  }
+  // smallest signed distance (m) of the thumb's proximal / distal phalanx skin to the instrument's built surface (neck, heel,
+  // upper bout); soft-min so it moves continuously between surface points
+  _thumbInst(T, fk) {
+    const ch = this.thumb, ds = [];
+    for (let j = 1; j < 3; j++) for (const q0 of ch.samples[j]) { const d = this.instCloud.sdf(m3.tmulv(T.R, v3.sub(v3.add(fk[j].p, m3.mulv(fk[j].R, q0)), T.p)), 0.012); if (d !== null) ds.push(d); }
+    if (!ds.length) return 0.02;
+    const mn = Math.min(...ds); let a = 0; for (const d of ds) a += Math.exp(-(d - mn) / 0.001);
+    return mn - 0.001 * Math.log(a);
+  }
+  // smallest clearance (m) of a finger's middle / end phalanx skin to the neighbouring free strings it does not play
+  _neighbourClear(T, fk, ch, fs) {
+    const inst = this.inst, avoid = [];
+    for (let i = 0; i < inst.n; i++) { const d = Math.abs(i - fs.string); if (d >= 0.7 && d <= 1.6) avoid.push(inst.strings[i]); }
+    if (!avoid.length) return 1;
+    let mn = 1;
+    for (let j = 1; j < 3; j++) for (const q0 of ch.samples[j]) {
+      const q = m3.tmulv(T.R, v3.sub(v3.add(fk[j].p, m3.mulv(fk[j].R, q0)), T.p));
+      for (const S of avoid) {
+        const ab = v3.sub(S.nut, S.bridge), t = clamp(v3.dot(v3.sub(q, S.bridge), ab) / v3.dot(ab, ab), 0, 1);
+        const d = v3.dist(q, v3.madd(S.bridge, ab, t)) - S.radius;
+        if (d < mn) mn = d;
+      }
+    }
+    return mn;
+  }
+
+  solveJoint(L, T, ctx, P) {
+    const st = this.style;
+    const { base, LF, targets, thumbT, wtp, regR, regK, wFlex, wDev, IB, ibW, KN } = P;
+    const prevF = this.prev.f, prevT = this.prev.t;
+    const drop = LF.map((f, k) => (this.prevDown ? Math.abs(f.down - this.prevDown[k]) > 0.25 : true));
+    const SEP = (a, b) => (a > 0.45 && b > 0.45 ? { gap: 0.004, tol: 0.0025 } : { gap: 0.007, tol: 0.0005 });
+    const SEP_W = process.env.SEP_OFF ? 0 : 1 / 0.0001;
+    const ST = this._settle ? 1000 : 1;        // settling the first frame: no temporal terms
+    const VLIM = (+(process.env.LH_VLIM ?? 10)) * DEG * ST, VLIM_DROP = 40 * DEG * ST, NT = st.noTouch ?? 0.0002;
+    const PROX_P = (+(process.env.LH_PROXP ?? 30)) * DEG * ST, PROX_L = (+(process.env.LH_PROXL ?? 20)) * DEG * ST;
+    const sty = LF.map((fs, k) => this._styleTarget(k, fs, targets[k], T, base));
+    this._sty = sty;
+    const hov = this.fingers.map((ch) => ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 }));
+    const tw = thumbT.w || 0;
+    const thPref = this.thumb.fromAnat({ cmcFlex: 10 + 15 * tw, cmcAbd: 15 + 15 * tw, mcpFlex: 24 - 14 * tw, ipFlex: 30 - 20 * tw, cmcRoll: 0 });
+    const padTol = targets.map((tg) => (tg.down > 0.45 ? 0.0025 : 0));
+    const B = st.bands || BANDS;
+    const band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
+    const hinge = (d, lim, s) => Math.sign(d) * Math.max(0, Math.abs(d) - lim) / s;
+
+    const frameEval = (x6, commit) => {
+      const hp = this.handPose(base, x6.slice(0, 3), x6.slice(3, 6));
+      // the elbow's swivel is x6[6] (continuous; re-searching it inside every evaluation jumped between branches and stalled
+      // the solve); its preference for the pole as the arm solver's own term
+      const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, phi: x6[6] });
+      const handW = { R: hp.Rh, p: sol.W }, metaW = this.metaFrom(handW);
+      const k0 = v3.add(metaW[0].p, m3.mulv(metaW[0].R, this.fingers[0].bones[0].lp)), k3 = v3.add(metaW[3].p, m3.mulv(metaW[3].R, this.fingers[3].bones[0].lp));
+      const lat = v3.norm(v3.sub(k3, k0));
+      const r = [];
+      if (KN && ibW > 0) {
+        const hk = [[0, k0], [3, k3]].map(([, p]) => { const q = m3.tmulv(T.R, v3.sub(p, T.p)); const hw = this.inst.boardHalfWidth(q[1]); return q[2] - this.inst.boardZ(clamp(q[0], -hw, hw), q[1]); });
+        r.push(ibW * ((hk[0] + hk[1]) / 2 - KN.h) / KN.sdH, ibW * (hk[1] - hk[0] - KN.rise) / KN.sdRise);
+      }
+      if (ibW > 0) { const q = m3.tmulv(T.R, v3.sub(v3.add(handW.p, m3.mulv(handW.R, this.ibLocal)), T.p)), d = this.inst.neckDist(q); this._ibGap = d; r.push(d !== null ? ibW * (d - IB.gap) / IB.sd : 0); }
+      // rest position (round 6): the hand around the neck keeps its palm / index base / web out of the board edge (it was 5-7 mm in)
+      { const thr = lerp(0.0015, -0.0005, P.rest || 0); for (const pp of this.palmBoardVec(T, handW)) r.push(pp > thr ? (pp - thr) / 0.001 : 0); }
+      const w = sol.wrist;
+      r.push(w.flex / wFlex, w.dev / wDev, Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      // anatomical wrist range (round 6): deviation beyond 15 deg and flexion beyond 45 deg are steeply penalised (the 7th-position frame
+      // reached -51 deg deviation with the knuckles low beside the board)
+      r.push(hinge(w.dev, (+(process.env.LH_DEVMAX ?? 15)) * DEG, 2 * DEG), hinge(w.flex, (+(process.env.LH_FLEXMAX ?? 45)) * DEG, 2 * DEG));
+      if (ctx.bodyCloud && st.heelClear !== null) { const hc = this.heelClear(T, handW, sol, ctx.bodyCloud); const hcl = st.heelClear ?? HEEL_CLEAR; r.push(hc < hcl ? (hcl - hc) / (+process.env.HEELW || 0.0005) : 0); }
+      r.push(...x6.slice(0, 3).map((v) => v / regK), ...x6.slice(3, 6).map((v) => v / regR));
+      r.push(...x6.slice(0, 3).map((v, i) => (v - this.prevX[i]) / (0.004 * ST)), ...x6.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG * ST)));
+      r.push(Math.sqrt(ctx.poleWeight ?? 1.2) * x6[6] / (40 * DEG), (x6[6] - phi0) / ((+(process.env.LH_PHIPROX ?? 6)) * DEG * ST));
+      // and towards the swivel the arm solver itself would pick for the start pose (its wrist-aware search; without it the cello's
+      // wrist flexed 38 deg mean)
+      r.push(phiArm !== null ? (x6[6] - phiArm) / (PHI_ARM * DEG) : 0);
+      return { hp, sol, handW, metaW, lat, r };
+    };
+    const fingerEval = (k, fc, th) => {
+      const ch = this.fingers[k], tg = targets[k], fs = LF[k], S = sty[k];
+      const fk = ch.fk(fc.metaW[k], th);
+      const restW = this._rest > 0.05 && tg.down < 0.45 ? this._rest : 0;
+      const loose = Math.max(fs.role === 'free' ? wtp : 0, restW);
+      // a held finger yielding to its bridge-ward neighbour (orderedFingers) only hovers just off its stop: soft
+      const wPos = tg.down > 0.45 ? 1 / 0.0001 : fs.yielded ? 1 / 0.002 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
+      const r = [];
+      const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
+      r.push((sp[0] - tg.target[0]) * wPos, (sp[1] - tg.target[1]) * wPos, (sp[2] - tg.target[2]) * wPos);
+      const u = v3.neg(ch.axis3(fk[2])), wd = 0.3 + tg.down;
+      r.push((v3.dot(u, S.n) - v3.dot(S.u, S.n)) * (st.elevW ?? +(process.env.LH_ELEVW ?? 12)) * wd, (v3.dot(u, S.eb) - v3.dot(S.u, S.eb)) * (st.slantW ?? 3) * wd);
+      r.push(v3.dot(m3.mulv(fk[1].R, ch.c.local[2].flex), S.g) * 2);
+      const an = ch.anat(th);
+      r.push(((an.dipFlex - (st.dipRatio ?? 0.55) * an.pipFlex) * DEG) * 0.6 * tg.down);
+      r.push(th[1] * 0.4);
+      for (const j of [0, 2, 3]) r.push((th[j] - hov[k][j]) * 0.25 * (1 - tg.down) + (th[j] - hov[k][j]) * 0.03);
+      const kb = (1 + wtp) * (B.w ?? 1), dipLo = B.dip[0] + 15 * wtp * (tg.down > 0.45 ? 1 : 0);
+      r.push(kb * band(an.mcpFlex, B.mcp[0], B.mcp[1], B.s), kb * band(an.pipFlex, B.pip[0], B.pip[1], B.s), kb * band(an.dipFlex, dipLo, B.dip[1], B.s), band(Math.abs(an.mcpAbd), 0, 15, 8));
+      r.push(this._boardPen(T, ch.skinPoints(fk), padTol[k]) / 0.0015);
+      if (tg.down > 0.45) { const c = this._neighbourClear(T, fk, ch, fs); r.push(c < NT ? (NT - c) / 0.0002 : 0); } else r.push(0);
+      if (restW && this.instCloud) { let pen = 0; for (const w of ch.skinPoints(fk)) { const d = this.instCloud.sdf(m3.tmulv(T.R, v3.sub(w, T.p)), 0.01); if (d !== null && 0.002 - d > pen) pen = 0.002 - d; } r.push(restW * pen / 0.001); } else r.push(0);
+      const pf = prevF[k], vl = drop[k] ? VLIM_DROP : VLIM, px = tg.down > 0.45 ? PROX_P : PROX_L;
+      for (let j = 0; j < 4; j++) { const d = th[j] - pf[j]; r.push(d / px, hinge(d, vl, 0.5 * DEG)); }
+      return { fk, r, sp };
+    };
+    const pairEval = (k, lat, fkA, fkB) => { const g = SEP(targets[k].down, targets[k + 1].down); return this._sepVec(lat, this.fingers[k], fkA, this.fingers[k + 1], fkB, g.gap, g.tol).map((v) => v * SEP_W); };
+    const thHigh = this.instCloud ? (this._thumbHigh || 0) : 0;
+    // the thumb travelling into / out of thumb position (cello) moves fast: its per-frame limit grows with the change of tpw
+    const thLim = Math.min(40, 12 + 300 * Math.abs(tw - (this._prevTw ?? tw))) * DEG;
+    // the thumb's place on the spec's neck section can lie inside the BUILT neck (viola: ~8 mm): moved out along the neck normal
+    // onto the real surface (smooth SDF of the built mesh)
+    const thTarget = (() => { if (!this.instCloud || tw > 0.05 || process.env.LH_THPROJ === "0") return thumbT.target; const q = m3.tmulv(T.R, v3.sub(thumbT.target, T.p)), d = this.instCloud.sdf(q, 0.012); return d !== null && d < 0 ? v3.madd(thumbT.target, thumbT.n, -d) : thumbT.target; })();
+    const thumbEval = (fc, th) => {
+      const ch = this.thumb, fk = ch.fk(fc.handW, th);
+      const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
+      const r = v3.sub(sp, thTarget).map((v) => v * 2000);
+      r.push(tw > 0 && thumbT.es ? v3.dot(ch.axis3(fk[2]), thumbT.es) * 3 * tw : 0);
+      for (let j = 0; j < 5; j++) r.push((th[j] - thPref[j]) * 0.08, (th[j] - prevT[j]) / (3 * DEG) * 0.05, hinge(th[j] - prevT[j], thLim * ST, 0.5 * DEG));
+      r.push(this._boardPen(T, ch.skinPoints(fk)) / 0.0015);
+      r.push(tw > 0.05 ? this._edgeHookT(T, fk, ch) * tw / 0.0015 : 0);
+      // high positions (violin / viola, user feedback): the thumb's side RESTS against the instrument at the neck heel / body
+      // junction - touching (1 mm) the real built surface, not into it
+      if (thHigh > 0.05) { const c = this._thumbInst(T, fk); r.push(thHigh * Math.max(0, 0.0005 - c) / 0.0002, thHigh * (c - 0.001) / (+(process.env.LH_THUMBSD ?? 0.002))); } else r.push(0, 0);
+      return { fk, r, sp };
+    };
+    const split = (x) => ({ x6: x.slice(0, 7), th: [0, 1, 2, 3].map((k) => this.fingers[k].clampP(x.slice(7 + 4 * k, 11 + 4 * k))), tt: this.thumb.clampP(x.slice(23, 28)) });
+    const evalAll = (x, commit) => {
+      const { x6, th, tt } = split(x);
+      const fc = frameEval(x6, commit);
+      const F = th.map((t, k) => fingerEval(k, fc, t));
+      const Pp = [0, 1, 2].map((k) => pairEval(k, fc.lat, F[k].fk, F[k + 1].fk));
+      return { x6, th, tt, fc, F, Pp, Th: thumbEval(fc, tt) };
+    };
+    const flat = (E) => [...E.fc.r, ...E.F[0].r, ...E.F[1].r, ...E.F[2].r, ...E.F[3].r, ...E.Pp[0], ...E.Pp[1], ...E.Pp[2], ...E.Th.r];
+    const ssq = (r) => { let s = 0; for (const v of r) s += v * v; return s; };
+
+    // the swivel: the previous frame's, else the arm solver's own choice at the start pose
+    const phi0 = Number.isFinite(this.prevPhi) ? this.prevPhi : (() => { const hp = this.handPose(base, this.prevX.slice(0, 3), this.prevX.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })();
+    let x = [...this.prevX.slice(0, 6), phi0, ...prevF.flat(), ...prevT];
+    const PHI_ARM = +(process.env.LH_PHIARM ?? st.phiArm ?? 0);
+    const phiArm = PHI_ARM > 0 ? (() => { const hp = this.handPose(base, this.prevX.slice(0, 3), this.prevX.slice(3, 6)); return ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2 }).phi; })() : null;
+    x = (() => { const s = split(x); return [...s.x6, ...s.th.flat(), ...s.tt]; })();
+    let E = evalAll(x, false), r = flat(E), e = ssq(r), lam = 1e-3;
+    const nX = x.length, m = r.length;
+    const iters = +(process.env.LH_JIT ?? 8);
+    let nIt = 0;
+    for (let it = 0; it < iters; it++) {
+      nIt++;
+      // offsets of the blocks in r
+      const oF = [E.fc.r.length]; for (let k = 0; k < 4; k++) oF.push(oF[k] + E.F[k].r.length);
+      const oP = [oF[4]]; for (let k = 0; k < 3; k++) oP.push(oP[k] + E.Pp[k].length);
+      const oT = oP[3];
+      const J = [];
+      for (let j = 0; j < nX; j++) {
+        const col = new Float64Array(m);
+        if (j < 7) {
+          const h = j < 3 ? 0.0004 : j < 6 ? 0.006 : 0.01, x2 = x.slice(); x2[j] += h;
+          const r2 = flat(evalAll(x2, false));
+          for (let i = 0; i < m; i++) col[i] = (r2[i] - r[i]) / h;
+        } else if (j < 23) {
+          const k = (j - 7) >> 2, q = (j - 7) & 3, h = 1e-4;
+          const t2 = E.th[k].slice(); t2[q] += h;
+          if (t2[q] > this.fingers[k].lim[q][1]) { t2[q] -= 2 * h; }
+          const hh = t2[q] - E.th[k][q];
+          const Fk = fingerEval(k, E.fc, t2);
+          for (let i = 0; i < Fk.r.length; i++) col[oF[k] + i] = (Fk.r[i] - E.F[k].r[i]) / hh;
+          if (k > 0) { const p = pairEval(k - 1, E.fc.lat, E.F[k - 1].fk, Fk.fk); for (let i = 0; i < p.length; i++) col[oP[k - 1] + i] = (p[i] - E.Pp[k - 1][i]) / hh; }
+          if (k < 3) { const p = pairEval(k, E.fc.lat, Fk.fk, E.F[k + 1].fk); for (let i = 0; i < p.length; i++) col[oP[k] + i] = (p[i] - E.Pp[k][i]) / hh; }
+        } else {
+          const q = j - 23, h = 1e-4, t2 = E.tt.slice(); t2[q] += h;
+          if (t2[q] > this.thumb.lim[q][1]) t2[q] -= 2 * h;
+          const hh = t2[q] - E.tt[q];
+          const Tk = thumbEval(E.fc, t2);
+          for (let i = 0; i < Tk.r.length; i++) col[oT + i] = (Tk.r[i] - E.Th.r[i]) / hh;
+        }
+        J.push(col);
+      }
+      const A = Array.from({ length: nX }, () => new Array(nX).fill(0)), g = new Array(nX).fill(0);
+      for (let a = 0; a < nX; a++) {
+        const ca = J[a]; let s = 0; for (let i = 0; i < m; i++) s += ca[i] * r[i]; g[a] = -s;
+        for (let b = a; b < nX; b++) { const cb = J[b]; let t = 0; for (let i = 0; i < m; i++) t += ca[i] * cb[i]; A[a][b] = t; A[b][a] = t; }
+      }
+      let ok = false;
+      for (let tr = 0; tr < 6; tr++) {
+        const Ad = A.map((row, a) => row.map((v, b) => (a === b ? v * (1 + lam) + 1e-9 : v)));
+        const dx = solveLin(Ad, g);
+        if (!dx) { lam *= 10; continue; }
+        const x2 = (() => { const s = split(x.map((v, i) => v + dx[i])); return [...s.x6, ...s.th.flat(), ...s.tt]; })();
+        const E2 = evalAll(x2, false), r2 = flat(E2), e2 = ssq(r2);
+        if (e2 < e) { const rel = (e - e2) / Math.max(e, 1e-12); x = x2; E = E2; r = r2; e = e2; lam = Math.max(1e-7, lam / 5); ok = true; if (rel < 1e-4) it = iters; break; }
+        lam *= 8;
+      }
+      if (!ok) break;
+    }
+    // the committed pose (the arm solved finely)
+    E = evalAll(x, true);
+    const sol = E.fc.sol, handW = E.fc.handW;
+    const locals = { ...ctx.arm.locals(ctx.Rclav, sol, E.fc.hp.Rh) };
+    const report = [];
+    this.fingers.forEach((ch, k) => {
+      const th = E.th[k], fk = E.F[k].fk, tg = targets[k], sp = E.F[k].sp;
+      const lr = ch.locals(th); ch.c.names.forEach((nm, j) => { locals[nm] = lr[j]; });
+      const a3 = ch.axis3(fk[2]), tip = ch.tip(fk[2]);
+      const ovl = k > 0 ? ch.overlap(fk, this.fingers[k - 1].capsules(E.F[k - 1].fk)) : 0;
+      report.push({ finger: k + 1, ovl_mm: ovl * 1000, cross_mm: 0, pen_mm: this._boardPen(T, ch.skinPoints(fk), padTol[k]) * 1000, down: tg.down, role: LF[k].role,
+        err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(th), th, contact: sp, target: tg.target,
+        cft_mm: v3.dot(v3.sub(tip, sp), a3) * 1000, appr_deg: Math.asin(clamp(-v3.dot(a3, tg.n), -1, 1)) / DEG, appr_target: sty[k].e,
+        flat: LF[k].contact?.flat, ntc_mm: tg.down > 0.45 ? Math.min(99, this._neighbourClear(T, fk, ch, LF[k]) * 1000) : null, yielded: LF[k].yielded || 0 });
+    });
+    for (let k = 0; k < 3; k++) {
+      const v = this._sepViol(E.fc.lat, this.fingers[k], E.F[k].fk, this.fingers[k + 1], E.F[k + 1].fk, 0, 0);
+      report[k + 1].cross_mm = Math.max(...v.slice(0, 4)) * 1000;
+      report[k + 1].sep_pen_mm = Math.max(v[4], v[5]) * 1000;
+    }
+    {
+      const ch = this.thumb, fk = E.Th.fk, lr = ch.locals(E.tt);
+      ch.c.names.forEach((nm, j) => { locals[nm] = lr[j]; });
+      report.push({ finger: 0, inst_mm: thHigh > 0.5 ? +(this._thumbInst(T, fk) * 1000).toFixed(2) : null, hook_mm: tw > 0.3 ? +(this._edgeHookT(T, fk, ch) * 1000).toFixed(1) : 0, pen_mm: this._boardPen(T, ch.skinPoints(fk)) * 1000, err_mm: v3.dist(E.Th.sp, thTarget) * 1000, anat: ch.anat(E.tt), th: E.tt, contact: E.Th.sp, target: thumbT.target });
+    }
+    this.prevX = E.x6.slice(0, 6); this.prevPhi = E.x6[6];
+    this.prev = { f: E.th, t: E.tt };
+    this.prevDown = LF.map((f) => f.down);
+    this._prevTw = tw;
+    this._jstat = { it: nIt, e };
+    if (process.env.LH_JDBG) {
+      const blk = (a) => +ssq(a).toFixed(2);
+      console.error(JSON.stringify({ x6: E.x6.map((v, i) => +(i < 3 ? v * 1000 : v / DEG).toFixed(1)), wr: [sol.wrist.flex / DEG, sol.wrist.dev / DEG, sol.wrist.twist / DEG].map((v) => +v.toFixed(0)), fing: E.th.map((th, k) => { const a = this.fingers[k].anat(th); return [targets[k].down.toFixed(2), +(v3.dist(E.F[k].sp, targets[k].target) * 1000).toFixed(2), +a.mcpFlex.toFixed(0), +a.mcpAbd.toFixed(0), +a.pipFlex.toFixed(0), +a.dipFlex.toFixed(0), LF[k].string.toFixed(2), LF[k].semis.toFixed(2)]; }), it: nIt, e: +e.toFixed(2), lam, frame: blk(E.fc.r), fr: E.fc.r.map((v) => +v.toFixed(2)), F: E.F.map((f) => blk(f.r)), Fr: E.F.map((f) => f.r.map((v) => +v.toFixed(1))), P: E.Pp.map(blk), Th: blk(E.Th.r), Thr: E.Th.r.map((v) => +v.toFixed(1)) }));
+    }
+    const heel = ctx.bodyCloud && st.heelClear !== null ? this.heelClear(T, handW, sol, ctx.bodyCloud) : null;
+    return { locals, report, sol, base, x: E.x6.slice(0, 6), heel };
   }
 }
