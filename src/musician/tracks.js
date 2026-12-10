@@ -1,0 +1,661 @@
+// plan -> MusicianState(t): a pure, continuous function of time (docs/MUSICIAN.md, "MusicianState(t)"). Every musical
+// decision was made in plan/*.js; this file only times and shapes it, with the anticipation a player has:
+//  * the stopping finger is down `prePlace` (35 ms) before its note sounds, after dropping for `fingerDrop` (45 ms); it
+//    lifts over `fingerLift` (60 ms) (procplay.js defaults; the 20-50 ms lead is from the mocap reference);
+//  * fingers stay down while idiomatic (Galamian's "keep fingers down": lower fingers under higher ones on the same string,
+//    across strings in quick figures when the finger is needed again) and lift exactly at the onset of a lower note on their
+//    string (descending: the lower finger is placed first, the upper lifts on the beat);
+//  * lifted fingers prepare over their next stop (role "prep") or hover over their natural place in the position ("free");
+//  * shifts follow plan.left.shiftIn (start, arrival, kind, guide finger): the hand position moves with a minimum-jerk
+//    profile, the guide finger slides lightly on its string, the other fingers lift for the shift and the new finger
+//    drops as the hand arrives;
+//  * vibrato with the measured rate / width / onset / envelope (PP_MEASURED from the mocap reference);
+//  * the bow follows plan.strokes: the bow position integrates the strokes' velocity shapes (bowing.js), the level crosses
+//    strings with the measured timing (10-90 % 204 / 233 / 271 ms violin / viola / cello, midpoint 21 / 22 / 46 ms before
+//    the bow change), lifts and lands, spiccato arcs, force with attack / release shapes, sounding point and its skew.
+// Internally everything is sampled at 120 Hz and state(t) interpolates (cubic Hermite: C1); discrete fields (roles,
+// modes, phase) take the nearest sample.
+//
+// Sign conventions: bow.u 0 at the frog .. 1 at the tip; bow.vel = d(u)/dt x hair length (m/s): + = down-bow (towards the
+// tip), - = up-bow. bow.skew + = tip towards the fingerboard. Finger `string` / `semis` are fractional only while the finger
+// is lifted and travelling (or sliding as a guide); `semis` of a pressed finger is exact (equal temperament).
+
+import { PP_MEASURED } from '../train/procplay_rigs.js';
+import { BOW, strokeWeight, schelleng, measuredProfile } from './plan/bowing.js';
+
+export const RATE = 120;
+export const TIMING = {
+  prePlace: 0.035, fingerDrop: 0.045, fingerLift: 0.06, travelMin: 0.03,
+  hover: { violin: 0.009, viola: 0.01, cello: 0.012 }, hoverPrep: 0.55, hoverFast: 0.7, hoverRest: 1.8,
+  guideDown: 0.35, keepAcrossIoi: 0.4, keepLookahead: 4, keepMax: 2.0,
+  vibMin: 0.3, vibGate: 0.06,
+  land: 0.13, liftRise: 0.12, bowAway: 0.07, changeWin: 0.04,
+};
+const ROLES = ['free', 'stop', 'keep', 'prep', 'guide'];
+const PHASES = ['stroke', 'change', 'lift', 'retake', 'rest'];
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const lerp = (a, b, x) => a + (b - a) * x;
+const mj = (x) => { x = clamp(x, 0, 1); return x * x * x * (10 + x * (-15 + 6 * x)); };
+const mjd = (x) => (x <= 0 || x >= 1 ? 0 : 30 * x * x * (1 - x) * (1 - x));
+const sstep = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+// ----------------------------------------------------------------------------------------------------- channel helpers
+function mkSteps(L, v0) { return { L, v0, list: [] }; }
+// superposition of minimum-jerk steps: C2 whatever the overlaps
+function renderSteps(st) {
+  const a = new Float64Array(st.L).fill(st.v0);
+  for (const s of st.list) {
+    if (!s.dv) continue;
+    const t0 = s.t0, t1 = Math.max(s.t1, s.t0 + 1e-3);
+    const i0 = Math.max(0, Math.floor(t0 * RATE)), i1 = Math.min(st.L - 1, Math.ceil(t1 * RATE));
+    for (let i = i0; i <= i1; i++) a[i] += s.dv * mj((i / RATE - t0) / (t1 - t0));
+    for (let i = i1 + 1; i < st.L; i++) a[i] += s.dv;
+  }
+  return a;
+}
+// piecewise minimum-jerk between keys [t, v] (zero slope at every key): C2 holds / moves
+function renderKeys(L, keys, v0) {
+  const a = new Float64Array(L);
+  const ks = keys.filter((k) => Number.isFinite(k[0])).sort((x, y) => x[0] - y[0]);
+  // merge keys closer than 1 ms (keep the later)
+  const K = [];
+  for (const k of ks) { if (K.length && k[0] - K[K.length - 1][0] < 1e-3) K[K.length - 1] = k; else K.push(k); }
+  if (!K.length) return a.fill(v0);
+  let j = 0;
+  for (let i = 0; i < L; i++) {
+    const t = i / RATE;
+    while (j < K.length && K[j][0] <= t) j++;
+    if (j === 0) a[i] = K[0][1];
+    else if (j >= K.length) a[i] = K[K.length - 1][1];
+    else { const p = K[j - 1], q = K[j]; a[i] = p[1] + (q[1] - p[1]) * mj((t - p[0]) / (q[0] - p[0])); }
+  }
+  return a;
+}
+function gauss(a, sigmaS) {
+  const s = sigmaS * RATE; if (s < 0.3) return a;
+  const r = Math.ceil(3 * s), w = [];
+  for (let k = -r; k <= r; k++) w.push(Math.exp(-0.5 * (k / s) ** 2));
+  const out = new Float64Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    let acc = 0, ws = 0;
+    for (let k = -r; k <= r; k++) { const j = i + k; if (j < 0 || j >= a.length) continue; acc += a[j] * w[k + r]; ws += w[k + r]; }
+    out[i] = acc / ws;
+  }
+  return out;
+}
+function sample(arr, t, tang = null, tangScale = 1) {
+  const L = arr.length, f = clamp(t * RATE, 0, L - 1), i = Math.min(L - 2, Math.floor(f)), x = f - i;
+  const p0 = arr[i], p1 = arr[i + 1];
+  let m0, m1;
+  if (tang) { m0 = (tang[i] * tangScale) / RATE; m1 = (tang[i + 1] * tangScale) / RATE; }
+  else { m0 = 0.5 * (p1 - arr[Math.max(0, i - 1)]); m1 = 0.5 * (arr[Math.min(L - 1, i + 2)] - p0); }
+  const x2 = x * x, x3 = x2 * x;
+  return (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * m0 + (-2 * x3 + 3 * x2) * p1 + (x3 - x2) * m1;
+}
+
+// ------------------------------------------------------------------------------------------------------------ the build
+export function createTracks(plan, opts = {}) {
+  const T = { ...TIMING, ...(opts.timing || {}) };
+  const kind = plan.kind, inst = plan.instrument, notes = plan.notes, N = notes.length;
+  const meas = PP_MEASURED[kind];
+  const B = BOW[kind];
+  const end = plan.end;
+  const L = Math.ceil(end * RATE) + 2;
+  const ch = {};
+
+  // per-note timing of the left hand (fast notes: everything a little quicker)
+  const pre = notes.map((n) => Math.min(T.prePlace, 0.3 * n.ioi, n.restBefore < Infinity ? Math.max(0.012, n.restBefore + T.prePlace) : T.prePlace));
+  const drop = notes.map((n) => clamp(Math.min(T.fingerDrop, 0.35 * Math.max(n.ioi, n.restBefore < 1 ? n.restBefore + n.ioi : n.ioi)), 0.022, T.fingerDrop));
+
+  // ---- posture
+  const pm = plan.posture;
+  const startBlend = pm.moves.length && pm.moves[0].from === 0 ? 0 : 1;
+  const pst = mkSteps(L, startBlend);
+  for (const m of pm.moves) pst.list.push({ t0: m.t0, t1: m.t1, dv: m.to - m.from });
+  ch.blend = renderSteps(pst).map((v) => clamp(v, 0, 1));
+
+  // ---- hand position, thumb position, hand string, extension
+  {
+    const firstPos = notes[0]?.left.pos ?? 2;
+    const ps = mkSteps(L, firstPos), th = mkSteps(L, notes[0]?.left.thumb ? 1 : 0);
+    for (const n of notes) {
+      const s = n.left.shiftIn; if (!s) continue;
+      ps.list.push({ t0: s.t0, t1: s.t1, dv: s.to - s.from });
+      // the thumb comes out onto the string a little before the hand arrives / goes back under the neck as it leaves
+      if (s.toThumb !== s.fromThumb) th.list.push({ t0: s.t0 - 0.04, t1: s.t1 - 0.01, dv: s.toThumb ? 1 : -1 });
+    }
+    ch.pos = renderSteps(ps);
+    ch.thumbSlide = renderSteps(th).map((v) => clamp(v, 0, 1));
+    // the hand is set over the strings it is using: stopped notes only (an open string leaves the hand where it is, or
+    // already moving to the next stopped note)
+    const handS = (n) => { const ss = n.left.chord.filter((c) => c.f > 0).map((c) => c.s); return ss.length ? (Math.min(...ss) + Math.max(...ss)) / 2 : null; };
+    const stopped = notes.filter((n) => handS(n) != null);
+    const hs = mkSteps(L, stopped.length ? handS(stopped[0]) : 1.5);
+    const ex = mkSteps(L, 0);
+    for (let q = 1; q < stopped.length; q++) {
+      const a = stopped[q - 1], b = stopped[q];
+      const t1 = b.t0 - pre[b.i] - 0.5 * drop[b.i];
+      // the hand moves over to the new string at the end of the old note (as the fingers prepare there)
+      const t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.04, 0.16);
+      hs.list.push({ t0, t1, dv: handS(b) - handS(a) });
+    }
+    const extOf = (n) => {
+      const l = n.left;
+      if (kind === 'cello') return l.ext === 'fwd' ? 1 : l.ext === 'back' ? -1 : 0;
+      if (l.f === 1 && l.off === -1) return -1;
+      if (l.f === 4 && l.off === 6) return 1;
+      return 0;
+    };
+    let pe = stopped.length ? extOf(stopped[0]) : 0; ex.v0 = pe;
+    for (let q = 1; q < stopped.length; q++) {
+      const b = stopped[q], e = extOf(b);
+      if (e !== pe) { const t1 = b.t0 - pre[b.i]; ex.list.push({ t0: t1 - drop[b.i] - 0.05, t1, dv: e - pe }); pe = e; }
+    }
+    ch.handString = renderSteps(hs);
+    ch.ext = renderSteps(ex);
+  }
+
+  // ---- fingers: engagements (a finger down on a stop over a time span) per finger 1..4 and the thumb (5, cello)
+  const eng = [[], [], [], [], [], []];
+  const shiftAt = notes.map((n) => n.left.shiftIn);
+  const lifts = [];
+  {
+    // which finger plays what in each note
+    const uses = notes.map((n) => n.left.chord.filter((c) => c.f >= 1));
+    for (let k = 0; k < N; k++) {
+      const n = notes[k];
+      for (const c of uses[k]) {
+        const f = c.f;
+        const tDown = n.t0 - pre[k], tDrop = tDown - drop[k];
+        const list = eng[f];
+        const E = list[list.length - 1];
+        if (E && !E.closed && E.s === c.s && Math.abs(E.n - c.n) < 1e-6 && !(shiftAt[k] && shiftAt[k].guide !== f)) {
+          E.sounds.push(k); E.last = k; continue;                    // the same stop again (repeated note / kept finger)
+        }
+        if (E && !E.closed) closeEng(E, k, tDrop);
+        list.push({ f, s: c.s, n: c.n, tDrop, tDown, first: k, last: k, sounds: [k], closed: false, guideIn: null });
+      }
+      // after this note: close engagements that cannot be kept into the next note
+      for (let f = 1; f <= 5; f++) {
+        const E = eng[f][eng[f].length - 1];
+        if (!E || E.closed || E.last !== k && !E.keepOpen) continue;
+        decideKeep(E, k);
+      }
+    }
+    for (let f = 1; f <= 5; f++) for (const E of eng[f]) if (!E.closed) { E.tUp = notes[E.last].t1 + 0.08; E.closed = true; }
+
+    // keep or release after note k (E last sounded at or before k)
+    function decideKeep(E, k) {
+      const n = notes[k], nxt = notes[k + 1];
+      if (!nxt) return;
+      // a shift into the next note: lift at its start, unless this finger is the guide
+      const sh = shiftAt[k + 1];
+      if (sh) {
+        if (sh.guide === E.f && E.s === sh.guideString && sh.kind !== 'silent' && sh.kind !== 'open') {
+          E.guideOut = sh; E.tUp = sh.t1; E.closed = true; return;
+        }
+        E.tUp = Math.max(notes[E.last].t0 + 0.03, sh.t0 - 0.015); E.closed = true; return;
+      }
+      if (nxt.restBefore >= 0.25) { E.tUp = Math.min(n.t1 + 0.05, nxt.t0 - 0.1); E.closed = true; return; }
+      // the next note decides: lower note on this string (or its open string) -> lift on its onset
+      const lowerHere = nxt.left.chord.some((c) => c.s === E.s && c.n < E.n - 1e-6 && c.f !== E.f);
+      const usesMe = nxt.left.chord.find((c) => c.f === E.f);
+      if (lowerHere) { E.tUp = nxt.t0 - 0.012; E.closed = true; return; }
+      if (usesMe && (usesMe.s !== E.s || Math.abs(usesMe.n - E.n) > 1e-6)) { closeEng(E, k + 1, nxt.t0 - pre[k + 1] - drop[k + 1]); return; }
+      const sameString = nxt.left.chord.some((c) => c.s === E.s);
+      if (sameString) { E.keepOpen = true; return keepThrough(E, k + 1); }
+      // another string: keep across strings in a quick figure when this stop is needed again soon; otherwise lift as
+      // the bow leaves the string
+      if (nxt.ioi <= T.keepAcrossIoi || n.ioi <= T.keepAcrossIoi) {
+        for (let m = k + 2; m < Math.min(N, k + 2 + T.keepLookahead); m++) {
+          if (shiftAt[m] || notes[m].restBefore >= 0.25) break;
+          const c = notes[m].left.chord.find((x) => x.s === E.s);
+          if (c) { if (c.f === E.f && Math.abs(c.n - E.n) < 1e-6) { E.keepOpen = true; return keepThrough(E, k + 1); } if (c.n < E.n) break; }
+        }
+      }
+      E.tUp = nxt.t0 - 0.01; E.closed = true;
+    }
+    // E stays down (not sounding) through note m; look at the note after
+    function keepThrough(E, m) {
+      if (notes[m].t0 - notes[E.last].t1 > T.keepMax) { E.tUp = notes[m].t0 - 0.01; E.closed = true; return; }
+      // nothing else to do now: the loop calls decideKeep for E at note m again (keepOpen)
+      E.keptTo = m;
+    }
+    function closeEng(E, k, tNeed) {
+      // the finger is needed elsewhere at note k: lift early enough to travel (at least travelMin)
+      const travel = clamp(0.3 * (notes[k].t0 - notes[E.last].t0), T.travelMin, 0.08);
+      E.tUp = Math.max(notes[E.last].t0 + 0.02, Math.min(notes[k].t0 - 0.012, tNeed - travel));
+      E.closed = true;
+    }
+  }
+  // decideKeep for kept-open engagements must also run when a later note does not use the finger: redo cleanly in order
+  // (the loop above only closes engagements whose last note is k; kept ones carry keepOpen and are revisited here)
+  for (let f = 1; f <= 5; f++) for (const E of eng[f]) if (!E.closed) E.closed = true;
+
+  const fingerCh = [];
+  const hov = T.hover[kind];
+  for (let f = 1; f <= 4; f++) {
+    const list = eng[f];
+    const down = mkSteps(L, 0);
+    const sKeys = [], nKeys = [], hKeys = [];
+    const role = new Int8Array(L);
+    let prevEnd = -Infinity, prev = null;
+    for (const E of list) {
+      const tUp = Math.max(E.tUp, E.tDown + 0.01);
+      const liftD = Math.min(T.fingerLift, Math.max(0.025, 0.5 * (notes[Math.min(N - 1, E.last + 1)].ioi || T.fingerLift)));
+      E.tUp = tUp; E.liftD = liftD;
+      // travel while lifted: from the previous stop to this one, between the previous lift and this drop
+      if (prev) {
+        const a = prev.tUp + 0.4 * prev.liftD, b = Math.max(a + 0.01, E.tDrop + 0.3 * (E.tDown - E.tDrop));
+        // long gap: first back to the natural place over the hand's string (free), then prepare 0.3 s before
+        sKeys.push([a, prev.s], [b, E.s]); nKeys.push([a, prev.guideOut ? (prev.guideOut.guideTo ?? prev.n) : prev.n], [b, E.n]);
+      } else { sKeys.push([E.tDrop, E.s]); nKeys.push([E.tDrop, E.n]); }
+      down.list.push({ t0: E.tDrop, t1: E.tDown, dv: 1 });
+      if (E.guideOut) {
+        // the guide: pressure eases off as the hand starts the shift, the finger slides to its place in the new position,
+        // then lifts as the new finger lands (or presses again if it plays the next note: then the next engagement drops it)
+        const g = E.guideOut;
+        down.list.push({ t0: g.t0 - 0.01, t1: g.t0 + 0.04, dv: T.guideDown - 1 });
+        const gTo = g.guideTo ?? E.n;
+        nKeys.push([g.t0, E.n], [g.t1, gTo]); sKeys.push([g.t0, E.s], [g.t1, E.s]);
+        down.list.push({ t0: g.t1 - 0.005, t1: g.t1 + liftD, dv: -T.guideDown });
+        E.tUp = g.t1;
+        for (let i = Math.floor(g.t0 * RATE); i <= Math.min(L - 1, Math.ceil(g.t1 * RATE)); i++) if (i >= 0) role[i] = 4;
+        E.nEnd = gTo;
+      } else {
+        down.list.push({ t0: tUp, t1: tUp + liftD, dv: -1 });
+        nKeys.push([tUp, E.n]); sKeys.push([tUp, E.s]);
+        E.nEnd = E.n;
+      }
+      // roles: prep during the drop, stop while one of its notes sounds, keep otherwise while down
+      const i0 = Math.max(0, Math.floor(E.tDrop * RATE)), i1 = Math.min(L - 1, Math.ceil((E.guideOut ? E.guideOut.t0 : tUp + liftD) * RATE));
+      for (let i = i0; i <= i1; i++) {
+        const t = i / RATE;
+        if (role[i] === 4) continue;
+        const sounding = E.sounds.some((k) => t >= notes[k].t0 - pre[k] && t < (notes[k + 1] ? Math.min(notes[k].t1, notes[k + 1].t0) : notes[k].t1));
+        role[i] = sounding ? 1 : t < E.tDown ? 3 : 2;
+      }
+      prev = E;
+    }
+    // prep roles while lifted and already over the next stop
+    const dn = renderSteps(down).map((v) => clamp(v, 0, 1));
+    const sa = renderKeys(L, sKeys, 0), na = renderKeys(L, nKeys, 0);
+    // fingers with no engagements at all: natural place in the position over the hand's string
+    for (let i = 0; i < L; i++) {
+      if (!list.length || role[i] === 0) {
+        // free or prepping: if the next engagement's drop is within 0.35 s, it is preparing (over its stop, low hover)
+        const t = i / RATE;
+        const nx = list.find((E) => E.tDrop >= t);
+        const pv = [...list].reverse().find((E) => E.tUp + E.liftD <= t);
+        if (nx && nx.tDrop - t < 0.35 && (!pv || t - (pv.tUp + pv.liftD) >= 0 )) role[i] = 3;
+        else role[i] = 0;
+      }
+    }
+    // free fingers: over the natural place of the finger in the current position and the hand's string, blended in when
+    // the finger has been free for a while (> 0.4 s each side)
+    const natOff = (t) => naturalOffset(kind, f, ch, t);
+    const freeW = new Float64Array(L);
+    for (let i = 0; i < L; i++) {
+      const t = i / RATE;
+      const nx = list.find((E) => E.tDrop >= t), pv = [...list].reverse().find((E) => E.tUp + E.liftD <= t);
+      const dPrev = pv ? t - (pv.tUp + pv.liftD) : Infinity, dNext = nx ? nx.tDrop - t : Infinity;
+      const inside = list.some((E) => t > E.tDrop && t < E.tUp + E.liftD);
+      freeW[i] = inside ? 0 : sstep(Math.min(dPrev, dNext) / 0.4 - 0.25);
+    }
+    const fw = gauss(freeW, 0.05);
+    const S = new Float64Array(L), Nn = new Float64Array(L), Hh = new Float64Array(L);
+    for (let i = 0; i < L; i++) {
+      const t = i / RATE, w = list.length ? fw[i] : 1;
+      const natS = ch.handString[i], natN = ch.pos[i] + natOff(t);
+      S[i] = lerp(list.length ? sa[i] : natS, natS, w);
+      Nn[i] = lerp(list.length ? na[i] : natN, natN, w);
+      const fast = 1;
+      Hh[i] = hov * lerp(role[i] === 3 ? T.hoverPrep : 1, T.hoverRest, 1 - ch.blend[i]) * fast;
+    }
+    fingerCh.push({ down: dn, string: gauss(S, 0.012), semis: gauss(Nn, 0.012), hover: gauss(Hh, 0.06), role });
+  }
+  // the hover while down is irrelevant; while lifted in fast passages lower (economy of motion)
+  {
+    const fastness = new Float64Array(L);
+    for (const n of notes) { const v = sstep((0.25 - n.ioi) / 0.15); for (let i = Math.floor(n.t0 * RATE); i < Math.min(L, Math.ceil(n.t1 * RATE)); i++) if (i >= 0) fastness[i] = v; }
+    const fs = gauss(fastness, 0.15);
+    for (const F of fingerCh) for (let i = 0; i < L; i++) F.hover[i] *= lerp(1, T.hoverFast, fs[i]);
+  }
+  // in rest position (violin / viola) the fingers come off the strings: a relaxed hover, nothing pressed
+  for (const F of fingerCh) for (let i = 0; i < L; i++) F.down[i] *= sstep((ch.blend[i] - 0.5) / 0.5);
+
+  // ---- thumb stop (cello thumb position): across the hand's string pair, a whole tone (offset -2) below finger 1 unless
+  // the thumb itself stops a note (then its own semitone)
+  ch.thumbSemis = new Float64Array(L); ch.thumbString = new Float64Array(L);
+  {
+    const tStops = eng[5];
+    for (let i = 0; i < L; i++) {
+      const t = i / RATE;
+      const E = tStops.find((e) => t >= e.tDrop - 0.1 && t <= e.tUp + 0.1);
+      ch.thumbSemis[i] = E ? E.n : ch.pos[i] - 2;
+      ch.thumbString[i] = E ? Math.min(2, E.s) : clamp(Math.floor(ch.handString[i] - 0.5), 0, 2);
+    }
+    ch.thumbSemis = gauss(ch.thumbSemis, 0.03); ch.thumbString = gauss(ch.thumbString, 0.05);
+  }
+
+  // ---- vibrato
+  {
+    const V = meas.vib, env = meas.vibEnv;
+    const share = (d) => (d < 0.5 ? 0.6 : 1);
+    const cents = new Float64Array(L), finger = new Int8Array(L);
+    const vibOf = notes.map((n) => {
+      if (n.vibrato === false || n.vibrato === 0) return 0;
+      const f = n.left.f;
+      if (f < 1) return 0;                                                   // open string: no vibrato
+      if (['staccato', 'spiccato', 'sautille', 'martele'].includes(n.artic)) return 0;
+      if (n.dur < T.vibMin || n.ioi < 0.25) return n.vibrato ? 0.5 : 0;
+      const w = typeof n.vibrato === 'number' ? n.vibrato : share(n.dur);
+      return w * (0.75 + 0.5 * n.dyn);
+    });
+    for (let k = 0; k < N; k++) {
+      const w = vibOf[k]; if (!w) continue;
+      const n = notes[k];
+      const on = n.t0 + (V.onset / 1000) * (opts.vibDelay ?? 1);
+      const prevV = k > 0 && vibOf[k - 1] && n.restBefore < 0.05, nextV = k + 1 < N && vibOf[k + 1] && n.restAfter < 0.05;
+      const g = T.vibGate;
+      for (let i = Math.max(0, Math.floor((n.t0 - g) * RATE)); i < Math.min(L, Math.ceil((n.t1 + g) * RATE)); i++) {
+        const t = i / RATE, x = clamp((t - n.t0) / n.dur, 0, 1);
+        const e = sampleArr(env, x) / 1;
+        // onset: continuous vibrato from a vibrated legato neighbour; otherwise it grows from the measured onset
+        const rise = prevV ? 1 : sstep((t - on) / 0.18 + 0.2);
+        const fall = nextV ? 1 : sstep((n.t1 + g * 0.3 - t) / g);
+        const inN = t >= n.t0 - g && t < n.t1 + g;
+        if (!inN) continue;
+        const v = V.cents * w * e * rise * fall;
+        if (v > cents[i]) { cents[i] = v; finger[i] = n.left.f; }
+      }
+    }
+    ch.vibCents = gauss(cents, 0.02);
+    ch.vibFinger = finger;
+    // phase: the measured rate with its slow within-note wander (rateCv), always running (continuous)
+    const ph = new Float64Array(L);
+    let p = 0;
+    for (let i = 0; i < L; i++) {
+      const t = i / RATE;
+      const r = V.rate * (opts.vibRate ?? 1) * (1 + 0.5 * V.rateCv * Math.sin(2 * Math.PI * 0.23 * t + 1.3) + 0.3 * V.rateCv * Math.sin(2 * Math.PI * 0.61 * t));
+      ph[i] = p; p += (2 * Math.PI * r) / RATE;
+    }
+    ch.vibPhase = ph;
+  }
+
+  // ---- bow position and velocity
+  const H = inst.hair, strokes = plan.strokes;
+  {
+    const u = new Float64Array(L).fill(strokes[0]?.u0 ?? 0.5), vel = new Float64Array(L);
+    const SUB = 8;
+    for (let j = 0; j < strokes.length; j++) {
+      const st = strokes[j];
+      const w = strokeWeight(kind, { ...st, legatoProfile: st.legato ? legatoProfileFor(kind, st) : null }, notes);
+      // cumulative integral on the sample grid
+      const i0 = Math.max(0, Math.floor(st.ts * RATE)), i1 = Math.min(L - 1, Math.ceil(st.te * RATE));
+      const cum = new Float64Array(i1 - i0 + 1);
+      let acc = 0;
+      for (let i = i0; i < i1; i++) {
+        const a = Math.max(st.ts, i / RATE), b = Math.min(st.te, (i + 1) / RATE);
+        if (b > a) { const h = (b - a) / SUB; for (let q = 0; q < SUB; q++) acc += w(a + (q + 0.5) * h) * h; }
+        cum[i - i0 + 1] = acc;
+      }
+      const tot = acc || 1, du = st.u1 - st.u0;
+      for (let i = i0; i <= i1; i++) {
+        u[i] += du * (cum[i - i0] / tot);
+        vel[i] += (du * H * w(i / RATE)) / tot;
+      }
+      for (let i = i1 + 1; i < L; i++) u[i] += du;
+      // through the air to the next stroke's start (retake / repositioning) between lift and landing
+      const nx = strokes[j + 1];
+      if (nx && Math.abs(nx.u0 - st.u1) > 1e-6) {
+        const gap = nx.ts - st.te;
+        let a = st.te + Math.min(T.liftRise, 0.3 * gap), b = nx.ts - Math.min(T.land, 0.35 * gap);
+        if (b - a < 0.03) { a = st.te; b = Math.max(nx.ts, a + 0.02); }
+        const dd = nx.u0 - st.u1;
+        for (let i = Math.max(0, Math.floor(a * RATE)); i < L; i++) {
+          const x = (i / RATE - a) / (b - a);
+          u[i] += dd * mj(x); vel[i] += (dd * H * mjd(x)) / (b - a);
+        }
+      }
+    }
+    ch.u = u; ch.vel = vel;
+  }
+
+  // ---- bow lift / contact
+  {
+    const keys = [];
+    const away = T.bowAway;
+    const keyLiftAt = (ks, t) => { let v = B.lift, bt = -Infinity; for (const k of ks) if (k[0] <= t && k[0] >= bt) { bt = k[0]; v = k[1]; } return v; };
+    const first = strokes[0];
+    if (first) {
+      keys.push([0, notes[0].t0 > 1 ? away : B.lift]);
+    }
+    for (let j = 0; j < strokes.length; j++) {
+      const st = strokes[j], nx = strokes[j + 1], pv = strokes[j - 1];
+      const fn = notes[st.ks[0]], ln = notes[st.ks.at(-1)];
+      // landing before the first note of a non-connected stroke
+      if (!st.conn) {
+        const gap = pv ? st.ts - pv.te : 2;
+        const land = Math.min(T.land, 0.4 * gap);
+        if (!fn.bow.off) keys.push([st.ts - land, Math.min(B.lift, keyLiftAt(keys, st.ts - land))], [st.ts - 0.008, 0]);
+      }
+      // off-string notes: arcs
+      for (const k of st.ks) {
+        const nb = notes[k].bow; if (!nb.off) continue;
+        const n = notes[k], seg = st.segs.find((s) => s.k === k);
+        const cd = n.artic === 'sautille' ? 0.5 * n.ioi : Math.min(0.05, 0.35 * n.ioi);
+        const pk = notes[k - 1], nk = notes[k + 1];
+        const apexL = pk && pk.bow.off && n.t0 - pk.t1 < 0.05 ? 0.5 * (nb.lift + pk.bow.lift) : (st.conn ? 0 : nb.lift * 1.5);
+        const apexR = nk && nk.bow.off && nk.t0 - n.t1 < 0.05 ? 0.5 * (nb.lift + nk.bow.lift) : nb.lift * 1.2;
+        keys.push([seg.a, apexL], [n.t0 - 0.003, 0], [n.t0 + cd, 0], [seg.b, apexR]);
+      }
+      // release into a gap
+      if (!nx || !nx.conn) {
+        const gap = nx ? nx.ts - st.te : 3;
+        if (!ln.bow.off) {
+          const rise = Math.min(T.liftRise, 0.35 * gap);
+          keys.push([st.te, 0], [st.te + rise, gap >= plan.posture.params.bowAwayMin ? away : B.lift]);
+        }
+        if (nx && gap >= plan.posture.params.bowAwayMin) keys.push([nx.ts - Math.min(0.6, 0.4 * gap), B.lift]);
+      } else if (!ln.bow.off && !notes[nx.ks[0]].bow.off) keys.push([st.te, 0]);
+    }
+    let lift = renderKeys(L, keys, away);
+    for (let i = 0; i < L; i++) lift[i] = Math.max(0, lift[i]);
+    // long rests / rest position: the bow is away (motion places it from posture + phase "rest")
+    for (let i = 0; i < L; i++) lift[i] = lerp(Math.max(lift[i], away), lift[i], ch.blend[i]);
+    ch.lift = lift;
+    ch.contact = lift.map((h) => 1 - sstep(h / 0.0015));
+  }
+
+  // ---- string level (crossing timing measured) and dynamics
+  {
+    const cr = meas.cross, full = cr.t1090 / 1000 / 0.58, mid = cr.mid / 1000;
+    const lv = mkSteps(L, notes[0]?.bow.level ?? 1.5);
+    for (let k = 1; k < N; k++) {
+      const a = notes[k - 1], b = notes[k], d = b.bow.level - a.bow.level;
+      if (!d) continue;
+      let c, dur;
+      const gap = b.t0 - a.t1;
+      if (gap > 0.15) { dur = Math.min(full, 0.7 * gap); c = b.t0 - 0.06 - dur / 2; }
+      else if (a.group === b.group) { dur = clamp(0.7 * Math.min(a.dur, b.dur), 0.03, 0.12); c = b.t0 - 0.004; }
+      else {
+        dur = clamp(Math.min(full, 0.85 * Math.min(a.dur, b.dur) * Math.max(1, Math.abs(d))), 0.03, full);
+        c = Math.min(b.t0 + mid, b.t0 - 0.05 * dur);
+      }
+      lv.list.push({ t0: c - dur / 2, t1: c + dur / 2, dv: d });
+    }
+    ch.level = renderSteps(lv);
+    const dk = [];
+    for (const n of notes) dk.push([n.t0 - 0.03, n.dyn], [n.t1 - 0.03, n.dyn]);
+    ch.dyn = renderKeys(L, dk, notes[0]?.dyn ?? 0.5);
+  }
+
+  // ---- the sounding note per sample (needed by the force rule)
+  ch.note = new Int32Array(L).fill(-1);
+  for (let k = 0; k < N; k++) { const n = notes[k]; for (let i = Math.max(0, Math.ceil(n.t0 * RATE)); i < Math.min(L, Math.ceil(n.t1 * RATE)); i++) ch.note[i] = k; }
+
+  // ---- sounding point, force, tilt, skew
+  {
+    const spk = [];
+    for (let k = 0; k < N; k++) {
+      const n = notes[k], b = n.bow;
+      const into = k > 0 && notes[k - 1].bow.sp !== b.sp ? Math.min(0.05, 0.3 * n.dur) : 0;
+      spk.push([n.t0 + into, b.sp], [n.t1 - Math.min(0.05, 0.3 * n.dur), b.sp]);
+    }
+    ch.sp = renderKeys(L, spk, notes[0]?.bow.sp ?? 0.1);
+    // force: per note with its articulation's envelope, times contact
+    const F = new Float64Array(L);
+    for (let k = 0; k < N; k++) {
+      const n = notes[k], b = n.bow, st = strokes[b.stroke];
+      const isFirst = st.ks[0] === k, isLast = st.ks.at(-1) === k;
+      const a = isFirst ? st.ts : n.t0, e = isLast ? Math.max(st.te, n.t1) : notes[k + 1].t0;
+      for (let i = Math.max(0, Math.floor((a - 0.06) * RATE)); i < Math.min(L, Math.ceil((e + 0.06) * RATE)); i++) {
+        const t = i / RATE;
+        if (t < a - 0.05 || t > e) continue;
+        let g = 1;
+        const x = t - n.t0;
+        switch (b.art) {
+          case 'martele': g = t < n.t0 ? lerp(0.3, 1.45, sstep((t - (n.t0 - 0.05)) / 0.05)) : lerp(1.45, 0.45, sstep(x / Math.max(0.05, b.active[1] - b.active[0])));
+            if (t > b.active[1]) g = 0.25; break;                      // after the stroke: the bow rests on the string, light
+          case 'staccato': g = t < n.t0 ? lerp(0.3, 1.15, sstep((t - (n.t0 - 0.04)) / 0.04)) : lerp(1.15, 0.6, sstep(x / 0.12));
+            if (t > b.active[1]) g = 0.3; break;
+          case 'accent': g = 1 + 0.45 * Math.exp(-Math.max(0, x) / 0.09); break;
+          case 'spiccato': case 'sautille': g = 1; break;
+          default: g = 1;
+        }
+        // bow changes and stroke ends are eased (no click): a light dip around a connected bow change
+        if (isFirst && st.conn && !b.stopped && !b.off) g *= 1 - 0.25 * Math.exp(-(((t - st.ts) / 0.035) ** 2));
+        if (isLast && !b.stopped && !b.off) g *= 1 - 0.25 * Math.exp(-(((t - e) / 0.035) ** 2));
+        if (t >= a - 0.05 && t < a) g *= sstep((t - (a - 0.05)) / 0.05);
+        F[i] = Math.max(F[i], b.force * g);
+      }
+    }
+    // the player feels the string: where the bow slows (bow changes, the ends of a stroke) the weight eases with the speed
+    // so the force stays under Schelleng's upper limit (which falls with the speed); never below 40 % of the note's speed
+    // in this rule, so the bow keeps its weight on the string through the change
+    for (let i = 0; i < L; i++) {
+      const k = ch.note[i] >= 0 ? ch.note[i] : -1;
+      if (k < 0 || !F[i]) continue;
+      const n = notes[k], b = n.bow, c = n.left.chord.find((x) => x.midi === n.midi) || n.left.chord.at(-1);
+      const Lopen = inst.lengths[c.s], Lstop = Lopen * Math.pow(2, -c.n / 12);
+      const beta = (ch.sp[i] * Lopen) / Lstop;
+      const v = Math.max(Math.abs(ch.vel[i]), 0.4 * b.speed);
+      const fmax = schelleng(inst.z0[c.s], v, beta).fmax;
+      if (!b.stopped && !b.off) F[i] = Math.min(F[i], 0.9 * fmax);
+    }
+    const Fs = gauss(F, 0.008);
+    ch.force = Fs.map((v, i) => v * ch.contact[i]);
+    // skew from the sounding point's drift: d(distance from bridge)/dt = vel * tan(skew)
+    const skew = new Float64Array(L);
+    for (let i = 1; i < L - 1; i++) {
+      const dsp = ((ch.sp[i + 1] - ch.sp[i - 1]) * RATE) / 2 * inst.lengths[Math.round(clamp(ch.level[i], 0, 3))];
+      const v = ch.vel[i];
+      const vv = Math.sign(v || 1) * Math.max(Math.abs(v), 0.12);
+      skew[i] = clamp(Math.atan(dsp / vv), -0.07, 0.07) * ch.contact[i];
+    }
+    ch.skew = gauss(skew, 0.03);
+    const tilt = new Float64Array(L);
+    for (let i = 0; i < L; i++) tilt[i] = B.tilt * (1.25 - 0.5 * ch.dyn[i]) * (1 + 0.25 * (0.5 - ch.u[i]));
+    ch.tilt = gauss(tilt, 0.05);
+  }
+
+  // ---- bow phase and the sounding note (discrete, per sample)
+  {
+    const phase = new Int8Array(L);
+    const changes = [];
+    for (let j = 1; j < strokes.length; j++) if (strokes[j].conn) changes.push(strokes[j].ts);
+    for (let i = 0; i < L; i++) {
+      const t = i / RATE;
+      let p = 0;
+      if (ch.blend[i] < 0.98 || ch.lift[i] >= T.bowAway * 0.9) p = 4;
+      else if (ch.lift[i] > 0.0015) {
+        p = 2;
+        // through the air to a new place in the bow in the same direction as the last stroke: a retake
+        const j = strokes.findIndex((s) => s.ts > t);
+        if (j > 0 && strokes[j].dir === strokes[j - 1].dir && Math.abs(strokes[j].u0 - strokes[j - 1].u1) > 0.05) p = 3;
+      } else if (changes.some((c) => Math.abs(t - c) < T.changeWin)) p = 1;
+      phase[i] = p;
+    }
+    ch.phase = phase;
+  }
+
+  // ---- shift state (discrete + progress)
+  const shifts = notes.map((n) => n.left.shiftIn).filter(Boolean);
+
+  // ------------------------------------------------------------------------------------------------- the state function
+  const nearest = (t) => clamp(Math.round(t * RATE), 0, L - 1);
+  function state(t) {
+    const i = nearest(t);
+    const s = (a) => sample(a, t);
+    const blend = clamp(s(ch.blend), 0, 1);
+    const sh = shifts.find((x) => t >= x.t0 && t <= x.t1);
+    const slide = clamp(s(ch.thumbSlide), 0, 1);
+    const fingers = fingerCh.map((F) => ({
+      string: s(F.string), semis: s(F.semis), down: clamp(s(F.down), 0, 1), hover: Math.max(0, s(F.hover)), role: ROLES[F.role[i]],
+    }));
+    const ext = s(ch.ext);
+    const ni = ch.note[i];
+    const n = ni >= 0 ? notes[ni] : null;
+    const thumbStopped = slide > 0.5;
+    return {
+      t,
+      posture: { mode: blend >= 0.999 ? 'play' : plan.posture.restMode, blend },
+      left: {
+        string: s(ch.handString),
+        pos: s(ch.pos),
+        shift: sh ? { active: true, progress: mj((t - sh.t0) / (sh.t1 - sh.t0)), guide: sh.guide, kind: sh.kind }
+          : { active: false, progress: 0, guide: null, kind: null },
+        thumb: { mode: kind === 'cello' && thumbStopped ? 'thumbpos' : 'neck',
+          stop: kind === 'cello' && slide > 0.02 ? { string: s(ch.thumbString), semis: s(ch.thumbSemis) } : null, slide },
+        fingers,
+        vibrato: { cents: Math.max(0, s(ch.vibCents)), phase: s(ch.vibPhase), finger: ch.vibFinger[i] || null },
+        extension: { kind: ext > 0.05 ? 'forward' : ext < -0.05 ? 'backward' : 'none', amount: Math.abs(ext) },
+      },
+      bow: {
+        u: sample(ch.u, t, ch.vel, 1 / H),
+        vel: s(ch.vel),
+        level: s(ch.level),
+        sound_point: s(ch.sp),
+        force: Math.max(0, s(ch.force)),
+        contact: clamp(s(ch.contact), 0, 1),
+        lift: Math.max(0, s(ch.lift)),
+        tilt: s(ch.tilt),
+        skew: s(ch.skew),
+        phase: PHASES[ch.phase[i]],
+      },
+      dyn: clamp(s(ch.dyn), 0, 1),
+      note: n ? { midi: n.midi, index: ni } : null,
+    };
+  }
+  return { duration: end, rate: RATE, state, channels: ch, fingers: fingerCh, engagements: eng.slice(1) };
+}
+
+function sampleArr(a, x) {
+  const f = clamp(x, 0, 1) * (a.length - 1), i = Math.min(a.length - 2, Math.floor(f)), r = f - i;
+  return lerp(a[i], a[i + 1], r);
+}
+
+// natural offset (semitones above finger 1) of finger f in the current hand shape (for free fingers)
+function naturalOffset(kind, f, ch, t) {
+  const i = clamp(Math.round(t * RATE), 0, ch.pos.length - 1);
+  if (kind === 'cello') {
+    if (ch.thumbSlide[i] > 0.5) return [0, 2, 3, 5][f - 1];
+    const e = ch.ext[i];
+    const closed = [0, 1, 2, 3][f - 1], fwd = [0, 2, 3, 4][f - 1], back = [-1, 1, 2, 3][f - 1];
+    return e >= 0 ? lerp(closed, fwd, e) : lerp(closed, back, -e);
+  }
+  return [0, 2, 3, 5][f - 1];
+}
+
+// the stroke's legato profile, rebuilt exactly as bowing.js built it (it is not stored in the plan JSON)
+function legatoProfileFor(kind, st) { return measuredProfile(kind, st.profileDur ?? st.te - st.ts); }
+
+// sample every frame (for the bake and the checks)
+export function sampleTracks(tr, rate = 120, t0 = 0, t1 = tr.duration) {
+  const out = [];
+  for (let i = 0; ; i++) { const t = t0 + i / rate; if (t > t1 + 1e-9) break; out.push(tr.state(t)); }
+  return out;
+}
+
+export { schelleng };

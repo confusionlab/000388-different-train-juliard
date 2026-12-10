@@ -1,0 +1,31 @@
+{
+  "name": "unit",
+  "description": "Tiny unit score for quick tests (9 s): detache, a slur with a crossing, a shift into a long vibrato note, staccato descending arpeggio, a long final note (4th finger vs open string). Tempo 60: one beat = 1 s.",
+  "tempo": 60, "meter": [4, 4], "offset": 0,
+  "players": {
+    "cello": { "instrument": "cello", "notes": [
+      { "t0": 0.0, "t1": 1.0, "midi": 52, "dyn": "mf", "artic": "detache" },
+      { "t0": 1.0, "t1": 2.0, "midi": 54, "dyn": "mf", "artic": "detache" },
+      { "t0": 2.0, "t1": 2.5, "midi": 55, "dyn": "mf", "slur": 1 },
+      { "t0": 2.5, "t1": 3.0, "midi": 57, "dyn": "mf", "slur": 1 },
+      { "t0": 3.0, "t1": 5.0, "midi": 62, "dyn": "f", "artic": "tenuto" },
+      { "t0": 5.5, "t1": 5.75, "midi": 57, "dyn": "mf", "artic": "staccato" },
+      { "t0": 5.75, "t1": 6.0, "midi": 54, "dyn": "mf", "artic": "staccato" },
+      { "t0": 6.0, "t1": 6.25, "midi": 50, "dyn": "mf", "artic": "staccato" },
+      { "t0": 6.25, "t1": 6.5, "midi": 45, "dyn": "mf", "artic": "staccato" },
+      { "t0": 7.0, "t1": 9.0, "midi": 50, "dyn": "p", "artic": "tenuto" }
+    ] },
+    "violin": { "instrument": "violin", "notes": [
+      { "t0": 0.0, "t1": 1.0, "midi": 64, "dyn": "mf", "artic": "detache" },
+      { "t0": 1.0, "t1": 2.0, "midi": 66, "dyn": "mf", "artic": "detache" },
+      { "t0": 2.0, "t1": 2.5, "midi": 67, "dyn": "mf", "slur": 1 },
+      { "t0": 2.5, "t1": 3.0, "midi": 69, "dyn": "mf", "slur": 1 },
+      { "t0": 3.0, "t1": 5.0, "midi": 74, "dyn": "f", "artic": "tenuto" },
+      { "t0": 5.5, "t1": 5.75, "midi": 69, "dyn": "mf", "artic": "staccato" },
+      { "t0": 5.75, "t1": 6.0, "midi": 66, "dyn": "mf", "artic": "staccato" },
+      { "t0": 6.0, "t1": 6.25, "midi": 62, "dyn": "mf", "artic": "staccato" },
+      { "t0": 6.25, "t1": 6.5, "midi": 57, "dyn": "mf", "artic": "staccato" },
+      { "t0": 7.0, "t1": 9.0, "midi": 62, "dyn": "p", "artic": "tenuto" }
+    ] }
+  }
+}

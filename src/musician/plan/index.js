@@ -1,0 +1,36 @@
+// The brain: score -> plan (every note resolved: string, finger, position, shift, bow direction / segment, sounding point,
+// force, posture). Pure; JSON in / JSON out. See docs/MUSICIAN.md "The brain".
+import { instrumentFor } from './instrument.js';
+import { readPlayer } from './score.js';
+import { planFingering, fingeringStats } from './fingering.js';
+import { planBowing, bowingStats } from './bowing.js';
+import { planPosture } from './posture.js';
+
+export const PLAN_VERSION = 1;
+
+// planPlayer(score, playerName?, { spec, bowSpec, cost, shift, posture }) -> plan
+export function planPlayer(score, playerName, opts = {}) {
+  const P = readPlayer(score, playerName);
+  const inst = instrumentFor(P.kind, opts.spec || null, opts.bowSpec || null);
+  const fing = planFingering(inst, P.notes, opts);
+  const bow = planBowing(inst, P.notes, fing, opts);
+  const end = Math.max(P.end, P.duration + 2.5);
+  const posture = planPosture(P.kind, P.notes, end, opts);
+  const notes = P.notes.map((nt, k) => ({
+    i: k, t0: nt.t0, t1: nt.t1, dur: nt.dur, midi: nt.midi, chord: nt.chord, dyn: nt.dyn, artic: nt.art, slur: nt.slur,
+    group: nt.group, strength: nt.strength, beat: +nt.beat.toFixed(3), ioi: nt.ioi, restBefore: nt.restBefore,
+    restAfter: nt.restAfter, phraseStart: nt.phraseStart, phraseEnd: nt.phraseEnd, vibrato: nt.vibrato,
+    left: fing[k], bow: bow.notes[k],
+  }));
+  return {
+    version: PLAN_VERSION, player: P.name, kind: P.kind, tempo: P.tempo, meter: P.meter, end,
+    instrument: inst, notes, strokes: bow.strokes, posture,
+    stats: { fingering: fingeringStats(fing), bowing: bowingStats(bow) },
+  };
+}
+
+export function planScore(score, opts = {}) {
+  const out = {};
+  for (const name of Object.keys(score.players || {})) out[name] = planPlayer(score, name, opts[name] || opts);
+  return out;
+}
