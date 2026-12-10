@@ -70,7 +70,7 @@ export class Metrics {
       // musical drop) is allowed; everything else over 15 deg/frame counts
       const FI = { thumb: 0, index: 1, middle: 2, ring: 3, pinky: 4 };
       // the fingers' down as the motion realised it (round 5: a held finger yielding to its neighbour lifts off), else the brain's
-      const downs = [1, 2, 3, 4].map((f) => { const r = fr.report.left?.fingers?.find((q) => q.f === f); return r && Number.isFinite(r.down) ? r.down : S.left.fingers[f - 1].down; });
+      const downs = [1, 2, 3, 4].map((f) => { const r = process.env.METRIC_BRAIN_DOWN ? null : fr.report.left?.fingers?.find((q) => q.f === f); return r && Number.isFinite(r.down) ? r.down : S.left.fingers[f - 1].down; });
       let popL = false, popR = false, musical = false;
       for (const n of Object.keys(cur)) {
         if (!p1[n]) continue;

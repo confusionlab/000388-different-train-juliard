@@ -1527,7 +1527,9 @@ strings): see open problems.
   sweeps through the coherence step did not help. The per-finger solve (4 DOF each, a fixed pad target, neighbours solved in
   turn) is the limit: next is ONE solve for all four fingers and the hand frame together (the frame may spread / turn so the
   fingers fit), with the brain's lean / slant (round-3 contract) giving each finger room, and the hand frame's knuckle spread
-  in high positions.
+  in high positions. Tried this round (opt-in `SEP_JOINT=1`, `JPROX` deg): one refinement of the four fingers together
+  (16 parameters, the separations and a frame-to-frame proximity in one solve) - 7th-position window 7 crossed / 33 pop frames vs the
+  sweeps' 0 / 11; the hand frame has to join that solve.
 * Violin pizzicato: the contacts are exact, but the right forearm comes up across the face (elbow above the head) - the 6-DOF
   solve weighs the forearm twist and the wrist, not the elbow height or the head (lab m7c).
 * 7th position on the E string still reads compact; the thumb at the heel / under the neck is there (lab m7 LeftHandThumb) but

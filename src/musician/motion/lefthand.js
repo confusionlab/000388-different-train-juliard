@@ -564,7 +564,43 @@ export class LeftHand {
     // neighbours as they stand (Gauss-Seidel, up to 3 sweeps) wherever a pair still crosses or touches beyond the allowance
     const fkOf = (k2) => solved[k2].ch.fk(solved[k2].parent, out.report[k2].th);
     const pairBad = (k2) => { const A = solved[k2], B = solved[k2 + 1], g = SEP(A.tg.down, B.tg.down); return Math.max(...sepViol(A.ch, fkOf(k2), B.ch, fkOf(k2 + 1), g.gap, g.tol)); };
-    for (let sw = 0; sw < (process.env.SEP_OFF ? 0 : commit ? 3 : 1); sw++) {
+    // JOINT (opt-in, SEP_JOINT=1): one refinement of all four fingers together (16 joint parameters) - each finger's own residual, the three
+    // pair separations and a frame-to-frame proximity term in one damped least-squares solve - instead of re-solving the fingers
+    // one at a time (those sweeps flipped end joints: 137-150 pop frames). Runs only when a pair crosses / touches too much.
+    const JOINT = !!process.env.SEP_JOINT && !process.env.SEP_OFF;     // opt-in (experimental): fewer crossings, more pops than the sweeps; needs the hand frame in the solve
+    if (JOINT && [0, 1, 2].some((k2) => pairBad(k2) > 0.0003)) {
+      const ths = [0, 1, 2, 3].map((k2) => out.report[k2].th.slice());
+      const drop = [0, 1, 2, 3].map((k2) => (this.prevDown ? Math.abs((this._LF?.[k2] || L.fingers[k2]).down - this.prevDown[k2]) > 0.25 : true));
+      ordPrev = null; this._sepNext = null;          // the finger residuals without their own neighbour terms (zeros)
+      const resAll = (T4) => {
+        const fks = T4.map((th, k2) => solved[k2].ch.fk(solved[k2].parent, th));
+        const r = [];
+        T4.forEach((th, k2) => { for (const v of solved[k2].resid(fks[k2], th)) r.push(v); });
+        for (let k2 = 0; k2 < 3; k2++) { const g = SEP(solved[k2].tg.down, solved[k2 + 1].tg.down); for (const v of sepViol(solved[k2].ch, fks[k2], solved[k2 + 1].ch, fks[k2 + 1], g.gap, g.tol)) r.push(v * SEP_W); }
+        T4.forEach((th, k2) => { const pf = prevF?.[k2]; if (pf && !drop[k2]) for (let j = 0; j < 4; j++) r.push((th[j] - pf[j]) / ((+process.env.JPROX || 15) * DEG)); else for (let j = 0; j < 4; j++) r.push(0); });
+        return r;
+      };
+      let X = ths.flat(), r0 = resAll(ths), e0 = r0.reduce((q, v) => q + v * v, 0);
+      const unflat = (x) => [0, 1, 2, 3].map((k2) => solved[k2].ch.clampP(x.slice(k2 * 4, k2 * 4 + 4)));
+      for (let it = 0; it < (commit ? 14 : 3); it++) {
+        const J = [];
+        for (let j = 0; j < 16; j++) { const x2 = X.slice(); x2[j] += 1e-4; const r2 = resAll(unflat(x2)); J.push(r2.map((v, i) => (v - r0[i]) / 1e-4)); }
+        const A = J.map((c1) => J.map((c2) => c1.reduce((q, v, i) => q + v * c2[i], 0)));
+        for (let q = 0; q < 16; q++) A[q][q] += 1e-4 + A[q][q] * 1e-3;
+        const g = J.map((c1) => -c1.reduce((q, v, i) => q + v * r0[i], 0));
+        const dx = solveLin(A, g); if (!dx) break;
+        let ok = false, step = 1;
+        for (let ls = 0; ls < 6; ls++) { const x2 = unflat(X.map((v, i) => v + dx[i] * step)).flat(); const r2 = resAll(unflat(x2)), e2 = r2.reduce((q, v) => q + v * v, 0); if (e2 < e0) { X = x2; r0 = r2; e0 = e2; ok = true; break; } step *= 0.5; }
+        if (!ok) break;
+      }
+      unflat(X).forEach((th, k2) => {
+        const A2 = solved[k2], fk2 = A2.ch.fk(A2.parent, th), lr2 = A2.ch.locals(th);
+        A2.ch.c.names.forEach((n, j) => { out.locals[n] = lr2[j]; });
+        const sp2 = A2.ch.support(fk2[2], A2.ch.seg3, v3.neg(A2.tg.n));
+        Object.assign(out.report[k2], { th, anat: A2.ch.anat(th), contact: sp2, err_mm: v3.dist(sp2, A2.tg.target) * 1000, along_mm: v3.dot(v3.sub(sp2, A2.tg.target), A2.tg.es) * 1000 });
+      });
+    }
+    for (let sw = 0; sw < (process.env.SEP_OFF || JOINT ? 0 : commit ? 3 : 1); sw++) {
       const bad = [0, 1, 2].filter((k2) => pairBad(k2) > 0.0003);
       if (!bad.length) break;
       const todo = new Set(); for (const k2 of bad) { todo.add(k2); todo.add(k2 + 1); }
