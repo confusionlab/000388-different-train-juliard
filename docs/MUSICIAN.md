@@ -268,7 +268,7 @@ the same computation stand-alone on a bake, with forward kinematics of the anim 
 | Wide | pelvis-head midpoint (constant) | player frame, 3.3 m in front, 38 mm |
 | LeftHand | 55 % the active stops (else the four fingertips) + 45 % the hand (wrist, index / middle knuckles) | instrument frame: in front of the top, to the hand's side, a little towards the bridge; 60 mm |
 | LeftHandThumb | the thumb's contact on the neck (25 % towards the middle knuckle) | instrument frame: behind the neck (-z), below, on the side away from the head (cello) / the hand's side (violin); 50 mm |
-| Fingerboard | camera fixed to the instrument 13 cm above the strings 5 cm behind the bridge (violin 9 / 4 cm), looking down the strings at 62 % of the way to the active stops | 32 mm, f/8: shows which string each finger stops |
+| Fingerboard | camera fixed to the instrument over the end of the fingerboard (cello 15 cm up the strings from the bridge, 8 cm above them; violin 4 / 6 cm), past the bow's contact zone, looking up the strings to the active stops (held while all fingers are up) | cello 45 mm, violin 35 mm, f/5.6: which string each finger stops. For the cellist this view looks up towards her face (the nut is by her head). |
 | BowContact | hair-string contact; off the string: the last on-string contact, held in the instrument frame | player frame, 85 mm |
 | BowHand | 50 % the frog (spec `frog.thumb`) + 50 % the right hand's grip joints; off the string: held as above | player frame, 65 mm |
 | Side | spine_05 (constant) | from her right, 40 mm |
@@ -308,7 +308,7 @@ wrist. The hem positions come from the anim JSON's `rest` block (component-space
 **Checks** (`build.json`): (1) the bake's `checks` bone positions against the imported AnimSequence evaluated in Unreal (frame index,
 axes, units, root offset; a constant offset is reported and added to the props); (2) the imported mesh bounds against the bake's
 `ue_bounds_cm`; (3) bow / stop statistics, endpin, clothes and per-camera visibility as above. Round 1 (interim bake): bones within
-0.0003 cm, mesh bounds within 0.0005 cm. Round 2 (`cello_demo_r3`): bones within 0.0008 cm at all 13 check frames.
+0.0003 cm, mesh bounds within 0.0005 cm. Round 2 (`cello_demo_r3`): bones within 0.0008 cm at all 13 check frames. Round 3 (`cello_demo_r4e` clips, 1926 frames x 7 cameras, 55 min render; `musicians_r4` path-traced stills, cello + `violin_right`): bones within 0.0008 cm (cello) / 0.0011 cm (violin) at all check frames; endpin 12.9 cm, tip at z = 0.0 cm over the whole take; close-up targets visible from the chosen camera on 99-100 % of the frames; camera path second difference p99 0.004-0.03 cm/frame^2 (no jitter); 20 stills at 1920 x 1080, 256 spp in 4 min.
 
 Known limits: the interim clothes are a skin-tight shell (no folds, no skirt); the body capsules used for framing are coarse (11 cm
 head, 14 cm torso), so a camera can still graze a shoulder in an unusual pose; stops come from the motion bake's QA file (without it the

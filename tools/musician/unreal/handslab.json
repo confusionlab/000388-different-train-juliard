@@ -95,11 +95,11 @@
      8
     ],
     "look": "board_stops",
-    "look_frac": 0.85,
+    "look_frac": 1.0,
     "follow": 0.4,
     "pos_follow": 0.15,
-    "focal": 40,
-    "fstop": 8
+    "focal": 45,
+    "fstop": 5.6
    },
    "BowContact": {
     "target": "contact",
@@ -195,15 +195,15 @@
     "target": "board_stops",
     "anchor_if": [
      0,
-     7,
-     5
+     4,
+     6
     ],
     "look": "board_stops",
-    "look_frac": 0.85,
+    "look_frac": 1.0,
     "follow": 0.4,
     "pos_follow": 0.15,
-    "focal": 40,
-    "fstop": 8
+    "focal": 35,
+    "fstop": 5.6
    },
    "BowContact": {
     "target": "contact",
