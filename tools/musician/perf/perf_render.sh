@@ -5,6 +5,8 @@
 #   CLIP   (default 1300-1599): Lumen 'final' clip of CLIP_CAMS (default Warm:Close,Warm:Default), encoded with the real recording
 #          (T:/unreal/metahuman/src/audio/quartet.wav; frame k at k * 1001 / 30000 s)
 #   quick checks (speed policy): STILL_Q=review RES=960x540 STILL_CAMS=Warm:Default,Warm:Close NO_CLIP=1 (Lumen review stills, no clip)
+#   START_MAP=/Engine/Maps/Entry: start the render editor on an empty map (MRQ loads DT_Main for the job; tearing down a start-up DT_Main
+#   with freshly imported geometry caches crashed twice in GeometryCache.dll, "array index 0 of size 0", rounds 1 and 2)
 #   frames go to FRAMES_ROOT (C:, T: is nearly full); stills, MP4s and the review sheet to T:/unreal/musician/integration/renders/<tag>/
 export MSYS_NO_PATHCONV=1 TZ=KST-9      # PROGRESS.md times in KST like the other agents
 TAG=${1:?tag}; STILLS=${STILLS:-200,1400}; CLIP=${CLIP:-1300-1599}; CLIP_CAMS=${CLIP_CAMS:-Warm:Close,Warm:Default}; CLIP_Q=${CLIP_Q:-final}; SPP=${MH_SPP:-128}
@@ -22,14 +24,14 @@ until [ -z "$(held)" ] && busy | grep -q "^0"; do sleep 30; done
 echo "- $(date '+%Y-%m-%d %H:%M') [integration] CLAIM MH project ~60 min: perf_render.sh $TAG = path-traced stills (frames $STILLS: Warm/Noir Close, Default, HandBow, HandNeck) + Lumen clip $CLIP ($CLIP_CAMS) of DT_Main (renders take gpu.lock). Please hold MH runs until my DONE line." >> $P
 J=""
 for f in ${STILLS//,/ }; do for lc in ${STILL_CAMS//,/ }; do J="$J,$lc:$f-$f"; done; done
-mh ue_mh_queue.py -Cmd -Timeout 590 -Set "MH_JOBS=${J#,};MH_QUALITY=$STILL_Q;MH_SPP=$SPP;MH_OUTROOT=$FR/stills"; st "QUEUE (OK|FAILED)"
+mh ue_mh_queue.py -Cmd -Timeout 590 -Set "MH_JOBS=${J#,};MH_QUALITY=$STILL_Q;MH_SPP=$SPP;MH_RES=$RES;MH_OUTROOT=$FR/stills"; st "QUEUE (OK|FAILED)"
 cp $W/render_queue.txt $Q/q_stills_$TAG.txt
-powershell -ExecutionPolicy Bypass -File mh_render.ps1 -Map /Game/DT/Maps/DT_Main -Res $RES -Shaders -Queue $Q/q_stills_$TAG.txt -Stamp perf_stills_$TAG -Timeout 5400
+powershell -ExecutionPolicy Bypass -File mh_render.ps1 -Map ${START_MAP:-/Game/DT/Maps/DT_Main} -Res $RES -Shaders -Queue $Q/q_stills_$TAG.txt -Stamp perf_stills_$TAG -Timeout 5400
 if [ "${NO_CLIP:-0}" != 1 ]; then
 J=""; for lc in ${CLIP_CAMS//,/ }; do J="$J,$lc:$CLIP"; done
-mh ue_mh_queue.py -Cmd -Timeout 590 -Set "MH_JOBS=${J#,};MH_QUALITY=$CLIP_Q;MH_OUTROOT=$FR/clip"; st "QUEUE (OK|FAILED)"
+mh ue_mh_queue.py -Cmd -Timeout 590 -Set "MH_JOBS=${J#,};MH_QUALITY=$CLIP_Q;MH_RES=${CLIP_RES:-1920x1080};MH_OUTROOT=$FR/clip"; st "QUEUE (OK|FAILED)"
 cp $W/render_queue.txt $Q/q_clip_$TAG.txt
-powershell -ExecutionPolicy Bypass -File mh_render.ps1 -Map /Game/DT/Maps/DT_Main -Res ${CLIP_RES:-1920x1080} -Queue $Q/q_clip_$TAG.txt -Stamp perf_clip_$TAG -Timeout 7200
+powershell -ExecutionPolicy Bypass -File mh_render.ps1 -Map ${START_MAP:-/Game/DT/Maps/DT_Main} -Res ${CLIP_RES:-1920x1080} -Queue $Q/q_clip_$TAG.txt -Stamp perf_clip_$TAG -Timeout 7200
 fi
 echo "- $(date '+%Y-%m-%d %H:%M') [integration] DONE MH project (perf_render.sh $TAG)" >> $P
 # ---- media (no MH slot needed)

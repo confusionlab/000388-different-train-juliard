@@ -35,7 +35,9 @@ dx = {p: (place_to["players"][p]["seat"][0] - place_from["players"][p]["seat"][0
 mean = lambda d: sum(d.values()) / len(d)
 CAMS = {"Cam_Default": (mean(dx), mean(dy)), "Cam_Aisle": (mean(dx), mean(dy)), "Cam_Close": (dx["cellist"], dy["cellist"]),
         "Cam_HandsL": (dx["viola_right"], dy["viola_right"]), "Cam_HandsR": (dx["viola_right"], dy["viola_right"])}
-CAMS.update({k: tuple(v) for k, v in place_to.get("cameras", {}).items() if k.startswith("Cam_")})     # explicit offsets win
+# explicit offsets win: [dx, dy] or [dx, dy, dz, dpitch] (cm, cm, cm, deg)
+CAMS.update({k: tuple(v) for k, v in place_to.get("cameras", {}).items() if k.startswith("Cam_")})
+CAMS = {k: tuple(list(v) + [0.0] * (4 - len(v))) for k, v in CAMS.items()}
 V = unreal.Vector
 
 
@@ -75,11 +77,11 @@ def cam_sections(seq, cam_label):
 
 
 def chan_info(sec):
-    ch = sec.get_all_channels()[:3]
+    ch = sec.get_all_channels()[:6]
     res = []
     for c in ch:
         ks = c.get_keys()
-        res.append(dict(n=len(ks), first=round(ks[0].get_value(), 3) if ks else None, default=round(c.get_default(), 3) if c.has_default() else None))
+        res.append(dict(name=str(c.get_name()), n=len(ks), first=round(ks[0].get_value(), 3) if ks else None, default=round(c.get_default(), 3) if c.has_default() else None))
     return res
 
 
@@ -130,7 +132,8 @@ def do_chair():
 
 
 def offset_keys(sec, d):
-    ch = sec.get_all_channels()[:3]
+    """d = (dx, dy, dz, droll, dpitch, dyaw) added to the location / rotation channels (operator shake keys are absolute values)"""
+    ch = sec.get_all_channels()[:6]
     for c, v in zip(ch, d):
         if abs(v) < 1e-6:
             continue
@@ -179,20 +182,22 @@ def do_apply(actors):
     applied = json.load(open(applied_f)) if os.path.exists(applied_f) else {"cameras": {}}
     seqs = sequences()
     touched = set()
-    for c, (ox, oy) in CAMS.items():
+    for c, want in CAMS.items():
         a = actors.get(c)
         if not a:
             continue
-        prev = applied["cameras"].get(c, [0.0, 0.0])
-        d = [ox - prev[0], oy - prev[1], 0.0]
+        prev = list(applied["cameras"].get(c, [])) + [0.0] * 4
+        d = [want[i] - prev[i] for i in range(4)]          # dx, dy, dz, dpitch
         if max(abs(x) for x in d) < 1e-3:
             continue
-        a.add_actor_world_offset(V(*d), False, False)
+        a.add_actor_world_offset(V(d[0], d[1], d[2]), False, False)
+        if abs(d[3]) > 1e-6:
+            r = a.get_actor_rotation(); a.set_actor_rotation(unreal.Rotator(roll=r.roll, pitch=r.pitch + d[3], yaw=r.yaw), False)
         n = 0
         for s in seqs:
             for sec in cam_sections(s, c):
-                offset_keys(sec, d); n += 1; touched.add(s)
-        applied["cameras"][c] = [ox, oy]
+                offset_keys(sec, (d[0], d[1], d[2], 0.0, d[3], 0.0)); n += 1; touched.add(s)
+        applied["cameras"][c] = list(want)
         done["cameras"][c] = dict(offset=d, sections=n)
         log("camera", c, "offset", d, "sections", n)
     LES.save_current_level()
