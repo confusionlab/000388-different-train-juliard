@@ -119,3 +119,34 @@ for (const kind of KINDS) {
     });
   }
 }
+
+// ------------------------------------------------------------------------------------------------ round 2 (spec v2)
+import { stringVibration, endpinTip, endpinRelativeCm, applyMat4 as _am, invertRigid as _ir } from '../../../src/musician/instrument.js';
+
+test('spec v2: endpin part (cello): tip along the axis, Unreal relative location matches the IF tip', () => {
+  const s = load('cello.json');
+  assert.equal(s.version, 2);
+  const e = s.body.endpin_part;
+  assert.ok(e && e.unreal && e.static_mesh.endsWith('SM_CelloEndpin'));
+  // the default length reproduces body.endpin (the old baked-in tip)
+  const t = endpinTip(s, e.length_default);
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(t[k] - s.body.endpin[k]) < 1e-5, `tip ${k}`);
+  // Unreal relative location (static mesh local cm) -> IF through unreal.mesh_to_if equals endpinTip for another length
+  const L = 0.129, u = endpinRelativeCm(s, L), p = _am(s.unreal.mesh_to_if, u), q = endpinTip(s, L);
+  for (let k = 0; k < 3; k++) assert.ok(Math.abs(p[k] - q[k]) < 1e-5, `unreal ${k}: ${p[k]} vs ${q[k]}`);
+});
+
+test('stringVibration: open / stopped / pressed parameters and the Helmholtz amplitude', () => {
+  const s = load('cello.json');
+  const o = stringVibration(s, 'C', { semis: 0, bowSpeed: 0.3, soundPoint: 0.1 });
+  assert.equal(o.stop, 0); assert.equal(o.press, 0);
+  assert.ok(Math.abs(o.freq - 65.41) < 0.05, `C2 ${o.freq}`);
+  assert.ok(Math.abs(o.amp - 0.3 / (8 * 65.406 * 0.1)) < 2e-5, `amp ${o.amp}`);
+  const d = stringVibration(s, 'D', { semis: 7, bowSpeed: 0.2, soundPoint: 0.08 });
+  assert.ok(d.stop > 0.3 && d.stop < 0.36, `stop ${d.stop}`);                  // a fifth up: 1 - 2^(-7/12) = 0.333
+  assert.ok(d.press > 0.0025 && d.press < 0.008, `press ${d.press}`);          // string pressed to the board: action + radius scale
+  assert.equal(stringVibration(s, 'A', {}).amp, 0);
+  const v = load('violin.json'); assert.equal(v.version, 2);
+  const e = stringVibration(v, 'E', { semis: 12, bowSpeed: 0.5, soundPoint: 0.1 });
+  assert.ok(e.amp <= v.strings[3].vibrating_length / 2 / 60 + 1e-9);
+});

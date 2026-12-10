@@ -16,10 +16,12 @@
 //                                       bridge)
 //  * neckSection(spec, y), neckPoint(spec, y, s)  neck cross-section and a point on the back of the neck (for the thumb)
 //  * semisToFraction / fractionToSemis  equal temperament on an ideal string (1 - 2^(-n/12))
+//  * stringVibration(spec, i, state)     the string shader's parameters for a playing state (amplitude, stop, press depth)
+//  * endpinTip(spec, length), endpinRelativeCm(spec, length)   the cello's endpin part (spec body.endpin_part)
 //
 // All points are arrays [x, y, z] in IF metres.
 
-export const VERSION = 1;
+export const VERSION = 2;
 
 // ---------------------------------------------------------------------------------------------------------- vectors
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -326,4 +328,54 @@ export function hairPoint(bow, u) {
   const A = pts[k], B = pts[k + 1];
   const t = (x - A[0]) / ((B[0] - A[0]) || 1);
   return lerp3(A, B, clamp(t, 0, 1));
+}
+
+// ------------------------------------------------------------------------------------------------- string vibration (v2)
+/** Shader parameters of string i for a playing state (docs/MUSICIAN.md "String vibration"; the Unreal string material
+ *  M_MI_String reads them per frame from props.json `strings`):
+ *    state = { semis (0 = open; null / undefined = not sounding), pressed = true, bowSpeed m/s (|v|), soundPoint (share of the
+ *              OPEN string length from the bridge, the brain's bow.sound_point), amp (m, overrides the estimate: pizz, harmonics) }
+ *  returns { amp (m: peak displacement at the middle of the sounding segment), stop (StopF: the stop as a share of nut -> bridge
+ *  along the unpressed string; 0 = open), press (m: from the unpressed string's axis to the pressed one at the stop), freq (Hz) }.
+ *  amp: Helmholtz motion; the envelope over the sounding segment is 4 t (1 - t) with its peak  v / (8 f beta), beta = the bow's
+ *  distance from the bridge as a share of the SOUNDING length; capped at 1/60 of the sounding length. */
+export function stringVibration(spec, i, state = {}) {
+  const k = stringIndex(spec, i);
+  const s = spec.strings[k];
+  const semis = state.semis;
+  if (semis === null || semis === undefined) return { amp: 0, stop: 0, press: 0, freq: 0 };
+  let stop = 0, press = 0, Ls = s.vibrating_length;
+  if (semis > 0 && state.pressed !== false) {
+    const sp = stopPoint(spec, k, semis);
+    const nb = sub(s.bridge, s.nut), L2 = dot(nb, nb);
+    stop = clamp(dot(sub(sp.p, s.nut), nb) / L2, 0, 1);
+    const q = add(s.nut, mul(nb, stop));
+    press = len(sub(sp.p, q));
+    Ls = sp.sounding_length;
+  } else if (semis > 0) {
+    stop = clamp(1 - Math.pow(2, -semis / 12), 0, 1);           // touched, not pressed (harmonic-like): the node only
+    Ls = s.vibrating_length * (1 - stop);
+  }
+  const freq = 440 * Math.pow(2, (s.midi + semis - 69) / 12);
+  let amp = state.amp;
+  if (amp === undefined || amp === null) {
+    const v = Math.abs(state.bowSpeed || 0);
+    const beta = clamp(((state.soundPoint ?? 0.1) * s.vibrating_length) / Ls, 0.01, 0.5);
+    amp = v > 0 ? v / (8 * freq * beta) : 0;
+  }
+  amp = Math.min(amp, Ls / 60);
+  return { amp, stop, press, freq };
+}
+
+// -------------------------------------------------------------------------------------------------- cello endpin (v2)
+/** IF point of the endpin's tip for an endpin length (m, from body.end_button along body.endpin_part.axis). */
+export function endpinTip(spec, length) {
+  const e = spec.body.endpin_part;
+  return add(e.button, mul(e.axis, length));
+}
+
+/** Relative location (cm) of the SM_CelloEndpin actor attached to the SM_Cello actor (no relative rotation). */
+export function endpinRelativeCm(spec, length) {
+  const u = spec.body.endpin_part.unreal;
+  return add(u.u_button, mul(u.u_axis, length * 100));
 }

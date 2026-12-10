@@ -51,6 +51,16 @@ export const DESIGNS = {
     peg: { shaft_r: 0.0045, inner_hw: 0.0165, turns: 3.0 },
     pegbox: { y_end: 1.486, wall: 0.007 },                   // the cavity is rebuilt: floor 7 mm above the back, ends at the scroll
     body: { end_button_y: 0.3266, endpin: [0, 0, 0], chest_y: 1.043 },
+    // round 2: the endpin is its own static mesh (SM_CelloEndpin) so the player's length can be set (props.hold.endpin_length_m).
+    // Axis: the Meshy rod's axis (mesh x = z = 0, along -y). Rod 10 mm steel, tungsten point, rubber cap slid up the rod.
+    // round 2 close-up parts (build_instrument.py + parts.py): tailpiece (French model, ebony, fret at tail.y), saddle, tail gut,
+    // Hill-style fine tuners (size 1), French cello bridge; endpin socket (plug + collar + thumb screw)
+    parts: { bridge_style: 'cello', bevel: 0.00035, fill: 0.0012,
+      tailpiece: { length: 0.236, top_ext: 0.006, w_top: 0.064, w_bot: 0.030, thick_top: 0.012, thick_bot: 0.010, gap_bot: 0.010, fret_h: 0.003,
+        fret_depth: 0.006, crown: 0.0025, re: 0.003, hole_r: 0.0, gut_dx: 0.0085, gut_dy: 0.013 },
+      saddle: { hw: 0.026, depth: 0.011, h: 0.004 }, gut_r: 0.0019, tuner_s: 1.0, tuner_hook_dy: 0.0055, end: 'socket', cut_rib_x: 0.026 },
+    endpin_part: { rod_d: 0.010, rod_length: 0.45, point_length: 0.024, length_default: 0.3266, length_range: [0.0, 0.40],
+      collar_length: 0.024 },
   },
   violin: {
     source: 'T:/dt-work/chars/instruments/violin_v2.glb',
@@ -63,12 +73,20 @@ export const DESIGNS = {
     scale_x: 0.96,
     // the Meshy bridge stands at its f-hole notches (y 0.166); 328 mm puts the nut where the Meshy nut is. The neck stop is
     // then ~136 mm (standard 130): the Meshy body is 6 mm short at the neck end; left as it is (f-holes and bridge agree)
+    // round 2: the body's upper edge (centre line, measured from the plan widths: 0.3597) is moved up the neck so the neck stop
+    // (nut to the edge) is 130 mm instead of 132; the upper bout is stretched from y0 and the neck compressed back to the nut
+    // (body_warp; the bridge, f-holes, nut, pegbox and scroll do not move)
+    body_warp: { y0: 0.215, edge: 0.3597, neck_stop: 0.130, top_gap: 0.012 },
     bridge: { y: 0.166, spacing: 0.0113, top_thick: 0.0013, feet_thick: 0.0046, top_halfwidth: 0.0208, feet_halfspan: 0.0215, foot_width: 0.0112 },
     nut: { spacing: 0.0055, action: [0.0005, 0.00045, 0.0004, 0.0003], thick: 0.006, y_ref: 0.478, z_ref: 0.0169 },
     board: { length: 0.270, w_nut: 0.024, w_end: 0.0425, radius: 0.042, relief: 0.0005, projection: 0.0275, cut: 0.0055, t_end: 0.0095 },
     action_end: [0.0052, 0.0046, 0.0040, 0.0033],
     neck: { heel_y: 0.356, ramp: 0.008, pegbox_ramp: 0.007, top_end_y: 0.482 },
-    tail: { y: 0.114, z: 0.0480, x: [-0.0160, -0.0055, 0.0055, 0.0160], tuners: [false, false, false, false], dive: [-0.0045, -0.0035] },
+    tail: { y: 0.114, z: 0.0480, x: [-0.0160, -0.0055, 0.0055, 0.0160], tuners: [false, false, false, true], dive: [-0.0045, -0.0035] },
+    parts: { bridge_style: 'violin', bevel: 0.0002, fill: 0.0006,
+      tailpiece: { length: 0.111, top_ext: 0.0035, w_top: 0.041, w_bot: 0.017, thick_top: 0.0075, thick_bot: 0.0055, gap_bot: 0.0045, fret_h: 0.0018,
+        fret_depth: 0.0035, crown: 0.0012, re: 0.0016, hole_r: 0.0013, gut_dx: 0.0042, gut_dy: 0.0065 },
+      saddle: { hw: 0.0165, depth: 0.0068, h: 0.0022 }, gut_r: 0.0011, tuner_s: 0.66, end: 'button', button_s: 1.0, cut_rib_x: 0.009, chin_cut_y: 0.036, edge_overhang: 0.0025 },
     pegs: [{ side: -1, y: 0.5046, z: -0.0057, wall: 0.0136 }, { side: -1, y: 0.5382, z: -0.0258, wall: 0.0126 }, { side: 1, y: 0.5482, z: -0.0318, wall: 0.0113 }, { side: 1, y: 0.5154, z: -0.0114, wall: 0.0128 }],
     peg: { shaft_r: 0.0029, inner_hw: 0.0085, turns: 3.5 },
     pegbox: { y_end: 0.555, wall: 0.004 },
@@ -88,7 +106,14 @@ export const DESIGNS = {
     board: { length: 0.305, w_nut: 0.0245, w_end: 0.046, radius: 0.046, relief: 0.0006, projection: 0.029, cut: 0.006, t_end: 0.0105 },
     action_end: [0.0060, 0.0053, 0.0047, 0.0040],
     neck: { heel_y: 0.416, ramp: 0.008, pegbox_ramp: 0.007, top_end_y: 0.556 },
-    tail: { y: 0.131, z: 0.0520, x: [-0.0183, -0.0063, 0.0063, 0.0183], tuners: [false, false, false, false], dive: [-0.005, -0.004] },
+    // round 2: the Meshy neck is 18-20 mm deep (board top to back); 20-22 is usual: the back of the neck is moved down by add
+    // (scaled below the glue line), ramped out over ramp_heel at the heel and ramp_top before the nut
+    neck_deepen: { add: 0.0020, ramp_heel: 0.022, ramp_top: 0.008 },
+    tail: { y: 0.131, z: 0.0520, x: [-0.0183, -0.0063, 0.0063, 0.0183], tuners: [false, false, false, true], dive: [-0.005, -0.004] },
+    parts: { bridge_style: 'violin', bevel: 0.00022, fill: 0.00065,
+      tailpiece: { length: 0.126, top_ext: 0.004, w_top: 0.046, w_bot: 0.019, thick_top: 0.008, thick_bot: 0.006, gap_bot: 0.005, fret_h: 0.002,
+        fret_depth: 0.004, crown: 0.0013, re: 0.0018, hole_r: 0.0014, gut_dx: 0.0047, gut_dy: 0.0072 },
+      saddle: { hw: 0.018, depth: 0.0072, h: 0.0024 }, gut_r: 0.0012, tuner_s: 0.74, end: 'button', button_s: 1.1, cut_rib_x: 0.010, chin_cut_y: 0.040, edge_overhang: 0.0028 },
     pegs: [{ side: -1, y: 0.5779, z: -0.0083, wall: 0.0162 }, { side: -1, y: 0.6126, z: -0.0327, wall: 0.0150 }, { side: 1, y: 0.6245, z: -0.0387, wall: 0.0139 }, { side: 1, y: 0.5900, z: -0.0127, wall: 0.0146 }],
     peg: { shaft_r: 0.0031, inner_hw: 0.0095, turns: 3.2 },
     pegbox: { y_end: 0.636, wall: 0.0045 },
@@ -153,6 +178,17 @@ export function buildSpec(kind) {
   const yn = 0.5 * (lo + hi);
   const S = strings(yn);
 
+  // round 2 body warp (violin: neck stop 130 mm): y -> y + dy * w(y), w rising (smoothstep) from y0 to the body's upper edge, then
+  // falling back to 0 just before the nut (the neck is compressed); the bridge, strings, board, nut and pegbox do not move
+  const BW = D.body_warp;
+  const warp = BW ? (() => {
+    const y0 = BW.y0, y1 = BW.edge, y2 = yn - BW.top_gap, dy = (yn - BW.neck_stop) - BW.edge;
+    const ss = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+    const w = (y) => (y <= y0 || y >= y2 ? 0 : (y <= y1 ? ss((y - y0) / (y1 - y0)) : 1 - ss((y - y1) / (y2 - y1))));
+    return { y0, y1, y2, dy, f: (y) => y + dy * w(y) };
+  })() : null;
+  const wy = (y) => (warp ? warp.f(y) : y);
+
   // instrument frame
   const O = mul(add(S[1].B, S[2].B), 0.5);
   const Nm = mul(add(S[1].N, S[2].N), 0.5);
@@ -200,7 +236,7 @@ export function buildSpec(kind) {
     }
     helix.reverse();                                         // from the wound end to the landing
     // over the tailpiece's fret and down into its hole (violin, viola); the cello's strings end in fine tuners
-    const dive = D.tail.dive ? [[T[0], T[1] + D.tail.dive[0], T[2] + D.tail.dive[1]]] : [];
+    const dive = D.tail.dive && !D.tail.tuners[i] ? [[T[0], T[1] + D.tail.dive[0], T[2] + D.tail.dive[1]]] : [];
     const pts = [...helix, nutBack, s.N, s.B, T, ...dive];
     return { pts, nutIndex: helix.length + 1, bridgeIndex: helix.length + 2, peg: [0.5 * (xLand + xEnd), pg.y, pg.z], T };
   });
@@ -217,7 +253,7 @@ export function buildSpec(kind) {
     if (row.y > N.top_end_y + 0.03) continue;
     const hwM = row.halfwidth_by_depth_mm[cutIdx];
     if (!hwM) continue;
-    let s = Math.min(1, boardHW(row.y) / (sx * hwM));
+    let s = Math.min(1, boardHW(wy(row.y)) / (sx * hwM));
     // ramps: into the body at the heel, into the pegbox past the nut
     const rampIn = Math.min(1, Math.max(0, (row.y - (N.heel_y - N.ramp)) / N.ramp));
     const rampOut = Math.min(1, Math.max(0, (yn + N.pegbox_ramp - row.y) / N.pegbox_ramp));
@@ -229,7 +265,7 @@ export function buildSpec(kind) {
   const sections = [], back = [];
   for (const row of meas.neck) {
     if (row.y < N.heel_y + 0.029 || row.y > N.top_end_y || row.top - row.back > 0.06) continue;
-    const ym = row.y, f = sx * nsc(ym);
+    const ym = wy(row.y), f = sx * nsc(row.y);
     const hw = boardHW(ym), top = fbz(0, ym), edge = fbz(hw, ym);
     const glue = row.top - B.cut;
     const outline = [[hw, edge], [hw, glue]];
@@ -283,15 +319,15 @@ export function buildSpec(kind) {
   for (let k = 0; k <= 40; k++) { const x = -bw + (2 * bw * k) / 40; arcMesh.push([x, arcZ(x)]); }
 
   // ---------------------------------------------------------------- body markers (mesh frame)
-  const W = meas.widths.map(([y, x0, x1, ztop, zbot]) => [y, (x1 - x0) * sx]);
+  const W = meas.widths.map(([y, x0, x1, ztop, zbot]) => [wy(y), (x1 - x0) * sx]);
   const argExt = (y0, y1, better) => W.filter(([y]) => y >= y0 && y <= y1).reduce((a, b) => (better(b[1], a[1]) ? b : a));
   const lower = argExt(D.body.end_button_y + 0.02, yb, (a, b) => a > b);
-  const upper = argExt(yb + 0.1, D.neck.heel_y, (a, b) => a > b);
+  const upper = argExt(yb + 0.1, wy(D.neck.heel_y), (a, b) => a > b);
   const cbout = argExt(lower[0], upper[0], (a, b) => a < b);
   const backAt = (y) => { const w = meas.widths.find((r) => Math.abs(r[0] - y) < 0.003); return w ? w[4] : null; };
 
   const spec = {
-    kind, version: 1, treble_side: '+x',
+    kind, version: 2, treble_side: '+x',
     generator: 'tools/musician/instruments/build_specs.mjs',
     mesh: D.source,
     mesh_note: 'mesh_to_if maps the CORRECTED instrument mesh (build.mesh_fix applied: x scaled, neck narrowed; Blender axes, metres) as exported by build_instrument.py',
@@ -324,7 +360,7 @@ export function buildSpec(kind) {
       top_thickness: D.bridge.top_thick, feet_thickness: D.bridge.feet_thick, feet_halfspan: D.bridge.feet_halfspan,
       projection: B.projection,
     },
-    neck: { back_profile: back, sections, heel_y: r6(toIF([0, N.heel_y, fbz(0, N.heel_y)])[1]),
+    neck: { back_profile: back, sections, heel_y: r6(toIF([0, wy(N.heel_y), fbz(0, wy(N.heel_y))])[1]),
       thumb_rest: 'back of the neck; neckPoint(spec, y, s): s = 0 the middle of the back, -1 / +1 the bass / treble board edges' },
     body: {
       lower_bout_y: r6(toIF([0, lower[0], 0])[1]), lower_bout_width: r6(lower[1]),
@@ -333,10 +369,13 @@ export function buildSpec(kind) {
       top_plate_at_bridge: R6(toIF([0, yb, plate0])),
     },
     build: {
-      mesh_fix: { scale_x: sx, neck_scale: neckScale, note: 'x *= scale_x * neck_scale(y) on the Meshy GLB as imported (Blender axes)' },
+      mesh_fix: { scale_x: sx, neck_scale: neckScale, note: 'x *= scale_x * neck_scale(y) on the Meshy GLB as imported (Blender axes); then neck_deepen (z below the glue line, Meshy y), scroll shift, body_warp (y)',
+        body_warp: warp ? { y0: r6(warp.y0), y1: r6(warp.y1), y2: r6(warp.y2), dy: r6(warp.dy) } : null,
+        neck_deepen: D.neck_deepen ? { ...D.neck_deepen, heel_y: N.heel_y, nut_y: r6(yn), cut: B.cut,
+          rows: meas.neck.filter((r) => r.y <= yn + 0.01).map((r) => [r6(r.y), r6(r.top), r6(r.back)]) } : null },
       design: D,
       mesh: {
-        nut_y: r6(yn), end_y: r6(model.end_y), bridge_y: yb, plate_z_bridge: r6(plate0), board_cut: B.cut,
+        nut_y: r6(yn), end_y: r6(model.end_y), bridge_y: yb, heel_y: r6(wy(N.heel_y)), plate_z_bridge: r6(plate0), board_cut: B.cut,
         strings: S.map((s, i) => ({ N: R6(s.N), B: R6(s.B), T: R6(paths[i].T), path: paths[i].pts.map(R6) })),
         bridge_arc: arcMesh.map(R6), bridge_fit: fit,
       },
@@ -348,6 +387,20 @@ export function buildSpec(kind) {
     spec.body.end_button = R6(toIF([0, D.body.end_button_y, 0]));
     const zb = backAt(D.body.chest_y);
     spec.body.chest_contact = R6(toIF([0, D.body.chest_y, zb ?? -0.07]));
+    // the endpin as its own part: SM_CelloEndpin is modelled in SM_Cello's axes with its origin at the TIP (the point); place it as a
+    // child of the cello actor at u_button + u_axis * length * 100 (cm), no rotation; length = |tip - end_button| (props.hold.endpin_length_m)
+    const EP = D.endpin_part, bMesh = [0, D.body.end_button_y, 0], tMesh = D.body.endpin;
+    const axM = norm(sub(tMesh, bMesh)), axIF = norm(sub(toIF(tMesh), toIF(bMesh)));
+    spec.body.endpin_part = {
+      static_mesh: '/Game/Musician/Instruments/SM_CelloEndpin', pivot: 'tip',
+      button: R6(toIF(bMesh)), axis: R6(axIF), length_default: EP.length_default, length_range: EP.length_range,
+      rod_length: EP.rod_length, rod_diameter: EP.rod_d, point_length: EP.point_length, collar_length: EP.collar_length,
+      mesh_to_if: R6(mesh_to_if),
+      unreal: { u_button: bMesh.map((v, k) => r6(100 * (k === 1 ? -v : v))), u_axis: R6([axM[0], -axM[1], axM[2]]),
+        relative_rotation: [0, 0, 0, 1],
+        note: 'child of the SM_Cello actor: relative location (cm) = u_button + u_axis * length_m * 100, no rotation; SM_CelloEndpin local = SM_Cello local - that location' },
+      note: 'tip(L) = button + axis * L (IF); mesh_to_if is shared with the cello (the endpin mesh is in the cello mesh axes, translated so the tip is at its origin)',
+    };
   } else {
     spec.body.end_button = R6(toIF([0, D.body.end_button_y, 0]));
     spec.body.chinrest = R6(toIF([D.body.chinrest[0] * sx, D.body.chinrest[1], D.body.chinrest[2]]));

@@ -1,6 +1,6 @@
 {
  "kind": "cello",
- "version": 1,
+ "version": 2,
  "treble_side": "+x",
  "generator": "tools/musician/instruments/build_specs.mjs",
  "mesh": "T:/dt-work/chars/instruments/cello_v2.glb",
@@ -12080,7 +12080,68 @@
    0,
    0.3998,
    -0.183306
-  ]
+  ],
+  "endpin_part": {
+   "static_mesh": "/Game/Musician/Instruments/SM_CelloEndpin",
+   "pivot": "tip",
+   "button": [
+    0,
+    -0.317335,
+    -0.246226
+   ],
+   "axis": [
+    0,
+    -0.982748,
+    -0.184951
+   ],
+   "length_default": 0.3266,
+   "length_range": [
+    0,
+    0.4
+   ],
+   "rod_length": 0.45,
+   "rod_diameter": 0.01,
+   "point_length": 0.024,
+   "collar_length": 0.024,
+   "mesh_to_if": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    0.982748,
+    0.184951,
+    0,
+    0,
+    -0.184951,
+    0.982748,
+    0,
+    0,
+    -0.6383,
+    -0.306631,
+    1
+   ],
+   "unreal": {
+    "u_button": [
+     0,
+     -32.66,
+     0
+    ],
+    "u_axis": [
+     0,
+     1,
+     0
+    ],
+    "relative_rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "note": "child of the SM_Cello actor: relative location (cm) = u_button + u_axis * length_m * 100, no rotation; SM_CelloEndpin local = SM_Cello local - that location"
+   },
+   "note": "tip(L) = button + axis * L (IF); mesh_to_if is shared with the cello (the endpin mesh is in the cello mesh axes, translated so the tip is at its origin)"
+  }
  },
  "build": {
   "mesh_fix": {
@@ -12339,7 +12400,9 @@
      0.860011
     ]
    ],
-   "note": "x *= scale_x * neck_scale(y) on the Meshy GLB as imported (Blender axes)"
+   "note": "x *= scale_x * neck_scale(y) on the Meshy GLB as imported (Blender axes); then neck_deepen (z below the glue line, Meshy y), scroll shift, body_warp (y)",
+   "body_warp": null,
+   "neck_deepen": null
   },
   "design": {
    "source": "T:/dt-work/chars/instruments/cello_v2.glb",
@@ -12483,12 +12546,55 @@
      0
     ],
     "chest_y": 1.043
+   },
+   "parts": {
+    "bridge_style": "cello",
+    "bevel": 0.00035,
+    "fill": 0.0012,
+    "tailpiece": {
+     "length": 0.236,
+     "top_ext": 0.006,
+     "w_top": 0.064,
+     "w_bot": 0.03,
+     "thick_top": 0.012,
+     "thick_bot": 0.01,
+     "gap_bot": 0.01,
+     "fret_h": 0.003,
+     "fret_depth": 0.006,
+     "crown": 0.0025,
+     "re": 0.003,
+     "hole_r": 0,
+     "gut_dx": 0.0085,
+     "gut_dy": 0.013
+    },
+    "saddle": {
+     "hw": 0.026,
+     "depth": 0.011,
+     "h": 0.004
+    },
+    "gut_r": 0.0019,
+    "tuner_s": 1,
+    "tuner_hook_dy": 0.0055,
+    "end": "socket",
+    "cut_rib_x": 0.026
+   },
+   "endpin_part": {
+    "rod_d": 0.01,
+    "rod_length": 0.45,
+    "point_length": 0.024,
+    "length_default": 0.3266,
+    "length_range": [
+     0,
+     0.4
+    ],
+    "collar_length": 0.024
    }
   },
   "mesh": {
    "nut_y": 1.362083,
    "end_y": 0.791237,
    "bridge_y": 0.684,
+   "heel_y": 1.09,
    "plate_z_bridge": 0.094343,
    "board_cut": 0.009,
    "strings": [

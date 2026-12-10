@@ -156,7 +156,10 @@ transforms (cm, Unreal axes), and optionally per-string vibration amplitude for 
   // both in the MetaHuman's COMPONENT space (the character actor at the origin, no rotation), Unreal axes (x forward, y right, z up)
   "markers": { "instrument": { "bridge_top": [..], "nut": [..] }, "bow": { "hair_frog": [..], "hair_tip": [..] } },  // optional, prop-local cm
   "checks": [ { "frame": f, "component": { "index_03_l": [x, y, z], ... } } ],   // optional: bone positions the bake expects at frame f
-  "audio": "<wav>"                              // optional: t = 0 at frame 0, muxed into the review clips
+  "audio": "<wav>",                             // optional: t = 0 at frame 0, muxed into the review clips
+  "strings": {                                  // optional (instrument spec v2): the string shader per frame, see "String vibration"
+    "C": { "amp": [m, ...], "stop": [StopF, ...], "press": [m, ...] }, ...      // keys = spec strings[].name; arrays of `frames`
+  }
 }
 ```
 
@@ -674,8 +677,11 @@ build_specs.mjs   lutherie design + anchors  ->  <kind>.json                    
 build_instrument.py  (Blender)               ->  T:\unreal\musician\instrument\<kind>\SM_<Kind>.fbx, <kind>_built.{blend,glb,json}
                                                  measure/<kind>_sections.json (neck outlines on the built mesh)
 build_specs.mjs  (2nd pass: the neck sections)  ->  <kind>.json
+   (+ parts.py: carved bridge, grooved nut, tailpiece, fret, fine tuners, saddle, tail gut, end button / socket; cello: SM_CelloEndpin.fbx)
 build_bow.py  (Blender)                      ->  <kind>_bow.json, T:\unreal\musician\instrument\<kind>_bow\SM_<Kind>Bow.fbx
-ue_instruments.py  (MH project, mh.ps1 -NoGpu) -> /Game/Musician/Instruments/SM_<Kind>, SM_<Kind>Bow; studio MI_InstrumentStudio
+make_textures.py  (venv python)              ->  T:\unreal\musician\instrument\tex\*.png (bridge maple per kind, ebony, silk, winding, noise, pernambuco)
+ue_instruments.py  (MH project, mh.ps1 -NoGpu) -> /Game/Musician/Instruments/SM_<Kind>, SM_<Kind>Bow, SM_CelloEndpin, Textures, Materials;
+                                                 studio MI_InstrumentStudio + path-traced close-up queue
 render_instrument.py  (Blender close-ups)    ->  nut, pegbox, bridge, tailpiece, cross-section, full views
 ```
 
@@ -685,10 +691,11 @@ Commands (repo root, Git Bash; `B` = Blender 5.2):
 node tools/musician/instruments/build_specs.mjs [cello violin viola]
 "$B" -b -P tools/musician/instruments/build_instrument.py -- --spec tools/musician/instruments/cello.json --out T:/unreal/musician/instrument/cello
 node tools/musician/instruments/build_specs.mjs cello          # picks up the measured neck sections
-"$B" -b -P tools/musician/instruments/build_bow.py -- --kind cello --out T:/unreal/musician/instrument/cello_bow
+"$B" -b -P tools/musician/instruments/build_bow.py -- --kind cello --out T:/unreal/musician/instrument/cello_bow [--render <dir>]
+T:/dt-work/venv/Scripts/python.exe tools/musician/instruments/make_textures.py            # after the builds (reads <kind>_built.json)
 "$B" -b T:/unreal/musician/instrument/cello/cello_built.blend -P tools/musician/instruments/render_instrument.py -- --spec tools/musician/instruments/cello.json --out <dir>
 powershell -File tools/unreal/metahuman/mh.ps1 ../../musician/instruments/ue_instruments.py -NoGpu -Set "MI_KINDS=cello,violin,viola"
-powershell -File tools/unreal/metahuman/mh_render.ps1 -Map /Game/Musician/Maps/MI_InstrumentStudio -Queue T:/unreal/musician/instrument/render_queue.txt -Res 1600x1200 -Shaders
+powershell -File tools/unreal/metahuman/mh_render.ps1 -Map /Game/Musician/Maps/MI_InstrumentStudio -Queue T:/unreal/musician/instrument/render_queue.txt -Res 1600x1200 -Shaders   # PowerShell, not Git Bash
 node --test tools/musician/tests/
 ```
 
@@ -727,10 +734,16 @@ specified separately).
   pegbox are moved 4.5 mm down the neck (blended over the last 23 mm of the neck) so the pegbox opens behind a 10 mm nut.
   Projection 71 mm on the Meshy board, 82 mm on ours (the new board is up to 9 mm thicker at its end).
 * Violin: bouts 215 / 119 / 175 mm against 206-208 / 110-112 / 167-168: x 0.96; neck narrowed for the 24 mm board. The bridge
-  stays at the f-hole notches and 328 mm lands the nut on the Meshy nut, but the body stop is then 188 mm and the neck stop
-  ~136 mm against 195 / 130: the Meshy body is short at the neck end. Left as it is (moving the bridge off the f-holes reads
-  as wrong at once); the left hand reaches the body ~6 mm later than on a standard violin.
-* Viola: bouts 246 / 140 / 202 mm, a 420 mm body = a 16.5" viola: x 0.985; neck narrowed for the 24.5 mm board.
+  stays at the f-hole notches and 328 mm lands the nut on the Meshy nut. Round 2 measured the neck stop properly (nut to the
+  top plate's upper edge on the centre line, the edge extrapolated from the plan widths: y 0.3597): 132.0 mm (round 1's 136
+  was measured to the heel). `build.mesh_fix.body_warp` moves the upper edge 2.05 mm up the neck: y += dy w(y), w rising
+  (smoothstep) from y 0.215 (above the f-holes) to the edge and falling back to 0 12 mm before the nut (the neck is
+  compressed 1.7 %); the bridge, f-holes, strings, board, nut, pegbox and scroll do not move. Neck stop now 130.0 mm, body
+  stop 196 mm. The lower body stays long (bottom edge to bridge 172 mm against ~161; body ~368 mm against 356): moving it
+  would move the tailpiece, chinrest and end button too (open).
+* Viola: bouts 246 / 140 / 202 mm, a 420 mm body = a 16.5" viola: x 0.985; neck narrowed for the 24.5 mm board. Round 2:
+  the neck was 18.0-20.1 mm deep (board top to the back); `build.mesh_fix.neck_deepen` moves the back of the neck 2.0 mm
+  down (z below the glue line scaled about it), ramped out over 22 mm at the heel and 8 mm before the nut: now 20.0-22.5 mm.
 * Cut away and rebuilt: the Meshy board with its fused string ridges, the nut, the bridge (its feet are capped and the plate
   around them takes the surrounding plate's normals), the strings between the bridge and the tailpiece and between the
   bridge and the board, and the pegbox inside (a jumble of string fragments): a new cavity (floor 7 / 4 / 4.5 mm above the
@@ -738,6 +751,92 @@ specified separately).
 * Bows: the Meshy bow is one mesh at three scales; each is scaled uniformly to 720 / 749 / 743 mm (cello / violin / viola),
   its 6 mm hair strip replaced by a flat ribbon 13 x 0.9 / 10 x 0.7 / 11 x 0.8 mm, straight from the ferrule to the head
   (hair 620 / 659 / 650 mm). The stick (cambered 3 mm), frog and head are Meshy's.
+
+### Round 2: close-up parts (`parts.py`, called by `build_instrument.py`)
+
+The hero shots are hands on strings and bow on string at 50-100 mm lenses, so every part near them is real geometry with
+real proportions (numbers: cello / violin / viola):
+
+* **Bridges** are drawn per model (`parts.BRIDGE_STYLE`): a French cello bridge (tall legs over a high arch, heart above the
+  arch, comma kidneys in the wings, ears curling into the side cuts) and an Aubert-type violin bridge (broad feet, low arch;
+  the viola uses it scaled). The outline is a Catmull-Rom spline through normalised control points (x in feet half-spans,
+  z in centre heights), the crown is the spec's bridge arc with a seat for every string (1.04 r radius: the string sits
+  ~1/3 of its diameter deep), the side's upper part is rescaled so it meets the crown without a step. Thickness: the
+  tailpiece side is flat, the board side tapers from the feet (5.2 / 4.6 / 4.6 mm) to the crown (2.1 / 1.3 / 1.5 mm) as
+  (1 - v)^1.35; all edges rounded (0.35 / 0.20 / 0.22 mm, 4 rings); the faces are filled with a constrained Delaunay
+  triangulation of a 1.2 / 0.6 / 0.65 mm grid (no long triangles on the tapered face); the feet follow the measured plate
+  in x and y. Maple texture per bridge (`make_textures.py`, planar UV recorded in `<kind>_built.json` "bridge_uv"): cream
+  base, vertical grain, ~38 medullary-ray flecks per cm^2 (darker, browner and glossier than the wood around them),
+  graphite in each string notch and a little grime along the crown.
+* **Nut**: a groove under every string (radius 1.08 r on the string line, chamfered lips), rounded ends; the string leaves
+  over the board-side edge and falls to the pegbox.
+* **Tailpiece** (French model, ebony, replaces the Meshy one): 236 / 111 / 126 mm long, 64 / 41 / 46 mm wide at the fret,
+  30 / 17 / 19 mm at the end, crowned top, rounded edges; the fret at `tail.y` (the strings break over its back edge, so a
+  diving string clears it); string holes (2.6 / 2.8 mm) for the strings without a tuner; two tail-gut holes with the knots on
+  top. **Fine tuners** (Hill type: base, cheeks, lever on a pivot pin with a hook for the ball end, knurled 24-flute screw
+  with a domed top): four on the cello (size 1), the violin's E (0.66) and the viola's A (0.74); spec `tail.tuners`. Strings
+  with a tuner end at the fret in the spec (`path` ends at `tailpiece`); the mesh adds the drop into the hook and a brass
+  ball end. **Tail gut** (2.2 / 2.4 / 3.8 mm): out of the holes, under the tailpiece, over the **saddle** (ebony, 52 x 11 x 4 /
+  33 x 6.8 x 2.2 / 36 x 7.2 x 2.4 mm) and round the neck of the **end button** (violin, viola: ebony head with a bead) or of
+  the **endpin socket** (cello: ebony plug, nickel collar, knurled thumb screw).
+* **Cleaning the Meshy remnants**: the Meshy tailpiece, its string ends (the teal stubs) and tuners, the saddle, the tail gut,
+  the end button / endpin socket and the bridge feet are cut (faces inside those volumes) and whatever still shares faces
+  with the body is pressed onto the rib / plate edge / plate; faces there whose texel is dark (the Meshy texture paints those
+  parts onto the surfaces round them) take the UV of a clean sample beside them. The plate round the bridge is subdivided
+  to < 1.2 mm edges and put on the measured plate surface with its normals (the long Meshy facets showed in raking light).
+  The violin / viola chinrests stay Meshy (cut only above y = `parts.chin_cut_y`).
+* **Cello endpin** (`body.endpin_part`, spec v2): its own static mesh `SM_CelloEndpin` (10 mm steel rod 450 mm long, threaded
+  collar, tungsten point 24 mm, a rubber cap slid up the rod), modelled in SM_Cello's axes with the TIP at its origin, the rod
+  along the endpin axis. SM_Cello has no endpin any more. Place it as a child of the cello actor at relative location
+  `unreal.u_button + unreal.u_axis * length * 100` (cm, no rotation; `endpinRelativeCm(spec, length)`), length =
+  props.hold.endpin_length_m (from body.end_button along body.endpin_part.axis; `endpinTip(spec, length)` gives the IF tip).
+  The default length 0.3266 m reproduces the old body.endpin.
+* **Bows** (`build_bow.py`, bow spec v2): fully procedural: Vuillaume-type taper (frog -> head 10.5 -> 6.8 / 8.6 -> 5.3 /
+  8.9 -> 5.8 mm, constant for 110 mm), camber from a fourth-degree fit of the Meshy centre line (rms 0.21 mm); the cello stick
+  octagonal, the viola octagonal to 250 mm then round, the violin round; swan head with an ebony liner and a bone head plate;
+  ebony frog with throat and thumb projection, pearl eyes in metal rings, pearl slide in an underslide, heel plate, metal
+  ferrule; screw button (collar, ebony, collar, cap with a pearl dot); thumb leather 17 / 17.5 / 19 mm and silver-wire lapping
+  (0.34 mm wire, real helix) 34 / 34 / 36 mm; the hair as 209 / 173 / 185 strands of 0.19 / 0.175 / 0.18 mm in three
+  staggered layers (3-sided, +-12 % thickness, slight waviness, a few loose strands), rings every 10 mm, fanning from
+  `hair_width` at the frog to `hair_width_at_head` (9.1 / 7.6 / 8.2 mm). UV u = share of the hair length from the frog.
+  `mesh_to_bf` unchanged from v1; hair length / width / thickness unchanged; frog half_width +0.3 mm, bottom_z +1.2 mm.
+  Material slots M_BowStick, M_BowEbony, M_BowMetal, M_BowPearl, M_BowLeather, M_BowTipPlate, M_BowHair.
+  **Frog contacts** (`frog.contacts.<finger> = {p, n, note}`, BF m; the old keys thumb..pinky = the new p): thumb tip in the
+  throat (cello -6.4, 1.9, 14.8 mm) with `stick_p` for its side against the stick; index on the lapping at its middle phalanx
+  (cello x 27 mm; violin / viola between the first and second joint, x 30 mm; round 1 had ~63 mm, too far up); middle on the
+  far cheek at the frog's front; ring at the eye; pinky: cello on the far cheek low near the slide, violin / viola curved on
+  top of the stick above the frog's back half.
+
+### String vibration (Unreal string material `M_MI_String`; props.json `strings`)
+
+Each string slot `M_String_<name>` has its own instance `MI_MI_String_<Kind>_<name>` of M_MI_String; its world position offset
+draws the string's state, so the strings need no skeleton:
+
+* the **stopped length vibrates**: with `StopF` = the stop as a share of nut -> bridge along the unpressed string (0 = open),
+  the sounding segment [stop, bridge] is displaced by `VibDir * VibAmp * 4 t (1 - t) * sin(2 pi (VisFreq * time + Phase))`,
+  t = position on the sounding segment (0 at the finger, 1 at the bridge): zero at the finger and the bridge, the peak in the
+  middle (the Helmholtz blur envelope); the part between the nut and the finger does not vibrate;
+* the **pressed string** is bent: the segment nut -> stop -> bridge is offset along `PressDir` by `PressDepth` at the stop,
+  tapering linearly to 0 at the nut and at the bridge (the static mesh's string is the open string; the finger pad, placed by
+  the motion layer on the pressed string, then sits on the drawn string);
+* per-slot constants (set by ue_instruments.py, also in T:\unreal\musician\instrument\ue_import.json "strings"): `UNut`,
+  `UBridge` (the slot's UV u at the nut and the bridge crest: u = metres along the string path from the peg winding / 0.01),
+  `VibDir` (static mesh local: the bowing direction for that string, from the spec's bow-plane tilt), `PressDir` (towards the
+  board), the winding (`WindPerU` bands per 10 mm, helix), and a light rosin dusting where the bow plays;
+* per frame (sequencer material parameter tracks on the instrument actor's string slots, or MIDs): `VibAmp` (m, the peak at the
+  middle of the sounding segment), `StopF`, `PressDepth` (m) from props.json `strings[name].amp / stop / press`;
+* `VisFreq` (default 60 Hz) is a VISUAL frequency, not the pitch: with a 30 fps / 180 deg shutter (the studio's motion blur
+  amount 0.5; path tracer reference motion blur) one cycle spreads over the shutter, so the samples of a frame fill the
+  envelope evenly (a real string's blur); `Phase` differs per string.
+* `stringVibration(spec, i, { semis, pressed, bowSpeed, soundPoint, amp })` (instrument.js) gives `{ amp, stop, press, freq }`:
+  stop / press from `stopPoint` (press = the distance from the unpressed string's axis to the pressed one at the stop:
+  cello D a fifth up 3-4 mm), amp from Helmholtz motion `v / (8 f beta)` with beta = the bow's distance from the bridge as
+  a share of the SOUNDING length (cello C open, 0.3 m/s at sp 0.1: 4.6 mm; capped at 1/60 of the sounding length);
+  pass `amp` for pizz (decaying) or other cases. Not sounding: 0.
+
+The **bow hair** (M_MI_BowHair) bends under force the same way: `HairContactU` (0..1 from the frog), `HairDeflect` (m, towards
+the stick at the contact, linear to 0 at the frog and the head), `HairDir` (static mesh local, set per bow). Optional: the
+motion layer owns the contact; a deflection of F a b / (T L) (hair tension T ~ 60 N) is a few mm at forte.
 
 ### Strings in the mesh
 
@@ -766,6 +865,12 @@ silk materials live in `/Game/Musician/Instruments/Materials`.
 * `bridge`: `arc` (bridge top across, IF x/z), `notches`, heights, thicknesses; `levels`: the bow-plane tilt table above.
 * `body` (IF): bouts (y and width), `top_plate_at_bridge`, cello `endpin`, `end_button`, `chest_contact` (the back of the
   upper bout); violin / viola `end_button`, `chinrest` (the chin cup), `collarbone_contact` (the back near the end button).
+* v2 (round 2, `version: 2`): cello `body.endpin_part` {static_mesh, pivot "tip", button, axis, length_default 0.3266,
+  length_range, rod_length, rod_diameter, point_length, collar_length, unreal {u_button, u_axis}}; `build.mesh_fix.body_warp`
+  (violin) and `neck_deepen` (viola); `build.design.parts` (bridge style, tailpiece, saddle, tail gut, tuner sizes);
+  `tail.tuners` (cello all four, violin E, viola A): those strings' `path` ends at `tailpiece` (no dive point). Strings,
+  stops, board, bridge, levels and positions_reference are unchanged from v1 (checked: identical numbers); the violin's
+  `neck.sections` / `back_profile` / `heel_y` (+2.1 mm) and the viola's neck sections changed.
 * `positions_reference[name][n]`: `stopPoint(spec, i, n).p` for every semitone n on the board (string axis at the board
   contact, pressed).
 * Bow: `hair_line` (straight, BF), `hair_thickness`, `stick` `[x, z, radius]` every 5 mm, `frog` (`ferrule`, `back`,
@@ -795,13 +900,16 @@ every semitone on every string, strings clear the board, bow levels clear their 
 
 ### Open problems
 
-* Cosmetic: the plate right under the violin / viola bridge feet still shows the old Meshy topology (long triangles) in
-  raking light; the violin / viola tailpieces keep the Meshy string ends in their holes (teal silk stubs); the cello fine
-  tuners are simple bevelled boxes; the neck flares into the Meshy pegbox right behind the nut (its pegbox is wide).
-* The violin's neck stop is ~6 mm long (see above). The viola neck is thin (18-20 mm board to back; 20-22 is usual).
-* The bridge silhouettes are generic (feet, waist, heart, kidneys), the same drawing for all three, scaled.
-* Strings have no vibration yet (the rings and slots are there); the bow hair does not deflect under force (the motion layer
-  owns the contact).
+* The violin / viola **chinrests** and their brackets are still the Meshy ones (coarse barrels; the Guarneri ridge over the
+  tailpiece's end is kept and intersects the new tailpiece there). A procedural side chinrest is the next part to build.
+* The violin's lower body stays ~12 mm long (bottom edge to bridge 172 mm against ~161; see "Corrections").
+* Purfling, f-hole edges, corner blocks and the general varnish are the Meshy texture (the body material adds rosin dust under
+  the strings and worn varnish where the hands / chin touch, masks in the mesh frame: M_MI_Body); a plan SDF of the outline
+  would allow drawn purfling and edge wear.
+* Peg heads and the scroll are Meshy (the shafts and the pegbox inside are ours).
+* The pressed string is drawn by the shader (triangle offset); the static mesh is the open string. The fine tuners' levers are
+  boxy at macro distance.
+* Bows: the hair's turn up into the head mortise shows as a short step from a low front angle; the head plate is plain bone.
 
 ## Motion (`src/musician/motion/*.js`, `tools/musician/bake.mjs`)
 
