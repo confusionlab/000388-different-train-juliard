@@ -438,6 +438,62 @@ the seated pose (no strand simulation); an orange ring with a gold rim shows on 
 accessories (acc1 and round 3, not round 1b), probably the necklace where it comes through the neckline; the cellist's garment caches are
 still the old-arm sims (her sheer sleeve tears on the body-E arms).
 
+### Characters round 4 (11 Dec): fringe groom, hair simulation, the orange ring, cellist throat, instrument push-out
+
+Log: `T:\unreal\musician\characters\PROGRESS.md` (round 4), helper log `characters\hair_r4.md`. Sheets `compare\<p>_sheet_r4*.jpg`
+(source / round 3 / round 4), `compare\cellist_throat_r4.jpg`, `compare\viola_right_ring_r4.jpg`.
+
+**violin_left custom groom** (`hair_fringe.py`, straight-hair generator next to the curly `hair_quiff.py`; `hair_params.STYLES['violin_left']`):
+a curtain fringe from a part 1 cm left of centre, tips 2-2.5 cm above the brows in the middle and at the brow line at the temples, temples
+and sideburns covered down to mid-ear, back full to the nape; 101.5k strands x 18 points, groups top/sides/back, fringe, strays; grown inside the
+source model's hair shell. Same pipeline as violin_right's (`bl_hair_dump` with the ICP fix -> generator -> `bl_hair_render --source` -> `hair_export`
+-> `ue_dress_stock.py MH_REIMPORT=1`). Judge it in Unreal: the first version looked right in Blender but showed a bald band in front of the ears
+(the QA head carried the source's painted hair; `HAIR_QA_PLAINSKIN=1` in `bl_hair_scene.py` now renders a plain skin). Colour: melanin 0.70
+rendered chestnut -> 0.78, redness 0, Desat 0.3.
+
+**viola_right long hair: strand simulation** (`ue_dress_stock.py`, look json `"hair_sim"`): Niagara strands on the long-hair group only (group 1 of
+Hair_L_StraightBangs; group 0 is the bangs - simulating it dropped them into the glasses), generated guides (density 0.1), gravity preloading
+0.3 (0.85 keeps the groomed shape in the head frame: the tilted head kept the wing behind the shoulder), collisions with the body physics asset.
+The hair now hangs onto the shoulders and back in the carriage (`renders\r4_hairsim2_clip`). Render warm-up 64-120 frames (`MH_WARMUP`).
+
+**The orange ring on viola_right's bodice** was neither the necklace nor the dress button: path-traced A/B stills show it gone in the current
+DT_Main with the necklace shown or hidden. It was a stray part of the OLD procplay viola model (its instrument slots stayed visible under the
+MetaHuman); [integration]'s props stage hides the old players. In the main project, which still uses those models for the instruments, it can
+show until the main project gets the engine props. Tools from the search: `ue_probe_acc.py` (accessory / bone / camera positions with the sequence
+scrubbed; note: in the editor the Face component's sockets stay in the reference pose), `ue_actor_vis.py` (hide / show actors for A/B renders).
+The dress button is matte now (`mh_cloth.py` takes a per-player `"button"` block from the cloth look).
+
+**Cellist throat patch**: the composed head albedo had a fallback region at the bottom of the head UV, lighter than the projected neck, with a dark
+edge. `skin_seam_fix.py --player cellist` re-grades its low band to the neck colour around it, drops the middle band inside, damps the old mask
+edge and fades out towards the rows that meet the body map; then `ue_skin_apply.py`.
+
+**Face shape: the landmark route is exhausted.** Round-4 landmark changes (`face_tweak.py --move "ids=out,fwd,up"`, generic symmetric moves;
+viola_right slimmer jowls / chin / jaw line, lifted mouth corners; violin_right fuller cheeks) moved the heads by p99 1.0 mm / max 1.5-2.3 mm for
+3-6 mm asked. Direct vertex edits past the identity model were tried on a duplicate character: `face_evaluation_settings` (GlobalDelta,
+HighFrequencyDelta) is read-only from Python, and `fit_state_to_target_vertices` (high-frequency delta on, no alignment; `ue_face_fitverts.py` +
+`face_sculpt.py`, landmark-anchored Gaussian sculpt) returns False without a message for the 33,845 render vertices of the exported head -
+it most likely wants the head in the DNA vertex order (and eye / teeth arrays). Next lead: export the face DNA, move its neutral vertices with
+DNACalib and `import_from_face_dna`.
+
+**Identity push** (accents, `skin_young.py --tone-resid 0.5-0.7`, violin_right source brows `--brows 1.0 --brow-l 62`, violin_left hazel iris and
+1.8 mm narrower nostrils). A stronger regional source tone (0.7) made violin_left red and lined: keep 0.35 for him.
+
+**Instrument push-out in `bl_cloth_fix.py`** (for [integration]'s garment re-sims on the engine bake): cloth vertices inside the keyed
+`<player>_instrument` leave it towards the body (ray to the nearest skin point, nearest-face push as fallback; the never-worse revert judges skin
+and instrument together). Cellist skirt into the cello: vertices > 2 mm 133 -> 11 per frame (where the cello presses the skirt onto the knee
+there is no room), bodice 6.2 -> 2.8 mm. Simulated garments only; skinned collars / lapels are not covered.
+
+**Results** (SFace of path-traced studio portraits vs the source renders, y 0/30/60/90, threshold 0.363), round 3 -> round 4:
+violin_right 0.30/0.41/0.35/0.45 -> 0.33/0.45/0.38/0.48; viola_right 0.43/0.47/0.40/0.63 -> 0.42/0.47/0.42/0.61; violin_left
+0.43/0.38/0.34/0.50 -> 0.39/0.39/0.36/0.42 (vl11, new fringe; the stock groom's open forehead scored higher in profile).
+
+**Coexistence with [integration]**: `ue_mh_scene.py` re-creates SEQ_MH_<p>; after a character rebuild re-run [integration]'s
+`tools/musician/perf/ue_perf_scene.py` props + check for that player. The main-project port excludes the anims
+(`port_main.py --exclude "/Game/MH/*/anim/*"`): the MH project's A_<p>_body are the engine bake, the main project keeps procplay.
+Re-port done 11 Dec 02:50 (8/8 scene + garment steps OK, `compare\main_port_r4.jpg`). Open there: viola_right's simulated hair renders as a
+horizontal smear in the main project's path-traced still (dt.ps1 render has no simulation warm-up like `mh_render`'s 64-120 frames: add
+warm-up there or switch the simulation off in the main project); the cellist's sheer sleeve is still the old-arm cache.
+
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
 One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
