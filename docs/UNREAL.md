@@ -299,3 +299,32 @@ include scene or sequences (or `-Stages metahuman` alone), when the project has 
 shoes and hat ride `CoachRig`; `SEQ_MH_cellist` is a subsequence of every `SEQ_<Look>_<Camera>` (Window and `_PT` included). Renders and the
 skin metric there: `mh.ps1 ue_mh_queue.py -Cmd -Project main ...` + `mh_render.ps1 -Project main ...`. Whole chain with verification:
 `T:\unreal\metahuman\tmp\chain_main_mh.sh` (refuses to start while the main project is open in an editor; claims the build slot).
+
+### The other three players (violin_right, violin_left, viola_right; 10 Dec, round 1)
+
+Same project, same scripts; every script takes the player from `MH_PLAYER` (the cellist stays the default and her files keep their paths).
+Identity source: the textured character models themselves (`T:/dt-work/chars/<p>/character[_v2].glb`, made from the character sheets), no
+new reference images. Log, numbers and resume commands: `T:\unreal\musician\characters\PROGRESS.md`.
+
+| step | command (all with `-Set "MH_PLAYER=<p>;..."`) | notes |
+|---|---|---|
+| body | `body/<p>_body.json` -> `mh.ps1 ue_body.py -NoLock`, `bl_measure_mh.py -- <p>` | targets = the procplay source joints x 0.95 (`bl_inspect_source.py`); two passes reach head height within 0.4 cm, arm segments within 2 cm, thigh + shin within 0.5 cm |
+| head target | `head_fit.py prep --player <p> --mesh <glb> --tag <p>_a --crop face --zmin 0.86 --portrait-eyes [--drop-proud 6]` | face crop (hair excluded), portrait camera on the eyes of the full-body mesh; `--drop-proud` drops fringe / glasses-frame vertices fused into the mesh |
+| face | `mh.ps1 ue_face_conform.py -NoLock -Set "...;MH_VARIANT=B;MH_TARGET=<tag>"` | Mesh to MetaHuman, head only (~70 s) |
+| likeness | `bl_compare_views.py ... --ref-out <dir>/ref`, `likeness.py batch` | `--ref-out` renders the textured source model with the same camera / light as the reference set |
+| character | `look/<p>_look.json` -> `ue_character.py -Set "...;MH_FROM=MHC_<p>_B"`, `ue_dress_stock.py`, `ue_export_body.py`, `ue_export_face.py` | Epic preset for the texture variant, tone by eye (Meshy textures carry baked light), MetaHuman Core strand grooms (hair, brows, lashes, peach fuzz, stubble); `ue_dress_stock.py` colours them (child instances: melanin, redness, ombre), turns ray-tracing strands on and simulation off, and makes `BP_MHC_<p>_Clothed` for the carriage |
+| texture variant | `ue_skin_sweep.py -Set "...;MH_SWEEP=index;MH_U=..;MH_V=..;MH_INDICES=0,2,.."` | synthesized face albedo per variant -> `look/sweep_<p>/` (the variant sets the apparent age) |
+| animation | `bl_retarget.py -- <p> --action <p>_procplay --qa`, `face_anim.py --player <p>`, `ue_anim.py -Cmd` | fingertip error 0 mm (IK to the source pads), no reach shortfall |
+| garments | `look/<p>_suit.json`, `bl_bench_extract.py`, `cloth_sim_all.ps1 -Player <p>`, `bl_cloth_fix.py`, `bl_cloth_export.py --abc` | `bl_suit_build.py`: suits (jacket + lapels / collar, set-in sleeves, trousers with a crotch seam, shirt front / collar / cuffs, tie, socks, oxfords) or `style: dress` (bodice with wrap-V and collar, 3/4 sleeves, flared skirt, heels); every height from the rig's joints; build 25-35 s, four sims 8-15 min in parallel on the CPU |
+| clothed body | `bl_body_mask.py` (suits: retarget blend; dress: garments blend), `ue_body_clothed.py -Set "...;MH_BODY_BPS=BP_MHC_<p>_Clothed;MH_BODY_PP=1"` | suits hide everything but the hands (no skin can show through); the dress hides what its garments cover (rest-pose rays, eroded) and gives the legs sheer tights |
+| scene | `ue_mh_scene.py -Set "...;MH_HAT=0;MH_SKIN=clothed;DT_SRC=T:/unreal/metahuman/src"`, `ue_cloth.py` | each MetaHuman rides `CoachRig` at its seat; `SEQ_MH_<p>` is one more sub track of every `SEQ_<Look>_<Camera>` (`ue_seq_subs.py` lists them) |
+
+`mh.ps1 -NoLock` runs a GPU editor step without the shared `gpu.lock` (short asset work while a long render holds the lock); renders always
+take the lock. After any `ue_character.py` rebuild: `ue_dress_stock.py` -> `ue_body_clothed.py` -> `ue_mh_scene.py` -> `ue_cloth.py -Set
+MH_CLOTH_STEPS=scene` (the build regenerates the blueprint and the baked textures).
+
+Garment sim lessons (in the defaults now): sleeves pinned upper 0.35 / forearm 0.5 / hem rings 1.0 (weaker pins let the sleeve slide over
+the bent elbow and stay bunched, as the cellist's did); the sleeve head takes the jacket's armhole weights (no seam gap when the arm
+rises); trousers with skin friction 0.8 and tension 18, no instrument collider (with friction 3 the fabric could not slide up the shin
+while the knee bent in the rest -> seated transition and the knee tore through); the dress bodice region starts 9 cm below its hem cut
+(the open edge contracts during the bridging smoothing).

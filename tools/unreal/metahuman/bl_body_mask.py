@@ -7,7 +7,8 @@ garments; hiding what the garments cover is the robust fix (ue_body_clothed.py),
     [MH_PLAYER=<p>] blender -b T:/unreal/metahuman/anim/<p>_retarget.blend -P bl_body_mask.py [-- --res 2048]
 -> <cloth dir>/tex/body_cloth_mask.png (suits: hide all but the hands) (+ qa/body_mask_preview.png)
 """
-import bpy, sys, os
+import bpy, sys, os, json
+from mathutils import Vector
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bl_cloth_lib import *
@@ -16,7 +17,10 @@ A = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 RES = int(A[A.index("--res") + 1]) if "--res" in A else 2048
 P = dict(skirt_hem=0.425, hem_margin=0.07, waist=0.93, arm_hide=0.35, tights_top=0.93, tights_feather=0.03)
 body = bpy.data.objects[BODY_NAME]; arm = bpy.data.objects[ARM_NAME]
-SUIT = PLAYER != "cellist"                  # suits (bl_suit_build.py): everything but the hands is covered (jacket sleeves + shirt cuffs to the wrist)
+_gj = os.path.join(WORK, "work", "garments.json")
+STYLE = json.load(open(_gj)).get("params", {}).get("style", "suit") if (PLAYER != "cellist" and os.path.exists(_gj)) else None
+SUIT = STYLE == "suit"                      # suits (bl_suit_build.py): everything but the hands is covered (jacket sleeves + shirt cuffs to the wrist)
+DRESS = STYLE == "dress"                    # dress: hide what the garments cover (run on garments.blend: rest pose at frame 0), tights on the legs
 V = world_verts(body); me = body.data
 names = [g.name for g in body.vertex_groups]
 def desc(n):
@@ -42,6 +46,24 @@ if SUIT:
 hid_feet = os.path.join(WORK, "work", "shoes_hidden_body_vids.npy")
 if os.path.exists(hid_feet):
     ids = np.load(hid_feet); hide[ids[ids < len(V)]] = 1.0
+if DRESS:
+    from mathutils.bvhtree import BVHTree
+    bpy.context.scene.frame_set(0)
+    GV, GF = [], []
+    for nm in ("g_bodice", "g_dskirt", "g_jsleeve_l", "g_jsleeve_r", "g_lapels", "g_shoes"):
+        o = bpy.data.objects.get(nm)
+        if o is None: continue
+        Vg = world_verts(o, True); Tg = tris_of(o.data); GF += (Tg + sum(len(x) for x in GV)).tolist(); GV.append(Vg)
+    tree = BVHTree.FromPolygons([Vector(p) for p in np.concatenate(GV)], GF, all_triangles=True)
+    Vp = world_verts(body, True)
+    me.calc_normals_split() if hasattr(me, "calc_normals_split") else None
+    Nb = np.array([v.normal[:] for v in me.vertices])
+    cov = np.array([tree.ray_cast(Vector(Vp[i] + Nb[i] * 0.001), Vector(Nb[i]), 0.06)[0] is not None for i in range(len(Vp))], float)
+    es = [[e.vertices[0], e.vertices[1]] for e in me.edges]
+    tab, deg = neighbours(None, len(Vp), edges=es)
+    covs = smooth_field(cov[:, None], tab, deg, 12, 0.5)[:, 0]          # erode: hide only well inside the covered area
+    hide = ((cov > 0.5) & (covs > 0.85)).astype(float)
+    P["tights_top"] = 1.0                   # sheer tights from the waist down (the skirt hides most of them)
 legs = (warm < 0.2) & (z < P["tights_top"]) & (not SUIT)
 tights = legs * smoothstep(P["tights_top"], P["tights_top"] - P["tights_feather"], z)
 # rasterise per triangle in UV space (corner UVs -> seams handled), values interpolated

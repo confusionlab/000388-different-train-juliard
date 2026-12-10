@@ -32,9 +32,11 @@ SETTINGS = {
 }
 SETTINGS["g_sleeve_r"] = SETTINGS["g_sleeve_l"]
 # suits (bl_suit_build.py): worsted wool, ~1 cm resolution; the jacket carries a lining and canvas (heavier, stiffer)
-SETTINGS["g_trousers"] = dict(quality=8, mass=0.30, air_damping=1.0, tension_stiffness=30, compression_stiffness=30, shear_stiffness=15,
+# trousers: low skin friction + softer tension (violin_left: with friction 3 / tension 30 the fabric could not slide up the shin in the
+# rest -> seated transition and the bent knee tore through it); no instrument collider (violins rest on the lap)
+SETTINGS["g_trousers"] = dict(quality=12, mass=0.30, air_damping=1.0, tension_stiffness=18, compression_stiffness=18, shear_stiffness=15,
                               bending_stiffness=4.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
-                              pin_stiffness=1.0, colliders=["c_skin", "c_cello"], dist=0.004, self=False)
+                              pin_stiffness=1.0, colliders=["c_skin"], dist=0.004, self=False, friction=0.8)
 SETTINGS["g_jacket"] = dict(quality=8, mass=0.40, air_damping=1.0, tension_stiffness=35, compression_stiffness=35, shear_stiffness=20,
                             bending_stiffness=8.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
                             pin_stiffness=1.0, colliders=["c_skin", "c_cello", "c_trousers", "c_shirt"], dist=0.004, self=False)
@@ -42,6 +44,10 @@ SETTINGS["g_jsleeve_l"] = dict(quality=8, mass=0.30, air_damping=1.0, tension_st
                                bending_stiffness=5.0, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
                                pin_stiffness=1.0, colliders=["c_skin", "c_cello", "c_jacket"], dist=0.0035, self=False)
 SETTINGS["g_jsleeve_r"] = SETTINGS["g_jsleeve_l"]
+# dress (bl_suit_build.py style "dress"): crepe / jersey skirt; the bodice uses the cellist's bodice settings (g_bodice)
+SETTINGS["g_dskirt"] = dict(quality=10, mass=0.25, air_damping=1.0, tension_stiffness=15, compression_stiffness=15, shear_stiffness=5,
+                            bending_stiffness=1.2, tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=0.5,
+                            pin_stiffness=1.0, colliders=["c_skin"], dist=0.004, self=False)
 cfg = dict(SETTINGS[NAME])
 for kv in A:
     if kv.startswith("--set="):                     # --set=key:value,key:value  (quick tuning)
@@ -52,6 +58,7 @@ for kv in A:
     if kv.startswith("--drop-coll="):               # r3: e.g. --drop-coll=c_cello for the string-arm sleeve: the solved left hand / forearm
         drop = kv.split("=", 1)[1].split(",")       # reach into the cello's upper bout, the cello then scraped the tulle up the arm
         cfg["colliders"] = [c for c in cfg["colliders"] if c not in drop]
+cfg["colliders"] = [c for c in cfg["colliders"] if c == "c_cello" or c in bpy.data.objects]     # e.g. no c_skirt in a dress scene
 print("SIM colliders", cfg["colliders"], flush=True)
 sc = bpy.context.scene
 sc.render.fps = FPS; sc.frame_start = 0; sc.frame_end = END
@@ -73,7 +80,7 @@ for nm in cfg["colliders"]:
     cs = o.collision
     cs.thickness_outer = 0.0015 if nm != "c_cello" else 0.002
     cs.thickness_inner = 0.01
-    cs.cloth_friction = 3.0 if nm in ("c_skin", "c_skirt", "c_bodice", "c_trousers", "c_jacket", "c_shirt") else 1.0
+    cs.cloth_friction = cfg.get("friction", 3.0) if nm in ("c_skin", "c_skirt", "c_bodice", "c_trousers", "c_jacket", "c_shirt") else 1.0   # --set=friction:x
     cs.damping = 0.2
     cs.use_culling = True
 # the cello collides only once the body is seated (it overlaps the standing rest pose)

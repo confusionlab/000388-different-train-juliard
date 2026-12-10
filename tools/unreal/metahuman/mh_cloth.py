@@ -25,7 +25,7 @@ if PV != "cellist" and os.path.exists(_gj):        # suits: jacket, jsleeves, sh
 SLOT_MI = {"M_blouse_crepe": "MI_cloth_crepe", "M_blouse_placket": "MI_cloth_crepe_placket", "M_tulle_dots": "MI_cloth_tulle",
            "M_skirt_suiting": "MI_cloth_suiting", "M_skirt_band": "MI_cloth_suiting_band", "M_tights": "MI_cloth_tights",
            "M_button": "MI_cloth_button",
-           "M_suit_wool": "MI_cloth_suiting", "M_trouser_band": "MI_cloth_suiting_band", "M_shirt": "MI_cloth_shirt", "M_tie": "MI_cloth_tie", "M_sock": "MI_cloth_shirt",
+           "M_suit_wool": "MI_cloth_suiting", "M_trouser_band": "MI_cloth_suiting_band", "M_shirt": "MI_cloth_shirt", "M_tie": "MI_cloth_tie", "M_sock": "MI_cloth_sock",
            "M_shoe_leather": "MI_cloth_leather"}
 
 
@@ -291,6 +291,7 @@ def build_materials(look):
     EAL.save_asset(j.get_path_name())
     if "tulle" in L: out["MI_cloth_tulle"] = mi("MI_cloth_tulle", M_sheer, L["tulle"]["s"], L["tulle"]["v"])
     if "tights" in L: out["MI_cloth_tights"] = mi("MI_cloth_tights", M_tights, L["tights"]["s"], L["tights"]["v"])
+    out["MI_cloth_sock"] = mi("MI_cloth_sock", M_fab, L["crepe"]["s"], L["crepe"]["v"])     # socks: black (the crepe recipe), whatever the shirt
     for key in ("shirt", "tie"):                   # suits: shirt / tie fabrics (crepe recipe, own colour), default = the crepe
         src = L.get(key, L["crepe"])
         out["MI_cloth_" + key] = mi("MI_cloth_" + key, M_fab, src["s"], src["v"])

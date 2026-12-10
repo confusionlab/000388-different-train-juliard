@@ -48,6 +48,8 @@ P = dict(
     cuff_len=0.050, cuff_past=0.010, cuff_ease=0.0055,
     shoe_off=0.007, shoe_sole=0.012, shoe_top_above_ankle=0.012,
     tie=False,
+    style="suit",                   # "suit" | "dress" (viola_right: fitted bodice with wrap-V + collar, 3/4 sleeves, flared skirt, heels)
+    d_waist_above_pelvis=0.19, d_hem_below_knee=0.10, d_flare=0.42, d_ease_hip=0.022, d_cols_half=48, heel=0.055, d_v_bottom_above_waist=0.11,
 )
 P.update(SPEC.get("params", {}))
 REPORT = {"player": PLAYER, "params": P}
@@ -91,9 +93,10 @@ def corner_uv_from(ob, uvv):
     set_corner_uv(ob, uvv[lv])
 
 
-# ================================================================== 1. trousers
-log("trousers")
-z_top = pel[2] + P["tr_rise"]
+DRESS = P["style"] == "dress"
+# ================================================================== 1. trousers (suit) / skirt (dress)
+log("trousers" if not DRESS else "skirt")
+z_top = pel[2] + (P["tr_rise"] if not DRESS else P["d_waist_above_pelvis"])
 K = 720
 TH = -np.pi / 2 + 2 * np.pi * np.arange(K) / K                     # 0 = front (-y), increasing towards +x (the left side)
 hip_pts = slice_pts(VS, FS, pel[2] - 0.03, NOARM_T)
@@ -106,7 +109,7 @@ g = smoothstep(z_top, pel[2] - 0.02, zs_up)
 R = R + (P["tr_ease_band"] + (P["tr_ease_hip"] - P["tr_ease_band"]) * g)[:, None]
 for _ in range(3):
     R = smooth_ring(R, 1); Rv = R.copy(); Rv[1:-1] = 0.25 * R[:-2] + 0.5 * R[1:-1] + 0.25 * R[2:]; R = Rv
-M = P["tr_cols_half"]; Ki = P["tr_cols_inner"]
+M = P["tr_cols_half"] if not DRESS else P["d_cols_half"]; Ki = P["tr_cols_inner"]
 
 
 def ring_cols(Q, n_half):
@@ -124,120 +127,155 @@ for i, z in enumerate(zs_up):
 up_rows = np.array(up_rows)                                         # (nu, 2M, 3)
 
 
-def chain_point(side, z):
-    """point on thigh -> calf -> foot at height z"""
-    pts = np.array([J("thigh_" + side), J("calf_" + side), J("foot_" + side)])
-    if z >= pts[0][2]: return pts[0]
-    for a, b in ((0, 1), (1, 2)):
-        if pts[b][2] <= z <= pts[a][2]:
-            t = (pts[a][2] - z) / (pts[a][2] - pts[b][2]); return pts[a] + t * (pts[b] - pts[a])
-    return pts[2]
-
-
-zs_leg = np.arange(z_crotch - P["dz"], P["tr_hem_z"] - 1e-6, -P["dz"])
-if zs_leg[-1] - P["tr_hem_z"] > 0.003: zs_leg = np.r_[zs_leg, P["tr_hem_z"]]
-knee_z = J("calf_l")[2]
-NL = M + Ki                                                        # columns per leg ring
-
-
-def leg_ring(side, z, Rk):
-    """outer arc (M+1 points: front centre .. back centre via the outside) + inner arc (Ki-1 points), arc-length spaced"""
-    c = chain_point(side, z)[:2]
-    wl = S.WLEG_L if side == "l" else S.WLEG_R
-    tm = NOARM_T & (wl[FS] > 0.5).all(1)
-    pts = slice_pts(VS, FS, z, tm)
-    if len(pts) < 8:
-        r = np.full(K, 0.06)
-    else:
-        r = polar(hull2d(pts), c, TH)
-        r = np.where(np.isnan(r), np.nanmedian(r), r)
-    return c, r
-
-
-legs = {}
-for side, sgn in (("l", 1), ("r", -1)):
-    Rl = []; C = []
-    for z in zs_leg:
-        c, r = leg_ring(side, z, None); Rl.append(r); C.append(c)
-    Rl = np.array(Rl); C = np.array(C)
-    e = np.where(zs_leg > knee_z, P["tr_ease_thigh"] + (P["tr_ease_knee"] - P["tr_ease_thigh"]) * smoothstep(z_crotch, knee_z, zs_leg), P["tr_ease_knee"])
-    Rl = Rl + e[:, None]
-    ik = int(np.argmin(np.abs(zs_leg - knee_z)))
-    r_knee = float(Rl[ik].mean()); r_hem = P["tr_hem_circ"] / (2 * np.pi)
-    for i in range(ik, len(zs_leg)):                              # straight leg below the knee (tapering to the hem circumference)
-        t = (zs_leg[ik] - zs_leg[i]) / max(zs_leg[ik] - zs_leg[-1], 1e-6)
-        Rl[i] = np.maximum(Rl[i] - P["tr_ease_knee"] + 0.010, r_knee + (r_hem - r_knee) * t)
+if DRESS:
+    # flared skirt: the hip tube continues below the crotch to the hem (hull of the hips+legs slices + ease, then A-line flare)
+    knee_z = J("calf_l")[2]
+    z_hem = knee_z - P["d_hem_below_knee"]
+    ALLLEG = NOARM_T
+    zs_sk = np.arange(z_crotch - P["dz"], z_hem - 1e-6, -P["dz"])
+    Rk = []
+    for z in zs_sk:
+        pts = slice_pts(VS, FS, z, ALLLEG)
+        r = polar(hull2d(pts), c0, TH) if len(pts) > 8 else np.full(K, np.nan)
+        Rk.append(r)
+    Rk = np.array(Rk); Rk = np.where(np.isnan(Rk), np.nanmedian(R[-1]), Rk)
+    Rall = np.vstack([R, Rk + P["d_ease_hip"]])
+    zall = np.r_[zs_up, zs_sk]
+    ih = int(np.argmax([np.nanmean(r) if z < pel[2] else 0 for r, z in zip(Rall, zall)]))
+    for i_ in range(ih + 1, len(zall)):                         # A-line: below the hips the radius grows with the flare
+        Rall[i_] = np.maximum(Rall[i_], Rall[ih] + P["d_flare"] * (zall[ih] - zall[i_]))
     for _ in range(4):
-        Rl = smooth_ring(Rl, 1); Rv = Rl.copy(); Rv[1:-1] = 0.25 * Rl[:-2] + 0.5 * Rl[1:-1] + 0.25 * Rl[2:]; Rl = Rv
-    # centre line below the knee: straight down from the knee ring centre (trousers hang, they do not follow the calf)
-    for i in range(ik, len(zs_leg)):
-        t = (zs_leg[ik] - zs_leg[i]) / max(zs_leg[ik] - zs_leg[-1], 1e-6)
-        C[i] = C[ik] * (1 - 0.5 * t) + chain_point(side, zs_leg[i])[:2] * 0.5 * t
-    rows = []; us = []
-    for i, z in enumerate(zs_leg):
-        Q = C[i] + np.stack([np.cos(TH), np.sin(TH)], 1) * Rl[i][:, None]
-        Qc = np.vstack([Q, Q[:1]]); seg = np.linalg.norm(np.diff(Qc, axis=0), axis=1); cum = np.r_[0, np.cumsum(seg)]
-        front, back, tot = cum[0], cum[K // 2], cum[-1]
-        if sgn > 0:      # left: front -> +x outside -> back (index 0..K/2), then inner back -> -x -> front (K/2..K)
-            t_out = np.linspace(front, back, M + 1); t_in = np.linspace(back, tot, Ki + 1)[1:-1]
-        else:            # right: back -> -x outside -> front (K/2..K), then inner front -> +x -> back (0..K/2)
-            t_out = np.linspace(back, tot, M + 1); t_in = np.linspace(front, back, Ki + 1)[1:-1]
-        tl = np.r_[t_out, t_in]
-        rows.append(np.c_[np.interp(tl, cum, Qc[:, 0]), np.interp(tl, cum, Qc[:, 1]), np.full(NL, z)])
-        us.append(tl)
-    legs[side] = dict(rows=np.array(rows), C=C, R=Rl)
+        Rall = smooth_ring(Rall, 1); Rv = Rall.copy(); Rv[1:-1] = 0.25 * Rall[:-2] + 0.5 * Rall[1:-1] + 0.25 * Rall[2:]; Rall = Rv
+    rows = []
+    for i_, z in enumerate(zall):
+        xy, tl, tot = ring_cols(c0 + np.stack([np.cos(TH), np.sin(TH)], 1) * Rall[i_][:, None], M)
+        rows.append(np.c_[xy, np.full(2 * M, z)])
+    rows = np.array(rows); nrr = len(zall)
+    V = rows.reshape(-1, 3)
+    F = [[i_ * 2 * M + j_, i_ * 2 * M + (j_ + 1) % (2 * M), (i_ + 1) * 2 * M + (j_ + 1) % (2 * M), (i_ + 1) * 2 * M + j_] for i_ in range(nrr - 1) for j_ in range(2 * M)]
+    FM = [1 if zall[i_ + 1] >= z_top - P["tr_band"] - 1e-6 else 0 for i_ in range(nrr - 1) for j_ in range(2 * M)]
+    V = S.push_out(V, 0.004, iters=2)
+    trousers = make_mesh_object("g_dskirt", V, F, coll)
+    trousers.data.polygons.foreach_set("material_index", FM)
+    orient_outward(trousers); unwrap_metres(trousers)
+    REPORT["skirt"] = dict(verts=len(V), rows=int(nrr), cols=2 * M, top_z=float(z_top), hem_z=float(zall[-1]), hip_row=int(ih))
+    log("skirt verts", len(V))
+else:
+    def chain_point(side, z):
+        """point on thigh -> calf -> foot at height z"""
+        pts = np.array([J("thigh_" + side), J("calf_" + side), J("foot_" + side)])
+        if z >= pts[0][2]: return pts[0]
+        for a, b in ((0, 1), (1, 2)):
+            if pts[b][2] <= z <= pts[a][2]:
+                t = (pts[a][2] - z) / (pts[a][2] - pts[b][2]); return pts[a] + t * (pts[b] - pts[a])
+        return pts[2]
 
-# vertices: upper rows (2M each), crotch seam (Ki-1, shared), then leg rows (NL each, left then right)
-V = list(up_rows.reshape(-1, 3)); nu = len(zs_up)
-vid_up = lambda i, j: i * 2 * M + (j % (2 * M))
-front_c = up_rows[-1][0]; back_c = up_rows[-1][M]
-seam = []
-for k in range(1, Ki):                                             # back -> front under the crotch, a little sag, out of the skin
-    t = k / Ki
-    p = back_c + (front_c - back_c) * t
-    p = p - np.array([0, 0, 0.010 * math.sin(math.pi * t)])
-    seam.append(p)
-seam = S.push_out(np.array(seam), 0.006, iters=3)
-seam_ids = list(range(len(V), len(V) + len(seam))); V += list(seam)
-leg_ids = {}
-for side in ("l", "r"):
-    base = len(V); V += list(legs[side]["rows"].reshape(-1, 3)); leg_ids[side] = base
-F = []; FM = []
-for i in range(nu - 1):
-    for j in range(2 * M):
-        F.append([vid_up(i, j), vid_up(i, j + 1), vid_up(i + 1, j + 1), vid_up(i + 1, j)])
-        FM.append(1 if zs_up[i + 1] >= z_top - P["tr_band"] - 1e-6 else 0)
-for side, sgn in (("l", 1), ("r", -1)):
-    b0 = leg_ids[side]
-    lid = lambda i, k: b0 + i * NL + (k % NL)
-    # junction ring (index -1): outer = last upper row (left: cols 0..M, right: cols M..2M), inner = the seam (left: back->front, right: front->back)
-    if sgn > 0:
-        jr = [vid_up(nu - 1, j) for j in range(0, M + 1)] + seam_ids
-    else:
-        jr = [vid_up(nu - 1, j) for j in range(M, 2 * M + 1)] + seam_ids[::-1]
-    for k in range(NL):
-        F.append([jr[k], jr[(k + 1) % NL], lid(0, k + 1), lid(0, k)]); FM.append(0)
-    for i in range(len(zs_leg) - 1):
+
+    zs_leg = np.arange(z_crotch - P["dz"], P["tr_hem_z"] - 1e-6, -P["dz"])
+    if zs_leg[-1] - P["tr_hem_z"] > 0.003: zs_leg = np.r_[zs_leg, P["tr_hem_z"]]
+    knee_z = J("calf_l")[2]
+    NL = M + Ki                                                        # columns per leg ring
+
+
+    def leg_ring(side, z, Rk):
+        """outer arc (M+1 points: front centre .. back centre via the outside) + inner arc (Ki-1 points), arc-length spaced"""
+        c = chain_point(side, z)[:2]
+        wl = S.WLEG_L if side == "l" else S.WLEG_R
+        tm = NOARM_T & (wl[FS] > 0.5).all(1)
+        pts = slice_pts(VS, FS, z, tm)
+        if len(pts) < 8:
+            r = np.full(K, 0.06)
+        else:
+            r = polar(hull2d(pts), c, TH)
+            r = np.where(np.isnan(r), np.nanmedian(r), r)
+        return c, r
+
+
+    legs = {}
+    for side, sgn in (("l", 1), ("r", -1)):
+        Rl = []; C = []
+        for z in zs_leg:
+            c, r = leg_ring(side, z, None); Rl.append(r); C.append(c)
+        Rl = np.array(Rl); C = np.array(C)
+        e = np.where(zs_leg > knee_z, P["tr_ease_thigh"] + (P["tr_ease_knee"] - P["tr_ease_thigh"]) * smoothstep(z_crotch, knee_z, zs_leg), P["tr_ease_knee"])
+        Rl = Rl + e[:, None]
+        ik = int(np.argmin(np.abs(zs_leg - knee_z)))
+        r_knee = float(Rl[ik].mean()); r_hem = P["tr_hem_circ"] / (2 * np.pi)
+        for i in range(ik, len(zs_leg)):                              # straight leg below the knee (tapering to the hem circumference)
+            t = (zs_leg[ik] - zs_leg[i]) / max(zs_leg[ik] - zs_leg[-1], 1e-6)
+            Rl[i] = np.maximum(Rl[i] - P["tr_ease_knee"] + 0.010, r_knee + (r_hem - r_knee) * t)
+        for _ in range(4):
+            Rl = smooth_ring(Rl, 1); Rv = Rl.copy(); Rv[1:-1] = 0.25 * Rl[:-2] + 0.5 * Rl[1:-1] + 0.25 * Rl[2:]; Rl = Rv
+        # centre line below the knee: straight down from the knee ring centre (trousers hang, they do not follow the calf)
+        for i in range(ik, len(zs_leg)):
+            t = (zs_leg[ik] - zs_leg[i]) / max(zs_leg[ik] - zs_leg[-1], 1e-6)
+            C[i] = C[ik] * (1 - 0.5 * t) + chain_point(side, zs_leg[i])[:2] * 0.5 * t
+        rows = []; us = []
+        for i, z in enumerate(zs_leg):
+            Q = C[i] + np.stack([np.cos(TH), np.sin(TH)], 1) * Rl[i][:, None]
+            Qc = np.vstack([Q, Q[:1]]); seg = np.linalg.norm(np.diff(Qc, axis=0), axis=1); cum = np.r_[0, np.cumsum(seg)]
+            front, back, tot = cum[0], cum[K // 2], cum[-1]
+            if sgn > 0:      # left: front -> +x outside -> back (index 0..K/2), then inner back -> -x -> front (K/2..K)
+                t_out = np.linspace(front, back, M + 1); t_in = np.linspace(back, tot, Ki + 1)[1:-1]
+            else:            # right: back -> -x outside -> front (K/2..K), then inner front -> +x -> back (0..K/2)
+                t_out = np.linspace(back, tot, M + 1); t_in = np.linspace(front, back, Ki + 1)[1:-1]
+            tl = np.r_[t_out, t_in]
+            rows.append(np.c_[np.interp(tl, cum, Qc[:, 0]), np.interp(tl, cum, Qc[:, 1]), np.full(NL, z)])
+            us.append(tl)
+        legs[side] = dict(rows=np.array(rows), C=C, R=Rl)
+
+    # vertices: upper rows (2M each), crotch seam (Ki-1, shared), then leg rows (NL each, left then right)
+    V = list(up_rows.reshape(-1, 3)); nu = len(zs_up)
+    vid_up = lambda i, j: i * 2 * M + (j % (2 * M))
+    front_c = up_rows[-1][0]; back_c = up_rows[-1][M]
+    seam = []
+    for k in range(1, Ki):                                             # back -> front under the crotch, a little sag, out of the skin
+        t = k / Ki
+        p = back_c + (front_c - back_c) * t
+        p = p - np.array([0, 0, 0.010 * math.sin(math.pi * t)])
+        seam.append(p)
+    seam = S.push_out(np.array(seam), 0.006, iters=3)
+    seam_ids = list(range(len(V), len(V) + len(seam))); V += list(seam)
+    leg_ids = {}
+    for side in ("l", "r"):
+        base = len(V); V += list(legs[side]["rows"].reshape(-1, 3)); leg_ids[side] = base
+    F = []; FM = []
+    for i in range(nu - 1):
+        for j in range(2 * M):
+            F.append([vid_up(i, j), vid_up(i, j + 1), vid_up(i + 1, j + 1), vid_up(i + 1, j)])
+            FM.append(1 if zs_up[i + 1] >= z_top - P["tr_band"] - 1e-6 else 0)
+    for side, sgn in (("l", 1), ("r", -1)):
+        b0 = leg_ids[side]
+        lid = lambda i, k: b0 + i * NL + (k % NL)
+        # junction ring (index -1): outer = last upper row (left: cols 0..M, right: cols M..2M), inner = the seam (left: back->front, right: front->back)
+        if sgn > 0:
+            jr = [vid_up(nu - 1, j) for j in range(0, M + 1)] + seam_ids
+        else:
+            jr = [vid_up(nu - 1, j) for j in range(M, 2 * M + 1)] + seam_ids[::-1]
         for k in range(NL):
-            F.append([lid(i, k), lid(i, k + 1), lid(i + 1, k + 1), lid(i + 1, k)]); FM.append(0)
-V = np.array(V)
-V = S.push_out(V, 0.004, iters=2)
-trousers = make_mesh_object("g_trousers", V, F, coll)
-trousers.data.polygons.foreach_set("material_index", FM)
-orient_outward(trousers)
-unwrap_metres(trousers)
-REPORT["trousers"] = dict(verts=len(V), upper_rows=int(nu), leg_rows=int(len(zs_leg)), cols_up=2 * M, cols_leg=NL, top_z=float(z_top), hem_z=float(zs_leg[-1]))
-log("trousers verts", len(V))
+            F.append([jr[k], jr[(k + 1) % NL], lid(0, k + 1), lid(0, k)]); FM.append(0)
+        for i in range(len(zs_leg) - 1):
+            for k in range(NL):
+                F.append([lid(i, k), lid(i, k + 1), lid(i + 1, k + 1), lid(i + 1, k)]); FM.append(0)
+    V = np.array(V)
+    V = S.push_out(V, 0.004, iters=2)
+    trousers = make_mesh_object("g_trousers", V, F, coll)
+    trousers.data.polygons.foreach_set("material_index", FM)
+    orient_outward(trousers)
+    unwrap_metres(trousers)
+    REPORT["trousers"] = dict(verts=len(V), upper_rows=int(nu), leg_rows=int(len(zs_leg)), cols_up=2 * M, cols_leg=NL, top_z=float(z_top), hem_z=float(zs_leg[-1]))
+    log("trousers verts", len(V))
 
 # ================================================================== 2. jacket body
 log("jacket")
-z_jhem = z_crotch + P["j_hem_above_crotch"]
+z_jhem = z_crotch + P["j_hem_above_crotch"] if not DRESS else z_top - 0.03
 z = VS[:, 2]
-reg = (z > z_jhem - 0.03) & (WARM < 0.93) & (z < n2[2] + 0.01)
+# margin below the hem cut: the open bottom edge contracts upward during the bridging smoothing (dress: lost 5 cm with 3 cm)
+reg = (z > z_jhem - (0.09 if DRESS else 0.03)) & (WARM < 0.93) & (z < n2[2] + 0.01)
 tm = reg[FS].all(1)
 Fr = FS[tm]; vr = np.unique(Fr); loc = -np.ones(len(VS), int); loc[vr] = np.arange(len(vr))
 Vr = VS[vr].copy(); Fr = loc[Fr]; Nr = NS[vr]; zr = Vr[:, 2]
-z_btn = pel[2] + P["j_button_above_pelvis"]
+z_btn = pel[2] + P["j_button_above_pelvis"] if not DRESS else z_top + P["d_v_bottom_above_waist"]
 e = np.full(len(vr), P["j_ease"])
 e = e + (P["j_ease_waist"] - P["j_ease"]) * np.exp(-((zr - z_btn) / 0.08) ** 2)
 e = e + (P["j_ease_hip"] - P["j_ease"]) * smoothstep(z_btn - 0.04, z_jhem, zr)
@@ -283,7 +321,7 @@ def open_w(zz):
     zz = np.asarray(zz, float)
     up = P["j_v_half"] * np.clip((zz - z_btn - P["j_button_band"]) / (z_vtop - z_btn - P["j_button_band"]), 0, None) ** 0.9
     up = np.where(zz > z_vtop, P["j_v_half"] + (zz - z_vtop) * 1.2, up)                  # continue into the neckline
-    lo = P["j_cut_half"] * np.clip((z_btn - P["j_button_band"] - zz) / (z_btn - P["j_button_band"] - z_jhem), 0, None) ** 1.4
+    lo = (0.0 if DRESS else P["j_cut_half"]) * np.clip((z_btn - P["j_button_band"] - zz) / (z_btn - P["j_button_band"] - z_jhem), 0, None) ** 1.4
     return np.where(zz > z_btn + P["j_button_band"], up, np.where(zz < z_btn - P["j_button_band"], lo, 0.0))
 
 
@@ -301,8 +339,9 @@ for it in range(4):
     Vj = smooth_field(Vj, tabj, degj, 1, 0.5, fixed=bndj)
     Vj = S.push_out(Vj, 0.8 * P["j_ease"])
 for v, p in zip(bm.verts, Vj): v.co = Vector(p)
-me = bpy.data.meshes.new("g_jacket"); bm.to_mesh(me); bm.free()
-jacket = bpy.data.objects.new("g_jacket", me); coll.objects.link(jacket)
+JN = "g_bodice" if DRESS else "g_jacket"
+me = bpy.data.meshes.new(JN); bm.to_mesh(me); bm.free()
+jacket = bpy.data.objects.new(JN, me); coll.objects.link(jacket)
 orient_outward(jacket)
 unwrap_metres(jacket)
 loops = sorted(boundary_loops(jacket), key=lambda L: -len(L[0]))
@@ -490,111 +529,113 @@ unwrap_metres(lapels)
 REPORT["lapels"] = dict(verts=len(lapels.data.vertices), rows=int(nr_), cols=int(nc_))
 
 # ================================================================== 5. shirt where it shows + collar + cuffs
-log("shirt")
-z = VS[:, 2]
-front = VS[:, 1] < ny0 - 0.01
-inV = np.abs(VS[:, 0] - pel[0]) < open_w(VS[:, 2]) + P["sh_margin"]
-shreg = (z > z_btn - 0.06) & (z < n1[2] + 0.03) & (WARM < 0.5) & (front & inV | (z > n1[2] - 0.09))
-tm = shreg[FS].all(1)
-Fs = FS[tm]; vs_ = np.unique(Fs); ls_ = -np.ones(len(VS), int); ls_[vs_] = np.arange(len(vs_))
-Psh = VS[vs_] + NS[vs_] * P["sh_off"]
-Fs = ls_[Fs]
-# shirt neckline at the collar base
-shirt_neck_z = n1[2] + 0.006
-Vs2, Fs2, _ = cut_mesh(Psh, Fs, Psh[:, 2] - (shirt_neck_z + 0.30 * (Psh[:, 1] - ny0)), np.zeros((len(Psh), 1)))
-bms = clean_bmesh(Vs2, Fs2)
-Vsh, Fsh, Esh, bnds = bm_arrays(bms)
-tabs, degs = neighbours(None, len(Vsh), edges=Esh)
-for it in range(3):
-    Vsh = smooth_field(Vsh, tabs, degs, 1, 0.5, fixed=bnds); Vsh = S.push_out(Vsh, P["sh_off"])
-for v, p in zip(bms.verts, Vsh): v.co = Vector(p)
-mesh_sh = bpy.data.meshes.new("g_shirt"); bms.to_mesh(mesh_sh); bms.free()
-shirt = bpy.data.objects.new("g_shirt", mesh_sh); coll.objects.link(shirt)
-orient_outward(shirt); unwrap_metres(shirt)
-# collar: stand around the neck from the shirt neckline, then the fall turned down over it; open at the front (gap)
-ax = (n2 - n1) / np.linalg.norm(n2 - n1)
-phis = np.linspace(0, 2 * np.pi, P["sh_cols"], endpoint=False)
-gap = P["sh_collar_gap"]
-ring = []
-for ph in phis:
-    d = np.array([math.sin(ph), -math.cos(ph), 0.0])              # ph = 0: front (-y), pi/2: left (+x)
-    c = np.array([n1[0], n1[1], 0.0])
-    zc = shirt_neck_z + 0.012 * (1 + math.cos(ph)) * 0.5 * -1 + 0.018 * (1 - math.cos(ph)) * 0.5
-    c[2] = zc
-    r = ray_radius(S.tree, c, d, 0.07, maxd=0.2)
-    ring.append(c + d * (r + 0.004))
-ring = np.array(ring)
-keep = np.array([abs((ring[k][0] - n1[0])) > gap or ring[k][1] > ny0 for k in range(len(ring))])
-# rotate so that the opening is at the array ends
-order = np.roll(np.arange(len(ring)), -int(np.nonzero(~keep)[0][-1]) - 1) if (~keep).any() else np.arange(len(ring))
-order = [k for k in order if keep[k]]
-ringo = ring[order]; phio = phis[order]
-crow = []
-KS = 5
-for k in range(KS + 1):
-    h = P["sh_collar_stand"] * k / KS
-    pts = ringo + ax * h
-    pts = S.push_out(pts, 0.0045 + 0.001 * k / KS, iters=2)
-    crow.append(pts)
-topc = crow[-1]
-L_, Nn_, _, _ = nearest(S.tree, topc, 0.2)
-nout = Nn_ - ax * (Nn_ @ ax)[:, None]; nout /= np.linalg.norm(nout, axis=1, keepdims=True)
-crow.append(topc + nout * 0.0025 + ax * 0.0012)
-front_w = np.clip(1 - np.minimum(phio, 2 * np.pi - phio) / 1.2, 0, 1)        # 1 at the front points
-for k in range(1, 6):
-    t = k / 5
-    fall = topc + nout * (0.0045 + 0.012 * t * front_w)[:, None] - ax * P["sh_collar_fall"] * t
-    fall = S.push_out(fall, 0.006 + 0.002 * t, iters=2)
-    crow.append(fall)
-crow = np.array(crow)
-nrw, ncl = crow.shape[:2]
-Fco = [[i * ncl + j, (i + 1) * ncl + j, (i + 1) * ncl + j + 1, i * ncl + j + 1] for i in range(nrw - 1) for j in range(ncl - 1)]
-scollar = make_mesh_object("g_scollar", crow.reshape(-1, 3), Fco, coll)
-orient_outward(scollar); unwrap_metres(scollar)
+shirt = scollar = cuff_l = cuff_r = tie = None
+if not DRESS:
+    log("shirt")
+    z = VS[:, 2]
+    front = VS[:, 1] < ny0 - 0.01
+    inV = np.abs(VS[:, 0] - pel[0]) < open_w(VS[:, 2]) + P["sh_margin"]
+    shreg = (z > z_btn - 0.06) & (z < n1[2] + 0.03) & (WARM < 0.5) & (front & inV | (z > n1[2] - 0.09))
+    tm = shreg[FS].all(1)
+    Fs = FS[tm]; vs_ = np.unique(Fs); ls_ = -np.ones(len(VS), int); ls_[vs_] = np.arange(len(vs_))
+    Psh = VS[vs_] + NS[vs_] * P["sh_off"]
+    Fs = ls_[Fs]
+    # shirt neckline at the collar base
+    shirt_neck_z = n1[2] + 0.006
+    Vs2, Fs2, _ = cut_mesh(Psh, Fs, Psh[:, 2] - (shirt_neck_z + 0.30 * (Psh[:, 1] - ny0)), np.zeros((len(Psh), 1)))
+    bms = clean_bmesh(Vs2, Fs2)
+    Vsh, Fsh, Esh, bnds = bm_arrays(bms)
+    tabs, degs = neighbours(None, len(Vsh), edges=Esh)
+    for it in range(3):
+        Vsh = smooth_field(Vsh, tabs, degs, 1, 0.5, fixed=bnds); Vsh = S.push_out(Vsh, P["sh_off"])
+    for v, p in zip(bms.verts, Vsh): v.co = Vector(p)
+    mesh_sh = bpy.data.meshes.new("g_shirt"); bms.to_mesh(mesh_sh); bms.free()
+    shirt = bpy.data.objects.new("g_shirt", mesh_sh); coll.objects.link(shirt)
+    orient_outward(shirt); unwrap_metres(shirt)
+    # collar: stand around the neck from the shirt neckline, then the fall turned down over it; open at the front (gap)
+    ax = (n2 - n1) / np.linalg.norm(n2 - n1)
+    phis = np.linspace(0, 2 * np.pi, P["sh_cols"], endpoint=False)
+    gap = P["sh_collar_gap"]
+    ring = []
+    for ph in phis:
+        d = np.array([math.sin(ph), -math.cos(ph), 0.0])              # ph = 0: front (-y), pi/2: left (+x)
+        c = np.array([n1[0], n1[1], 0.0])
+        zc = shirt_neck_z + 0.012 * (1 + math.cos(ph)) * 0.5 * -1 + 0.018 * (1 - math.cos(ph)) * 0.5
+        c[2] = zc
+        r = ray_radius(S.tree, c, d, 0.07, maxd=0.2)
+        ring.append(c + d * (r + 0.004))
+    ring = np.array(ring)
+    keep = np.array([abs((ring[k][0] - n1[0])) > gap or ring[k][1] > ny0 for k in range(len(ring))])
+    # rotate so that the opening is at the array ends
+    order = np.roll(np.arange(len(ring)), -int(np.nonzero(~keep)[0][-1]) - 1) if (~keep).any() else np.arange(len(ring))
+    order = [k for k in order if keep[k]]
+    ringo = ring[order]; phio = phis[order]
+    crow = []
+    KS = 5
+    for k in range(KS + 1):
+        h = P["sh_collar_stand"] * k / KS
+        pts = ringo + ax * h
+        pts = S.push_out(pts, 0.0045 + 0.001 * k / KS, iters=2)
+        crow.append(pts)
+    topc = crow[-1]
+    L_, Nn_, _, _ = nearest(S.tree, topc, 0.2)
+    nout = Nn_ - ax * (Nn_ @ ax)[:, None]; nout /= np.linalg.norm(nout, axis=1, keepdims=True)
+    crow.append(topc + nout * 0.0025 + ax * 0.0012)
+    front_w = np.clip(1 - np.minimum(phio, 2 * np.pi - phio) / 1.2, 0, 1)        # 1 at the front points
+    for k in range(1, 6):
+        t = k / 5
+        fall = topc + nout * (0.0045 + 0.012 * t * front_w)[:, None] - ax * P["sh_collar_fall"] * t
+        fall = S.push_out(fall, 0.006 + 0.002 * t, iters=2)
+        crow.append(fall)
+    crow = np.array(crow)
+    nrw, ncl = crow.shape[:2]
+    Fco = [[i * ncl + j, (i + 1) * ncl + j, (i + 1) * ncl + j + 1, i * ncl + j + 1] for i in range(nrw - 1) for j in range(ncl - 1)]
+    scollar = make_mesh_object("g_scollar", crow.reshape(-1, 3), Fco, coll)
+    orient_outward(scollar); unwrap_metres(scollar)
 
 
-def build_cuff(side):
-    H, E = J("hand_" + side), J("lowerarm_" + side)
-    fdir = (H - E) / np.linalg.norm(H - E)
-    nc, Mc = 8, 40; thc = 2 * np.pi * np.arange(Mc) / Mc
-    c_start = H - P["cuff_len"] * fdir; c_end = H + P["cuff_past"] * fdir
-    Cc = np.linspace(c_start, c_end, nc)
-    n0 = np.array([0, -1.0, 0]); n0 -= fdir * n0.dot(fdir); n0 /= np.linalg.norm(n0); b0 = np.cross(fdir, n0)
-    tree = bvh(VS, FS[(WARM[FS] > 0.6).all(1)])
-    Rc = np.array([[ray_radius(tree, Cc[i], np.cos(t) * n0 + np.sin(t) * b0) for t in thc] for i in range(nc)])
-    Rc = fill_radii(Rc)
-    Rc = np.repeat(Rc[:nc - 2].max(0)[None, :], nc, 0)
-    for _ in range(4): Rc = np.maximum(Rc, smooth_ring(Rc, 1))
-    Rc = Rc + P["cuff_ease"]
-    Vc_ = np.array([[Cc[i] + (np.cos(thc[k]) * n0 + np.sin(thc[k]) * b0) * Rc[i, k] for k in range(Mc)] for i in range(nc)])
-    Vc_ = S.push_out(Vc_.reshape(-1, 3), 0.003).reshape(nc, Mc, 3)
-    Fc_ = [[i * Mc + k, i * Mc + (k + 1) % Mc, (i + 1) * Mc + (k + 1) % Mc, (i + 1) * Mc + k] for i in range(nc - 1) for k in range(Mc)]
-    ob = make_mesh_object("g_scuff_" + side, Vc_.reshape(-1, 3), Fc_, coll)
-    orient_outward(ob); unwrap_metres(ob)
-    return ob
+    def build_cuff(side):
+        H, E = J("hand_" + side), J("lowerarm_" + side)
+        fdir = (H - E) / np.linalg.norm(H - E)
+        nc, Mc = 8, 40; thc = 2 * np.pi * np.arange(Mc) / Mc
+        c_start = H - P["cuff_len"] * fdir; c_end = H + P["cuff_past"] * fdir
+        Cc = np.linspace(c_start, c_end, nc)
+        n0 = np.array([0, -1.0, 0]); n0 -= fdir * n0.dot(fdir); n0 /= np.linalg.norm(n0); b0 = np.cross(fdir, n0)
+        tree = bvh(VS, FS[(WARM[FS] > 0.6).all(1)])
+        Rc = np.array([[ray_radius(tree, Cc[i], np.cos(t) * n0 + np.sin(t) * b0) for t in thc] for i in range(nc)])
+        Rc = fill_radii(Rc)
+        Rc = np.repeat(Rc[:nc - 2].max(0)[None, :], nc, 0)
+        for _ in range(4): Rc = np.maximum(Rc, smooth_ring(Rc, 1))
+        Rc = Rc + P["cuff_ease"]
+        Vc_ = np.array([[Cc[i] + (np.cos(thc[k]) * n0 + np.sin(thc[k]) * b0) * Rc[i, k] for k in range(Mc)] for i in range(nc)])
+        Vc_ = S.push_out(Vc_.reshape(-1, 3), 0.003).reshape(nc, Mc, 3)
+        Fc_ = [[i * Mc + k, i * Mc + (k + 1) % Mc, (i + 1) * Mc + (k + 1) % Mc, (i + 1) * Mc + k] for i in range(nc - 1) for k in range(Mc)]
+        ob = make_mesh_object("g_scuff_" + side, Vc_.reshape(-1, 3), Fc_, coll)
+        orient_outward(ob); unwrap_metres(ob)
+        return ob
 
 
-cuff_l, cuff_r = build_cuff("l"), build_cuff("r")
-tie = None
-if P["tie"]:
-    # a four-in-hand tie: knot under the collar front, blade down the shirt to the button height, 1 mm over the shirt
-    kz = shirt_neck_z - 0.005
-    zz = np.linspace(kz, z_btn + 0.02, 40)
-    TV = []
-    for z_ in zz:
-        t = (kz - z_) / (kz - zz[-1])
-        hw = 0.018 + 0.026 * t ** 0.7
-        row = []
-        for u in np.linspace(-1, 1, 7):
-            p = np.array([pel[0] + u * hw, ny0 - 0.3, z_])
-            h = S.tree.ray_cast(Vector(p), Vector((0, 1, 0)), 0.6)
-            q = np.array(h[0]) if h[0] is not None else p
-            row.append(q + np.array([0, -1, 0]) * (P["sh_off"] + 0.0035 + 0.004 * (1 - abs(u))))
-        TV.append(row)
-    TV = np.array(TV); nrt, nct = TV.shape[:2]
-    Ft = [[i * nct + j, i * nct + j + 1, (i + 1) * nct + j + 1, (i + 1) * nct + j] for i in range(nrt - 1) for j in range(nct - 1)]
-    tie = make_mesh_object("g_tie", TV.reshape(-1, 3), Ft, coll); orient_outward(tie); unwrap_metres(tie)
-REPORT["shirt"] = dict(verts=len(mesh_sh.vertices), collar=[int(nrw), int(ncl)], tie=bool(tie))
+    cuff_l, cuff_r = build_cuff("l"), build_cuff("r")
+    tie = None
+    if P["tie"]:
+        # a four-in-hand tie: knot under the collar front, blade down the shirt to the button height, 1 mm over the shirt
+        kz = shirt_neck_z - 0.005
+        zz = np.linspace(kz, z_btn + 0.02, 40)
+        TV = []
+        for z_ in zz:
+            t = (kz - z_) / (kz - zz[-1])
+            hw = 0.018 + 0.026 * t ** 0.7
+            row = []
+            for u in np.linspace(-1, 1, 7):
+                p = np.array([pel[0] + u * hw, ny0 - 0.3, z_])
+                h = S.tree.ray_cast(Vector(p), Vector((0, 1, 0)), 0.6)
+                q = np.array(h[0]) if h[0] is not None else p
+                row.append(q + np.array([0, -1, 0]) * (P["sh_off"] + 0.0035 + 0.004 * (1 - abs(u))))
+            TV.append(row)
+        TV = np.array(TV); nrt, nct = TV.shape[:2]
+        Ft = [[i * nct + j, i * nct + j + 1, (i + 1) * nct + j + 1, (i + 1) * nct + j] for i in range(nrt - 1) for j in range(nct - 1)]
+        tie = make_mesh_object("g_tie", TV.reshape(-1, 3), Ft, coll); orient_outward(tie); unwrap_metres(tie)
+    REPORT["shirt"] = dict(verts=len(mesh_sh.vertices), collar=[int(nrw), int(ncl)], tie=bool(tie))
 
 
 # ================================================================== 6. buttons
@@ -653,6 +694,10 @@ for sgn in (1, -1):                           # per foot: convex hull of the foo
     Vh[far] -= Nn_[far] * (sd[far] - 2.4 * P["shoe_off"])[:, None] * 0.7
     Vh = S.push_out(Vh, P["shoe_off"])
     Vh[:, 2] = np.where(Vh[:, 2] < 0.012, Vh[:, 2] - P["shoe_sole"] * smoothstep(0.012, 0.0, Vh[:, 2]), Vh[:, 2])
+    if DRESS:                                 # heels: the heel part of the sole drops by the heel height (the posed foot is pitched)
+        heel_y = VS[sel, 1].max()             # back of the heel (+y)
+        hw = smoothstep(heel_y - 0.075, heel_y - 0.035, Vh[:, 1]) * (Vh[:, 2] < 0.004)
+        Vh[:, 2] -= P["heel"] * hw
     ids = {v: k for k, v in enumerate(bm.verts)}
     off = sum(len(x) for x in SV)
     SF += [[ids[v] + off for v in f.verts] for f in bm.faces]; SV.append(Vh)
@@ -665,8 +710,10 @@ log("socks")
 ls_ = (np.maximum(S.WLEG_L, S.WLEG_R) > 0.5) & (VS[:, 2] < J("calf_l")[2] - 0.10) & (VS[:, 2] > 0.035)
 tms = ls_[FS].all(1)
 Fk = FS[tms]; vk = np.unique(Fk); lk = -np.ones(len(VS), int); lk[vk] = np.arange(len(vk))
-socks = make_mesh_object("g_socks", VS[vk] + NS[vk] * 0.0015, lk[Fk], coll)
-orient_outward(socks); unwrap_metres(socks)
+socks = None
+if not DRESS:
+    socks = make_mesh_object("g_socks", VS[vk] + NS[vk] * 0.0015, lk[Fk], coll)
+    orient_outward(socks); unwrap_metres(socks)
 
 # ================================================================== 8. skinning
 log("weights")
@@ -706,14 +753,14 @@ def seam_weights(sl, W, n_rings=3):
 apply_weights(S, sl_l, seam_weights(sl_l, skin_weights(S, sl_l, exclude=S.FINGERS | S.ARM_R, smooth=25)), arm)
 apply_weights(S, sl_r, seam_weights(sl_r, skin_weights(S, sl_r, exclude=S.FINGERS | S.ARM_L, smooth=25)), arm)
 apply_weights(S, lapels, skin_weights(S, lapels, exclude=EXC_J, smooth=30), arm)
-apply_weights(S, shirt, skin_weights(S, shirt, exclude=EXC_J, smooth=6), arm)
-apply_weights(S, scollar, skin_weights(S, scollar, exclude=EXC_J, smooth=40), arm)
-apply_weights(S, cuff_l, skin_weights(S, cuff_l, exclude=S.FINGERS | S.ARM_R, smooth=120), arm)
-apply_weights(S, cuff_r, skin_weights(S, cuff_r, exclude=S.FINGERS | S.ARM_L, smooth=120), arm)
+if shirt: apply_weights(S, shirt, skin_weights(S, shirt, exclude=EXC_J, smooth=6), arm)
+if scollar: apply_weights(S, scollar, skin_weights(S, scollar, exclude=EXC_J, smooth=40), arm)
+if cuff_l: apply_weights(S, cuff_l, skin_weights(S, cuff_l, exclude=S.FINGERS | S.ARM_R, smooth=120), arm)
+if cuff_r: apply_weights(S, cuff_r, skin_weights(S, cuff_r, exclude=S.FINGERS | S.ARM_L, smooth=120), arm)
 if tie: apply_weights(S, tie, skin_weights(S, tie, exclude=EXC_J, smooth=20), arm)
 Wsh = skin_weights(S, shoes, smooth=0)
 apply_weights(S, shoes, Wsh, arm)
-apply_weights(S, socks, skin_weights(S, socks, smooth=0), arm)
+if socks: apply_weights(S, socks, skin_weights(S, socks, smooth=0), arm)
 # buttons: rigid, weights of the nearest jacket / sleeve vertex
 Wb = skin_weights(S, buttons, exclude=S.FINGERS, smooth=0)
 nper = 80
@@ -755,6 +802,8 @@ for o in CLOTH:
         g0 = np.maximum(g0, 1 - smoothstep(0.010, 0.035, da))                                  # armhole seams (sleeves pinned there too)
         g0 = np.maximum(g0, 0.85 * (1 - smoothstep(0.0, 0.05, np.abs(zz - z_btn))) * (np.abs(Vo[:, 0] - pel[0]) < 0.05))   # button
         g0 = np.where((zz > ua_l[2] - 0.03), np.maximum(g0, 0.7), g0)                           # shoulders keep their padding
+        if DRESS:
+            g0 = np.where(zz < z_jhem + 0.035, 1.0, g0)                                          # waist seam under the skirt band
     goal = np.maximum(g0, np.clip(soft * 1.6, 0, 1))
     goal[hard] = 1.0
     set_group(o, "goal", goal)
@@ -768,6 +817,7 @@ log("colliders")
 skin_ob = make_mesh_object("c_skin", VS, FS, coll_c)
 set_weights(skin_ob, S.W, S.BN); armature_mod(skin_ob, arm)
 for o, nm in ((trousers, "c_trousers"), (jacket, "c_jacket"), (shirt, "c_shirt")):
+    if o is None: continue
     c = o.copy(); c.data = o.data.copy(); c.name = nm
     coll_c.objects.link(c)
     for g_ in ("goal", "shrink", "nocoll"):
@@ -807,10 +857,18 @@ M_SHOE = pmat("M_shoe_leather", (0.008, 0.008, 0.008), 0.28)
 M_SOCK = pmat("M_sock", (0.010, 0.010, 0.011), 0.7, sheen=0.3)
 for o, ms in ((trousers, [M_SUIT, M_BAND]), (jacket, [M_SUIT]), (sl_l, [M_SUIT]), (sl_r, [M_SUIT]), (lapels, [M_SUIT]), (shirt, [M_SHIRT]),
               (scollar, [M_SHIRT]), (cuff_l, [M_SHIRT]), (cuff_r, [M_SHIRT]), (buttons, [M_BTN]), (shoes, [M_SHOE]), (socks, [M_SOCK])) + (((tie, [M_TIE]),) if tie else ()):
+    if o is None: continue
     o.data.materials.clear()
     for m in ms: o.data.materials.append(m)
     for p in o.data.polygons: p.use_smooth = True
-EXPORT = {"sim": ["g_trousers", "g_jacket", "g_jsleeve_l", "g_jsleeve_r"],
+if DRESS:
+    EXPORT = {"sim": ["g_dskirt", "g_bodice", "g_jsleeve_l", "g_jsleeve_r"],
+              "solid": {"g_bodice": 0.0008, "g_dskirt": 0.0008, "g_jsleeve_l": 0.0008, "g_jsleeve_r": 0.0008, "g_lapels": 0.0012},
+              "solid_apply": ["g_lapels"],
+              "groups": {"bodice": ["g_bodice", "g_lapels", "g_jbuttons"], "dsleeves": ["g_jsleeve_l", "g_jsleeve_r"], "dskirt": ["g_dskirt"]},
+              "check": ["g_bodice", "g_dskirt", "g_jsleeve_l", "g_jsleeve_r", "g_lapels"]}
+else:
+    EXPORT = {"sim": ["g_trousers", "g_jacket", "g_jsleeve_l", "g_jsleeve_r"],
           "solid": {"g_jacket": 0.0014, "g_trousers": 0.0009, "g_jsleeve_l": 0.0012, "g_jsleeve_r": 0.0012, "g_lapels": 0.0016,
                     "g_scollar": 0.0009, "g_scuff_l": 0.0010, "g_scuff_r": 0.0010},
           "solid_apply": ["g_lapels", "g_scollar", "g_scuff_l", "g_scuff_r"],

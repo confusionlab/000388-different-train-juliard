@@ -14,7 +14,11 @@ $bl = "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe"
 $env:MH_PLAYER = $Player
 $cdir = if ($Player -eq "cellist") { "T:/unreal/metahuman/cloth" } else { "T:/unreal/metahuman/cloth/$Player" }
 if (-not $Builder) { $Builder = if ($Player -eq "cellist") { "bl_cloth_build.py" } else { "bl_suit_build.py" } }
-if (-not $Garments) { $Garments = if ($Player -eq "cellist") { "g_skirt,g_bodice,g_sleeve_l,g_sleeve_r" } else { "g_trousers,g_jacket,g_jsleeve_l,g_jsleeve_r" } }
+if (-not $Garments) {        # the build's own list (garments.json "export".sim: suit or dress), else the defaults
+  $gj = "$cdir/work/garments.json"
+  if ($Player -ne "cellist" -and (Test-Path $gj)) { $Garments = ((Get-Content $gj -Raw | ConvertFrom-Json).export.sim) -join "," }
+  elseif ($Player -eq "cellist") { $Garments = "g_skirt,g_bodice,g_sleeve_l,g_sleeve_r" } else { $Garments = "g_trousers,g_jacket,g_jsleeve_l,g_jsleeve_r" }
+}
 if (-not $Retarget) { $Retarget = "T:/unreal/metahuman/anim/${Player}_retarget.blend" }
 if (-not $Blend) { $Blend = "$cdir/work/garments.blend" }
 $logs = "$cdir/logs"
