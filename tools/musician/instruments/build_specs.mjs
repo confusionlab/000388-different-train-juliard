@@ -30,7 +30,7 @@ export const DESIGNS = {
     source: 'T:/dt-work/chars/instruments/cello_v2.glb',
     names: ['C', 'G', 'D', 'A'], midi: [36, 43, 50, 57],
     diameter: [0.00170, 0.00135, 0.00108, 0.00085],
-    wound: [true, true, true, false],
+    wound: [true, true, true, true],                         // all four steel-core, wound (Larsen / Spirocore class)
     silk: ['#7a2f7a', '#7a2f7a', '#7a2f7a', '#7a2f7a'],
     L: 0.690,
     // corrections of the Meshy model: the body is ~5% too wide (bouts 455/363/250 mm vs 440/345/235), the neck too wide
@@ -51,6 +51,48 @@ export const DESIGNS = {
     peg: { shaft_r: 0.0045, inner_hw: 0.0165, turns: 3.0 },
     pegbox: { y_end: 1.486, wall: 0.007 },                   // the cavity is rebuilt: floor 7 mm above the back, ends at the scroll
     body: { end_button_y: 0.3266, endpin: [0, 0, 0], chest_y: 1.043 },
+  },
+  violin: {
+    source: 'T:/dt-work/chars/instruments/violin_v2.glb',
+    names: ['G', 'D', 'A', 'E'], midi: [55, 62, 69, 76],
+    diameter: [0.00080, 0.00079, 0.00069, 0.00026],
+    wound: [true, true, true, false],
+    silk: ['#3c5a8c', '#2f7d58', '#b8923c', '#d9d2c0'],
+    L: 0.328,
+    // body bouts 215/175/119 mm vs 207/168/111: x 0.96; the board at the nut 26 mm wide vs 24: the neck narrowed
+    scale_x: 0.96,
+    // the Meshy bridge stands at its f-hole notches (y 0.166); 328 mm puts the nut where the Meshy nut is. The neck stop is
+    // then ~136 mm (standard 130): the Meshy body is 6 mm short at the neck end; left as it is (f-holes and bridge agree)
+    bridge: { y: 0.166, spacing: 0.0113, top_thick: 0.0013, feet_thick: 0.0046, top_halfwidth: 0.0208, feet_halfspan: 0.0215, foot_width: 0.0112 },
+    nut: { spacing: 0.0055, action: [0.0005, 0.00045, 0.0004, 0.0003], thick: 0.006, y_ref: 0.478, z_ref: 0.0169 },
+    board: { length: 0.270, w_nut: 0.024, w_end: 0.0425, radius: 0.042, relief: 0.0005, projection: 0.0275, cut: 0.0055, t_end: 0.0095 },
+    action_end: [0.0052, 0.0046, 0.0040, 0.0033],
+    neck: { heel_y: 0.356, ramp: 0.008, pegbox_ramp: 0.007, top_end_y: 0.482 },
+    tail: { y: 0.114, z: 0.0480, x: [-0.0160, -0.0055, 0.0055, 0.0160], tuners: [false, false, false, false], dive: [-0.0045, -0.0035] },
+    pegs: [{ side: -1, y: 0.5046, z: -0.0057, wall: 0.0136 }, { side: -1, y: 0.5382, z: -0.0258, wall: 0.0126 }, { side: 1, y: 0.5482, z: -0.0318, wall: 0.0113 }, { side: 1, y: 0.5154, z: -0.0114, wall: 0.0128 }],
+    peg: { shaft_r: 0.0029, inner_hw: 0.0085, turns: 3.5 },
+    pegbox: { y_end: 0.555, wall: 0.004 },
+    body: { end_button_y: -0.0111, chinrest: [-0.0574, 0.0364, 0.031], collarbone_y: 0.025 },
+  },
+  viola: {
+    source: 'T:/dt-work/chars/instruments/viola_v2.glb',
+    names: ['C', 'G', 'D', 'A'], midi: [48, 55, 62, 69],
+    diameter: [0.00120, 0.00098, 0.00084, 0.00068],
+    wound: [true, true, true, true],
+    silk: ['#5a3c8c', '#5a3c8c', '#5a3c8c', '#5a3c8c'],
+    L: 0.375,                                                 // a 16.5" (419 mm) viola: the Meshy body is 420 mm
+    // bouts 246/202/140 mm vs ~245/200/133: x 0.985; the board at the nut 29 mm wide vs 24.5: the neck narrowed
+    scale_x: 0.985,
+    bridge: { y: 0.190, spacing: 0.0127, top_thick: 0.0015, feet_thick: 0.0046, top_halfwidth: 0.0228, feet_halfspan: 0.0228, foot_width: 0.0110 },
+    nut: { spacing: 0.0058, action: [0.0006, 0.00055, 0.0005, 0.0004], thick: 0.0065, y_ref: 0.540, z_ref: 0.0122 },
+    board: { length: 0.305, w_nut: 0.0245, w_end: 0.046, radius: 0.046, relief: 0.0006, projection: 0.029, cut: 0.006, t_end: 0.0105 },
+    action_end: [0.0060, 0.0053, 0.0047, 0.0040],
+    neck: { heel_y: 0.416, ramp: 0.008, pegbox_ramp: 0.007, top_end_y: 0.556 },
+    tail: { y: 0.131, z: 0.0520, x: [-0.0183, -0.0063, 0.0063, 0.0183], tuners: [false, false, false, false], dive: [-0.005, -0.004] },
+    pegs: [{ side: -1, y: 0.5779, z: -0.0083, wall: 0.0162 }, { side: -1, y: 0.6126, z: -0.0327, wall: 0.0150 }, { side: 1, y: 0.6245, z: -0.0387, wall: 0.0139 }, { side: 1, y: 0.5900, z: -0.0127, wall: 0.0146 }],
+    peg: { shaft_r: 0.0031, inner_hw: 0.0095, turns: 3.2 },
+    pegbox: { y_end: 0.636, wall: 0.0045 },
+    body: { end_button_y: -0.0103, chinrest: [-0.0628, 0.0422, 0.036], collarbone_y: 0.028 },
   },
 };
 
@@ -157,7 +199,9 @@ export function buildSpec(kind) {
       helix.push([xLand + (xEnd - xLand) * f, C[0] + rho * Math.cos(a), C[1] + rho * Math.sin(a)]);
     }
     helix.reverse();                                         // from the wound end to the landing
-    const pts = [...helix, nutBack, s.N, s.B, T];
+    // over the tailpiece's fret and down into its hole (violin, viola); the cello's strings end in fine tuners
+    const dive = D.tail.dive ? [[T[0], T[1] + D.tail.dive[0], T[2] + D.tail.dive[1]]] : [];
+    const pts = [...helix, nutBack, s.N, s.B, T, ...dive];
     return { pts, nutIndex: helix.length + 1, bridgeIndex: helix.length + 2, peg: [0.5 * (xLand + xEnd), pg.y, pg.z], T };
   });
 
@@ -271,7 +315,8 @@ export function buildSpec(kind) {
       spacing: D.bridge.spacing,
       arc: arcMesh.map(([x, z]) => { const q = toIF([x, yb, z]); return [r6(q[0]), r6(q[2])]; }),
       notches: S.map((s, i) => R6(toIF(s.B))),
-      height_centre: r6(arcZ(0) - plate0), height_bass: r6(arcZ(xb(0) - 0.008) - plateZ(xb(0) - 0.008)), height_treble: r6(arcZ(xb(n - 1) + 0.008) - plateZ(xb(n - 1) + 0.008)),
+      // bridge height above the plate: under the lowest string's notch, at the centre, under the highest string's notch
+      height_centre: r6(arcZ(0) - plate0), height_bass: r6(arcZ(xb(0)) - plateZ(xb(0))), height_treble: r6(arcZ(xb(n - 1)) - plateZ(xb(n - 1))),
       top_thickness: D.bridge.top_thick, feet_thickness: D.bridge.feet_thick, feet_halfspan: D.bridge.feet_halfspan,
       projection: B.projection,
     },
@@ -299,6 +344,12 @@ export function buildSpec(kind) {
     spec.body.end_button = R6(toIF([0, D.body.end_button_y, 0]));
     const zb = backAt(D.body.chest_y);
     spec.body.chest_contact = R6(toIF([0, D.body.chest_y, zb ?? -0.07]));
+  } else {
+    spec.body.end_button = R6(toIF([0, D.body.end_button_y, 0]));
+    spec.body.chinrest = R6(toIF([D.body.chinrest[0] * sx, D.body.chinrest[1], D.body.chinrest[2]]));
+    const zb = backAt(D.body.collarbone_y);
+    spec.body.collarbone_contact = R6(toIF([0, D.body.collarbone_y, zb ?? -0.03]));
+    spec.body.note = 'chinrest: the chin cup (centre of the raised chinrest surface); collarbone_contact: the back plate near the end button on the centre line';
   }
   // board surface samples along the centre (IF)
   for (let k = 0; k <= 40; k++) {

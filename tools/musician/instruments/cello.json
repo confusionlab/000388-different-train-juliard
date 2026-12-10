@@ -1290,7 +1290,7 @@
    "name": "A",
    "midi": 57,
    "radius": 0.000425,
-   "wound": false,
+   "wound": true,
    "nut": [
     0.01125,
     0.69021,
@@ -2086,8 +2086,8 @@
    ]
   ],
   "height_centre": 0.089233,
-  "height_bass": 0.084898,
-  "height_treble": 0.081172,
+  "height_bass": 0.087254,
+  "height_treble": 0.08434,
   "top_thickness": 0.0021,
   "feet_thickness": 0.0052,
   "feet_halfspan": 0.0455,
@@ -12996,7 +12996,7 @@
     true,
     true,
     true,
-    false
+    true
    ],
    "silk": [
     "#7a2f7a",

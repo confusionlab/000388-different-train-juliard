@@ -103,6 +103,7 @@ def ray(o, d):
 
 
 yn, ye, yb = BM["nut_y"], BM["end_y"], BM["bridge_y"]
+K = SPEC["strings"][1]["vibrating_length"] / 0.69            # size relative to the cello (thresholds scale with it)
 NUT_T = D["nut"]["thick"]; CUT = D["board"]["cut"]; HEEL = D["neck"]["heel_y"]
 # Meshy board top along the centre (before the cut): the glue line on the neck is CUT below it
 ys_neck = np.arange(HEEL - 0.006, yn + NUT_T + 0.004, 0.002)
@@ -111,11 +112,12 @@ glue = lambda y: lin(mtop, y) - CUT
 # the top plate under the bridge feet (rows just before / after the bridge, outside it)
 def plate_at(x, y):
     zs = []
-    for dy in (-0.011, 0.011):
-        h = hits_down(x, yb + dy, BM["plate_z_bridge"] + 0.006)
+    o = max(0.006, 0.011 * K)
+    for dy in (-o, o):
+        h = hits_down(x, yb + dy, BM["plate_z_bridge"] + 0.006 * K)
         if h: zs.append((dy, h[0]))
     if len(zs) == 2:
-        t = (y - (yb - 0.011)) / 0.022; return zs[0][1] + (zs[1][1] - zs[0][1]) * t
+        t = (y - (yb - o)) / (2 * o); return zs[0][1] + (zs[1][1] - zs[0][1]) * t
     return zs[0][1] if zs else BM["plate_z_bridge"]
 # plate along the centre under the board over the body (the lowest of the top-side hits above the back)
 def plate_centre(y):
@@ -162,14 +164,14 @@ def pc(y):
 tail_y = D["tail"]["y"]
 def classify(v):
     x, y, z = v
-    if ye - 0.004 <= y <= yn + NUT_T + 0.0015 and abs(x) <= board_hw(y) + 0.004:
-        if y >= HEEL - 0.004:
+    if ye - 0.004 * K <= y <= yn + NUT_T + 0.0015 and abs(x) <= board_hw(y) + max(0.0025, 0.004 * K):
+        if y >= HEEL - 0.004 * K:
             if z >= glue(y) - 0.0002: return "board"
-        elif z >= pc(y) + 0.010: return "board"
-    if abs(y - yb) <= 0.009 and abs(x) <= 0.065 and z >= plate_at(x, y) + 0.0015: return "bridge"
-    if tail_y + 0.008 <= y <= yb - 0.009 and abs(x) <= 0.045 and z >= pc(y) + 0.03: return "tail_strings"
-    if tail_y - 0.004 <= y < tail_y + 0.008 and abs(x) <= 0.04 and z >= D["tail"]["z"] + 0.0012: return "tail_stub"
-    if yb + 0.008 <= y <= ye + 0.002 and abs(x) <= 0.045 and z >= pc(y) + 0.03: return "vib_strings"
+        elif z >= pc(y) + 0.010 * K: return "board"
+    if abs(y - yb) <= max(0.005, 0.009 * K) and abs(x) <= 0.065 * K and z >= plate_at(x, y) + 0.0015: return "bridge"
+    if tail_y + 0.008 * K <= y <= yb - 0.009 * K and abs(x) <= 0.045 * K and z >= pc(y) + 0.03 * K: return "tail_strings"
+    if tail_y - 0.004 * K <= y < tail_y + 0.008 * K and abs(x) <= 0.04 * K and z >= D["tail"]["z"] + 0.0012 * K: return "tail_stub"
+    if yb + 0.008 * K <= y <= ye + 0.002 and abs(x) <= 0.045 * K and z >= pc(y) + 0.03 * K: return "vib_strings"
     if PB and pb_y0 + 0.0003 <= y <= pb_y1 and abs(x) <= pb_hw(y) - 0.0006 and z >= pb_floor(y) - 0.0008: return "pegbox"
     return None
 vclass = {}
@@ -198,16 +200,54 @@ for f in bm.faces:
     if sat < 0.30 and mx > 0.22:
         dele.append(f); cuts["pegbox_strings"] += 1
 bmesh.ops.delete(bm, geom=dele, context="FACES_ONLY")
-# vertices of faces that straddle a cut stay: push them under the new parts
+# vertices of faces that straddle a cut stay: push them under the new parts (and mark them: their normals are redone)
+mv = bm.verts.layers.int.new("moved")
 for v in bm.verts:
-    k = vclass.get(v.index)
+    k = vclass.get(v.index); z0 = v.co.z
     if k == "board" and v.co.y >= HEEL - 0.004: v.co.z = min(v.co.z, glue(v.co.y) - 0.0008)
     elif k == "bridge": v.co.z = min(v.co.z, plate_at(v.co.x, v.co.y) - 0.0003)
     elif k == "tail_stub": v.co.z = min(v.co.z, D["tail"]["z"] + 0.0005)
+    if v.co.z != z0: v[mv] = 1
+# the Meshy plate has no surface under its fused bridge feet: cap the holes left there (flat, UVs from the rim)
+ob_b = max(0.005, 0.009 * K) + 0.003
+rim = [e for e in bm.edges if e.is_boundary and all(abs(v.co.y - yb) <= ob_b and abs(v.co.x) <= 0.065 * K and v.co.z < plate_at(v.co.x, v.co.y) + 0.003 for v in e.verts)]
+if rim:
+    old_faces = set(bm.faces)
+    res = bmesh.ops.holes_fill(bm, edges=rim, sides=0)
+    newf = [f for f in res["faces"]]
+    for f in newf:
+        f.smooth = True
+        for l in f.loops:
+            src = next((l2 for l2 in l.vert.link_loops if l2.face in old_faces), None)
+            if src is not None: l[uvl0].uv = src[uvl0].uv.copy(); f.material_index = src.face.material_index
+            l.vert[mv] = 1
+    cuts["capped_holes"] = len(newf)
 loose = [v for v in bm.verts if not v.link_faces]
 bmesh.ops.delete(bm, geom=loose, context="VERTS")
 bm.to_mesh(me); bm.free(); me.update()
 log("cut faces:", cuts)
+# the Meshy custom (split) normals do not follow moved vertices: give the corners of moved vertices fresh normals
+moved = np.zeros(len(me.vertices), dtype=np.int32); me.attributes["moved"].data.foreach_get("value", moved)
+if moved.any():
+    cn = np.zeros(len(me.loops) * 3); me.corner_normals.foreach_get("vector", cn); cn = cn.reshape(-1, 3)
+    vn = np.zeros(len(me.vertices) * 3); me.vertex_normals.foreach_get("vector", vn); vn = vn.reshape(-1, 3)
+    lv = np.zeros(len(me.loops), dtype=np.int32); me.loops.foreach_get("vertex_index", lv)
+    # the plate's normals around: average the corner normals of unmoved neighbours (rings outwards until found)
+    ev = np.zeros(len(me.edges) * 2, dtype=np.int32); me.edges.foreach_get("vertices", ev); ev = ev.reshape(-1, 2)
+    nb = [[] for _ in range(len(me.vertices))]
+    for a_, b_ in ev: nb[a_].append(b_); nb[b_].append(a_)
+    vsum = np.zeros((len(me.vertices), 3)); np.add.at(vsum, lv, cn)
+    for v in np.nonzero(moved)[0]:
+        ring, seen, acc = {int(v)}, {int(v)}, np.zeros(3)
+        for _ in range(6):
+            ring = {w for u in ring for w in nb[u] if w not in seen}; seen |= ring
+            good = [w for w in ring if not moved[w]]
+            if good: acc = vsum[good].sum(0); break
+        n_ = acc / (np.linalg.norm(acc) or 1) if acc.any() else vn[v]
+        cn[lv == v] = n_
+    me.normals_split_custom_set([tuple(c) for c in cn])
+    log("normals redone for", int(moved.sum()), "moved vertices")
+me.attributes.remove(me.attributes["moved"])
 
 # ------------------------------------------------------------------------------------------------------ materials
 def mat(name, color, rough, metal=0.0, coat=0.0):
@@ -412,9 +452,10 @@ def build_strings():
         # silk wraps (mat 1): over the winding on the peg, and the last stretch before the tailpiece
         silk_faces = []
         f1, _ = tube(bmt, path[: ni - 1], r * 1.18, nseg, uvl); silk_faces += f1
-        T = Vector(path[-1]); Bp = Vector(path[-2]); L = 0.22 * (T - Bp).length
+        bi = SPEC["strings"][i]["path_bridge_index"]
+        T = Vector(path[bi + 1]); Bp = Vector(path[bi]); L = 0.22 * (T - Bp).length
         a = T + (Bp - T).normalized() * L
-        f2, _ = tube(bmt, [tuple(a), tuple(T)], r * 1.15, nseg, uvl); silk_faces += f2
+        f2, _ = tube(bmt, [tuple(a), tuple(T)] + [tuple(p) for p in path[bi + 2:]], r * 1.15, nseg, uvl); silk_faces += f2
         for f in silk_faces: f.material_index = 1
         o = new_obj(f"string_{name}", bmt, mats); objs.append(o)
     return objs
@@ -453,7 +494,7 @@ def build_tuners():
         if not D["tail"]["tuners"][i]: continue
         T = s["T"]; r = D["diameter"][i] / 2
         base_z = D["tail"]["z"]
-        sc = 1.0 if KIND == "cello" else 0.6
+        sc = 1.0 if KIND == "cello" else 0.62
         box(bmx, (T[0], T[1] + 0.0005 * sc, base_z + 0.0035 * sc), 0.0042 * sc, 0.0105 * sc, 0.0035 * sc, bevel=0.0012 * sc)    # body over the string end
         # thumb screw behind it (towards the end of the tailpiece)
         n = 20; rr = 0.0032 * sc; zc0, zc1 = base_z + 0.006 * sc, base_z + 0.016 * sc; yc = T[1] - 0.0125 * sc
