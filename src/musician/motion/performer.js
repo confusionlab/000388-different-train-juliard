@@ -257,23 +257,9 @@ export class Performer {
         shR = pose.p.get('upperarm_r');
       }
       report.trunkReach = s;
-      // still out of reach (short arms near the tip / on the far string): the bow is let off square about the contact so the frog end
-      // comes back towards the body, as small players do; the extra skew is reported
-      const need2 = v3.dist(shR, wristEst()) - 0.985 * (this.armR.L1 + this.armR.L2) - 0.04;
+      // (round 1-2 let the bow off square by up to 10 deg where cellist_C's short arms could not reach; dropped in round 3 with
+      // the rebuilt body E: the bow stays square to the string + the planned skew)
       report.reachSkew = 0;
-      if (need2 > 0 && this.bowHand.ref) {
-        const arm = Math.max(0.2, v3.dist(v3.add(m3.mulv(T.R, bp.contact), T.p), wristEst()));
-        const ang = Math.min(10 * DEG, Math.atan(0.9 * Math.tanh(need2 / 0.08) * 0.08 / arm) * 1.0);
-        let best = null;
-        for (const sg of [1, -1]) {
-          const b2 = this.placer.place({ ...B, skew: (B.skew || 0) + sg * ang }, tipSign);
-          const T2 = { R: m3.mul(T.R, b2.R), p: v3.add(m3.mulv(T.R, b2.p), T.p) };
-          const a2 = this.bowHand.adapt(B.u); const hb = this.bowHand._handBF(a2.R, a2.K);
-          const d = v3.dist(shR, v3.add(m3.mulv(T2.R, hb.p), T2.p));
-          if (!best || d < best.d) best = { d, b2, T2, sg };
-        }
-        bp = best.b2; Tb = best.T2; report.reachSkew = best.sg * ang / DEG;
-      }
     }
     // ---------------- head guard: the head stays clear of the neck / pegbox / pegs (the trunk's reach and sway move it; the cello
     // does not move). If the real head skin comes within headClear of the instrument, the neck joints tilt the head away along
