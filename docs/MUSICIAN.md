@@ -1802,6 +1802,93 @@ close for these bodies (arms overlap, above). violin_left's thumb is 18 mm off i
 Prop rotations are 0.06-0.12 deg off the bake in the evaluated sequence (~1 mm at the bow's far end); the Newton correction of the Euler keys did
 not change the evaluated result, so the residual is in Sequencer's own evaluation.
 
+## Fast iteration (`tools/musician/quick.sh`, `bake_par.mjs`, `fast/`, the hands-lab project)
+
+Speed policy (user, 10 Dec): judge a change on a short window, at low resolution, in minutes; bake and render whole takes only at milestones.
+The tools below do that. All numbers are from the round 6 engine (72a775b) on the RTX 5090 / Ryzen 9950X machine, idle unless noted.
+
+**Quick window, one command** (Git Bash, repo root; uses the working tree's engine):
+
+```
+tools/musician/quick.sh <cellist|violin_right|violin_left|viola_right|cello|violin|viola> <score.json|demo> <t0> <t1>
+    [--views t_front,lh_side] [--step 2] [--warm 1] [--res 640x480] [--procs 4]     # Blender QA (default)
+    [--ue [--cams LeftHand,Fingerboard]]                                           # quick Unreal render in the hands-lab project
+    [--bake-only] [--name n] [--out dir] [--no-cache] [-- <extra bake.mjs args>]
+-> T:\unreal\musician\quick\<name>\  bake\ (anim, props, qa, metrics), <name>.mp4, <name>_strip.jpg, quick.json (timings, metrics headline)
+```
+
+It bakes frames round(t0 x 30) .. round(t1 x 30) of the take after running the engine, without writing, over `--warm` seconds before the
+window. Then it renders the window with `bl_qa.py` in 4 parallel Blender processes and joins the images into one MP4: the views side by side,
+take frame and time burnt in, and the window's audio. The contact strip holds every 8th frame. `--ue` runs `handslab.ps1 -Quick -Project lab` on the
+window bake instead. Measured for a 2 s violin_right window (frames 255-315, 7th position):
+
+| step | before (morning of 10 Dec) | now |
+|---|---|---|
+| window bake (61 frames + 1 s warm-up) | 97 s (r6 engine; first-frame solves ~90 s) | 4.1 s (cached once-per-take solves, faster `nearest()`) |
+| review: Blender QA, 2 views | 43 s (same tool, 4 processes) | 43 s; each Blender process spends ~15 s importing the body, so under load (other agents' Blender jobs) it took 58-90 s |
+| review: Unreal | lab round in the MH project: queue for the MH slot (15 min for m8), build 49 s, render 6.5 min at 1280x720 / 8 temporal samples, 3 cameras | `--ue`: 59 s total in the lab project (build 24 s, render 31 s at 960x540 / 1 sample, 2 cameras), no MH queue |
+| fix -> visible result | ~2.3 min (Blender) / 8-25 min (Unreal, with the MH queue) | 48 s (Blender) / 63 s (Unreal) |
+
+Important: **a window is not a frame-exact replica of the whole-take bake.** The left-hand solve is regularised towards the previous frame,
+and the directions its targets do not pin down keep whatever the history gave them. Above all that is the thumb, then the hand frame along the board
+and finger shapes in high positions. Measured with `fast/window_check.mjs` (2 s windows every 4 s, against the whole take): a longer warm-up
+does not help (1 s and 3 s give the same offsets). After 3 s of warm-up the right hand, arm, trunk and head agree within 0.24 deg, but the left thumb
+differs by a median of 17 deg (cellist) / 38 deg (viola_right), and the left fingers by a median of 2-3 deg with a worst case of ~60 deg. A window is
+therefore a valid realisation of the engine for that passage. Confirm a fix on the whole take before calling it done. Proposed fix (to [motion],
+PROGRESS 10 Dec 13:55): a weak history-free pull on those directions, so the state forgets in about a second. Windows would then be exact
+after a short warm-up, and chunked parallel bakes would work.
+
+**bake.mjs window flags** (opt-in; the default output is byte-identical to before, checked on violin and cello):
+`--f0 k0 --f1 k1` (frames of the take grid t = t0 + k / fps; output frame 0 = frame k0; metrics "worst" frame numbers stay take frames),
+`--warm s` (engine run over the s seconds before k0, not written), `--metrics-from k`, `--raw-metrics` (per-frame metric arrays for merging),
+`--count` (frames, duration), `--cache [--cache-dir d]`. Before a window that starts after frame 0, the engine first evaluates frame 0
+(not written; `--no-prime` skips it). The engine computes a few values on the first frame it sees: the bow grip table (from that frame's body), the
+bow tip side, the violin / cello hold and the knees. A window started cold at t0 used to build a different grip table.
+
+**Once-per-take cache** (`fast/once_cache.mjs`, `bake.mjs --cache`; quick.sh and bake_par.mjs use it). After the first frame, the grip table, the
+reference grip, the holds, the knees and the bow tip side are stored with `v8.serialize`, which keeps doubles exact. Class instances such as
+the cello hold's `PointCloud` get their prototypes re-attached from the engine's exported classes. The key is a SHA-1 of every file under
+`src/musician`, `src/train/procplay_rigs.js`, the command line minus output / window flags, the rig, skin, points, spec, bow, base and score files,
+and the values of every environment variable the engine reads. Any engine edit therefore solves afresh once. Byte-identical outputs with and
+without the cache (violin + cello windows, r5 and r6 engines). Saves ~90 s (violin) / ~60 s (cello) per process on r6, 9-16 s on r5. Cache files:
+`T:\unreal\musician\speed\cache\<sha1>.v8` (60-250 KB each; delete freely).
+
+**Engine profile and speedups** (`node --cpu-prof`; 300-frame windows). On r6, `PointCloud.nearest()` took 30 % (violin) / 54 % (cellist) of the
+frame time: the left hand's `heelClear` and the metrics' `bodyInstrument` query it hundreds of times per frame, and it built a string key for
+each of 125-343 grid cells per query. Now it uses integer cell keys and skips cells whose box is farther than the best point so far. That is the same
+cells in the same order with the same strict test, so the results are bit-identical. `sdf()` gets the same treatment (commit 1e2c5fd). Full four-player demo
+set (`bake.mjs`, one process per player): **486 s -> 151 s**, all 12 files byte-identical; per frame violin 88 -> 55 ms, cellist 252 -> 78 ms.
+Remaining hot spots: metrics 25-38 % of a frame (`fingerOverlap`, `bodyInstrument`, `bowBody`), the brain's planning ~3 s per process
+(`planBowing`), and the joint left-hand solve.
+
+**Parallel bakes** (`bake_par.mjs`):
+
+```
+node tools/musician/bake_par.mjs --out <dir> [--set demo4 | --job "label:player:kind:score.json" ...] [--procs n] [-- <extra bake.mjs args>]
+     [--chunk s --overlap 2 --warm 2 --tol 0.5]      # time chunks (see below)
+-> <dir>/<label>_{anim,props,qa,metrics}.json (+ bake_par.json); --set demo4 = cello, violin_right, violin_left, viola_right (hands-lab ready)
+```
+
+By default it runs one cached process per take, all in parallel; at most one process per 1.5 GB of free memory, because Blender and bakes ran out of
+memory at 24 + 6 processes. Output is byte-identical to `bake.mjs`, including the metrics, which are re-summarised from the per-frame records.
+Time chunks (`--chunk s`) bake overlapping chunks with a warm-up and splice them where both agree within `--tol` deg over the overlap.
+A seam that does not converge is re-baked as one process. With the current engine the seams do not converge (the memory above), so chunking
+falls back to serial re-bakes and is not useful until the left hand forgets its history.
+
+**Separate hands-lab project.** `C:\Users\Kiha Ahn\Unreal\DT_HandsLab\DT_HandsLab.uproject` is a full copy of `DifferentTrains_MH`
+(content + config + shader cache, 18 GB, copied in 32 s). `handslab.ps1 -Project lab` builds and renders there with its own lock
+(`handslab_lab.lock`), build log (`hl_lab.log`, engine log `hl_build_lab.log` through `hl_build_lab.py`) and render-queue file. It writes "lab
+project" CLAIM / DONE lines and only waits for Unreal processes on that project, so motion reviews no longer queue behind [characters] /
+[integration] work in the MH project. The GPU lock stays shared. `lab_sync.ps1` (run by `-Project lab`; `-NoWait` skips rather than waits while
+a project is open) mirrors `Content/MH` and `Content/DT` from the MH project and copies newer files of `Content/Musician/Instruments`, `Materials`,
+the DDC and `Config`. The lab's generated assets (`/Game/Musician/Anim`, `Seq`, `Render`, `Maps`) are never touched. `handslab.ps1 -Quick`:
+quality review, 1 temporal sample, 960 x 540, no interim clothes, cameras LeftHand + Fingerboard, 8 warm-up frames, prop meshes not
+re-imported (each can still be set). Its clip labels are window frames (0 = the window's first frame).
+
+**Checks.** `fast/bake_diff.mjs <bakeA> <bakeB> [--tol deg]`: per-bone angle (from the quaternion chord, not acos, which loses ~0.2 deg near
+identity to the JSON's 6 decimals), position and props differences on the take frames both bakes share (aligned by `audio_t0`).
+`fast/window_check.mjs`: the window-vs-whole-take survey above.
+
 ## Status
 
 See `T:\unreal\musician\PROGRESS.md`.

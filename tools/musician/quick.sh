@@ -45,7 +45,9 @@ if [ $BAKEONLY = 0 ] && [ $MODE = blender ]; then
   T=$(now)
   # frames split over $PROCS Blender processes (each imports the body once; Workbench ~0.2 s per image)
   ALL=$(seq 0 $STEP $((NF - 1)) | tr '\n' ' ')
-  N=$(echo $ALL | wc -w); per=$(( (N + PROCS - 1) / PROCS )); i=0; pids=()
+  # one process per ~20 frames x views >= 40 images: each Blender spends ~15 s importing the body, so few frames want few processes
+  N=$(echo $ALL | wc -w); NV=$(echo $VIEWS | tr ',' ' ' | wc -w); NP=$(( (N * NV + 39) / 40 )); [ $NP -gt $PROCS ] && NP=$PROCS; [ $NP -lt 1 ] && NP=1
+  per=$(( (N + NP - 1) / NP )); i=0; pids=()
   rm -rf "$OUT/qa"; mkdir -p "$OUT/qa"
   for chunk in $(echo $ALL | xargs -n $per | tr ' ' ','); do
     "$BLENDER" -b -P tools/musician/bl_qa.py -- "$OUT/bake/${K}_qa.json" --frames $chunk --views $VIEWS --out "$OUT/qa" --res $RES > "$OUT/qa_$i.log" 2>&1 &
