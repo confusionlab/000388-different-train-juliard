@@ -25,6 +25,11 @@ ap.add_argument("--sigma-s", type=float, default=3.0, help="pore band edge, px a
 ap.add_argument("--sigma-l", type=float, default=160.0, help="form band edge, px at 8K")
 ap.add_argument("--sigma-s-albedo", type=float, default=2.5, help="pore / freckle band edge of the base colour, px of its own size (2K)")
 ap.add_argument("--source", type=float, default=0.0, help="weight of the source model's mid-band colour (bl_src_albedo.py <p>_srcuv.png), 0 = off")
+ap.add_argument("--source-tone", type=float, default=0.0, help="weight of the source model's overall skin tone (needs --source), 0 = Epic's tone")
+ap.add_argument("--src-dark", type=float, default=0.45, help="darkest source mid-band value let through (log units; brows, stubble)")
+ap.add_argument("--tone-lum", type=float, default=0.3, help="share of the source's brightness offset (its texture has baked light)")
+ap.add_argument("--tone-resid", type=float, default=0.6, help="share of the source's regional low-band colour inside the face window")
+ap.add_argument("--tone-clip", type=float, default=0.25, help="clip of that regional difference, log units")
 ap.add_argument("--qa", action="store_true")
 a = ap.parse_args()
 S = f"{CFG['work']}/skin/{a.player}"
@@ -92,11 +97,11 @@ if a.source > 0 and os.path.exists(f"{S}_srcuv.png"):
     # the source model's own colour detail (brows, lips, lids, freckles, stubble shadow) replaces Epic's middle band where the source skin
     # was found close to the head (< 3-6 mm), looks like skin (hair, glasses, clothing rejected by colour distance to its cheek median) and
     # lies in the face mask; Epic keeps the overall tone (low band, chosen against the sheet) and the pores (high band)
-    sb = cv2.resize(cv2.imread(f"{S}_srcuv.png")[..., ::-1].astype(np.float32) / 255.0, (hb, hb), interpolation=cv2.INTER_CUBIC)
+    sb = cv2.resize(cv2.imread(f"{S}_srcuv.png").astype(np.float32) / 255.0, (hb, hb), interpolation=cv2.INTER_CUBIC)  # BGR like the base colour
     dist = cv2.resize(np.load(f"{S}_srcuv_dist.npy"), (hb, hb), interpolation=cv2.INTER_NEAREST)
     slin = np.where(sb <= 0.04045, sb / 12.92, ((sb + 0.055) / 1.055) ** 2.4)
     SL = np.log(np.clip(slin, 1e-4, 1))
-    lab = cv2.cvtColor(np.clip(sb, 0, 1).astype(np.float32), cv2.COLOR_RGB2Lab)
+    lab = cv2.cvtColor(np.clip(sb, 0, 1).astype(np.float32), cv2.COLOR_BGR2Lab)
     cheek = np.zeros((hb, hb), bool); cheek[int(0.47 * hb):int(0.55 * hb), int(0.30 * hb):int(0.38 * hb)] = True
     cheek[int(0.47 * hb):int(0.55 * hb), int(0.62 * hb):int(0.70 * hb)] = True
     ok = cheek & (dist < 0.004)
@@ -111,9 +116,31 @@ if a.source > 0 and os.path.exists(f"{S}_srcuv.png"):
     SL = np.where((wdist > 0)[..., None], SL, L)                                    # no source: Epic (keeps the band split finite)
     slo, smid, shi = split(SL, max(1.5, 2.0 * hb / 2048), a.sigma_l * scb)
     smid = smid - np.median(smid[Ws > 0.5], axis=0) if (Ws > 0.5).sum() > 100 else smid
-    smid = np.clip(smid, -0.45, 0.2)                                                 # baked highlights and hair edges of the source
+    smid = np.clip(smid, -a.src_dark, 0.2)                                                 # baked highlights and hair edges of the source
     L2 = L2 + Ws[..., None] * (smid - mid * (1 - Mb * (1 - a.k_albedo)))
     rep["source_cover"] = float((Ws > 0.5).mean()); rep["source_ref_lab"] = ref.tolist()
+    if a.source_tone > 0:
+        # overall tone from the source too: (1) one log-colour offset for the whole head = source cheek median - Epic cheek median
+        # (keeps head and ears consistent), (2) a share of the remaining low-band difference (regional colour: pale forehead, rosier
+        # cheeks, stubble-shadowed jaw) inside the face window where the source is skin, smoothed so no seam follows the hairline
+        okc = cheek & (dist < 0.004) & (wskin > 0.5)
+        okc = okc if okc.sum() > 100 else (Ws > 0.5)
+        delta = np.median((slo - lo)[okc], axis=0)
+        # the source texture carries baked flat light (much brighter than an albedo): its hue / chroma is taken fully, its
+        # brightness only by tone_lum
+        lum = float(delta.mean()); delta = delta - lum + a.tone_lum * lum
+        resid = np.clip(slo - lo - delta, -a.tone_clip, a.tone_clip)
+        wt = np.zeros((hb, hb), np.float32)
+        wt[int(0.22 * hb):int(0.70 * hb), int(0.24 * hb):int(0.76 * hb)] = 1
+        wt = cv2.GaussianBlur(wt, (0, 0), 0.03 * hb) * cv2.GaussianBlur((wskin * wdist).astype(np.float32), (0, 0), 0.01 * hb) * mask(hb)
+        L2 = L2 + a.source_tone * (delta[None, None, :] + a.tone_resid * wt[..., None] * resid)
+        bf = f"{S}_T_Body_BC_VT.png"
+        if os.path.exists(bf):   # same offset on the body (hands, neck seam) -> <p>_body_albedo.png (ue_skin_apply imports it)
+            bb = cv2.imread(bf)[..., :3].astype(np.float32) / 255.0
+            bl = np.where(bb <= 0.04045, bb / 12.92, ((bb + 0.055) / 1.055) ** 2.4) * np.exp(a.source_tone * delta)[None, None, :]
+            bs = np.where(bl <= 0.0031308, bl * 12.92, 1.055 * np.clip(bl, 0, None) ** (1 / 2.4) - 0.055)
+            cv2.imwrite(f"{S}_body_albedo.png", np.clip(bs * 255 + 0.5, 0, 255).astype(np.uint8)); del bb, bl, bs
+        rep["tone_delta_log"] = delta.tolist(); rep["tone_resid_cover"] = float((wt > 0.5).mean())
 lin2 = np.exp(L2)
 s2 = np.where(lin2 <= 0.0031308, lin2 * 12.92, 1.055 * np.clip(lin2, 0, None) ** (1 / 2.4) - 0.055)
 cv2.imwrite(f"{S}_head_albedo.png", np.clip(s2 * 255 + 0.5, 0, 255).astype(np.uint8))
