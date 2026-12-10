@@ -121,6 +121,26 @@ The same format as `T:\unreal\metahuman\anim\cellist_body_anim.json` (UE local b
 see `tools/unreal/metahuman/bl_retarget.py` and `ue_anim.py`), plus `props.json`: per frame the instrument and bow world
 transforms (cm, Unreal axes), and optionally per-string vibration amplitude for a string shader.
 
+`props.json` in detail (what the hands lab reads; added 10 Dec by the Unreal agent, announced in PROGRESS.md):
+
+```jsonc
+{
+  "fps": 30, "frames": N,                       // frame i = frame i of the anim JSON (same clock, same first frame)
+  "player": "cellist",                          // optional: /Game/DT/Players/<player>/MI_* materials are reused for interim meshes
+  "props": {
+    "instrument": { "static_mesh": "/Game/Musician/Instruments/...",     // the asset the actor shows (its pivot = the asset origin)
+                    "p": [[x, y, z], ...],      // per frame: the actor's location, cm
+                    "q": [[x, y, z, w], ...],   // per frame: the actor's rotation, Unreal quaternion (same convention as the anim JSON)
+                    "mesh": { "fbx": "...", "ue_bounds_cm": [[min], [max]] } },   // optional: imported if the asset is missing; bounds checked
+    "bow": { ... }
+  },
+  // both in the MetaHuman's COMPONENT space (the character actor at the origin, no rotation), Unreal axes (x forward, y right, z up)
+  "markers": { "instrument": { "bridge_top": [..], "nut": [..] }, "bow": { "hair_frog": [..], "hair_tip": [..] } },  // optional, prop-local cm
+  "checks": [ { "frame": f, "component": { "index_03_l": [x, y, z], ... } } ],   // optional: bone positions the bake expects at frame f
+  "audio": "<wav>"                              // optional: t = 0 at frame 0, muxed into the review clips
+}
+```
+
 ### Score input (demo now, the real score later)
 
 `tools/musician/scores/<name>.json`:
@@ -136,6 +156,55 @@ to the board, with no skin through strings or board. The hair touches the string
 planned sounding point, square to the string within the planned skew. There are no finger pops (< 15 deg/frame outside fast
 drops). A cellist and a violinist reviewing the close-ups find nothing unnatural: thumb placement, hand frame, finger curvature,
 lifted-finger behaviour, shifts, vibrato, bow hold, wrist and finger flexibility, elbow levels, bow distribution, crossings.
+
+## Unreal: the hands lab
+
+A review stage in the MetaHuman project `DifferentTrains_MH` (the main project is never touched): map
+`/Game/Musician/Maps/MH_HandsLab`, one stage set per placement, 20 m apart (cello at the origin, the violin test set at x = 20 m).
+Each set: dark grey cyc (a closed cylinder, 12 m across, its floor at z = 0), a black seat under the pelvis, key / fill / two rim
+rect lights, manual exposure (EV 9.6), no bloom, vignette or motion blur; the character's blueprint (`BP_MHC_<character>`, body
+animated by an AnimSequence imported from the anim JSON); the instrument and the bow as separate static-mesh actors keyed every
+frame from `props.json`; six follow cameras.
+
+One command (Windows PowerShell):
+
+```
+powershell -ExecutionPolicy Bypass -File tools/musician/unreal/handslab.ps1 -Round r01 [-Bake interim|latest|<dir>] [-Placements cello,violin]
+    [-Frames 200-499] [-Cams Wide,LeftHand] [-Quality final] [-Res 1280x720] [-Temporal 8] [-Character "violin=violin_right"] [-Shaders]
+```
+
+| step | script | what it does |
+|---|---|---|
+| interim bake | `bl_props_interim.py` (Blender, on a `bl_retarget.py` blend) | Until the motion bakes exist: the current procplay performance. Static meshes of the full-resolution cello / violin and bows with the real strings and hair ribbon (the same functions as `tools/unreal/blender_export_players.py`), written in the frames of the source rig's `instrument` / `bow` bones, and their per-frame transforms in the MetaHuman's component space (`R_ue = S Rmw^T Rw S`, `P_ue = 100 S Rmw^T (Pw - t_mw)`, `S = diag(1, -1, 1)`, exactly the mapping `bl_retarget.py` uses for the bones). Markers (bridge top, nut, hair frog / tip) and checks at frames 200 and 660. |
+| build | `hl_build.py` via `tools/unreal/metahuman/mh.ps1 -NoGpu` | Imports the anim JSON (`hl_common.import_anim`, the `ue_anim.py` method), imports / reuses the prop meshes (materials `/Game/DT/Players/<player>/MI_*`), builds the stage, `SEQ_HandsLab_<score>_<placement>` (body, props, cameras) and one copy per camera `..._<Cam>`, writes the render queue (`/Game/Musician/Render/Q_HL_*`, path in `T:\unreal\musician\unreal\render_queue.txt`) and `build.json` with every check. About 30 s. |
+| render | `tools/unreal/metahuman/mh_render.ps1 -Queue ...` | Movie Render Queue `-game` run, Lumen `final` settings, 1280 x 720, temporal samples 8 for iteration. Waits for the shared `gpu.lock` before claiming the MH slot. |
+| media | `hl_encode.py` (venv python, ffmpeg, Pillow) | `<placement>_<Cam>.mp4` (camera and anim frame number burnt in), `<placement>_grid.mp4` (all six cameras, synchronised, 3 x 2), `contact_sheet.jpg` (cameras x 6 frames, the check frames included). |
+
+Output: `T:\unreal\musician\renders\<round>\`. The chain writes CLAIM / DONE lines for the MH project into
+`T:\unreal\musician\PROGRESS.md` itself and waits while any other Unreal process has the project open.
+
+**Inputs.** `-Bake interim`: cello = `T:\unreal\metahuman\anim\cellist_body_anim.json` (read-only) +
+`T:\unreal\musician\unreal\bake\interim\cellist_interim_props.json`; violin test = the `violin_left` procplay clip retargeted onto the
+cellist's MetaHuman body (`bl_retarget.py -- violin_left --mh cellist_C --action violin_left_procplay --work T:/unreal/musician/unreal/work/rt`)
++ `violin_interim_props.json`. `-Bake <dir>` or `latest` (newest folder under `T:\unreal\musician\motion\bake`): `<kind>_anim.json` +
+`<kind>_props.json` per placement (kind = cello / violin / viola).
+
+**Characters.** Any MetaHuman built under `/Game/MH/built/MHC_<name>` can play a placement (`-Character "violin=violin_right"`, or
+`handslab.json` "placements"); the blueprint and body mesh paths follow that layout unless `handslab.json` "characters" names them.
+The anim JSON must be made for that character's skeleton (its fitted body). The violin test set uses the cellist's body today
+because no violin MetaHuman exists yet.
+
+**Cameras** (`handslab.json` "cameras", per instrument): each follows a target computed per frame from the imported animation (the
+editor's own evaluation of the AnimSequence) and the props, smoothed by a centred moving average, at a fixed offset in the player's
+frame (forward = the way she faces, left = from her right to her left clavicle, up): Wide (pelvis-head midpoint, constant), LeftHand
+(index / middle / ring tips, 65 mm), LeftHandThumb (thumb tip blended with the middle knuckle, from behind the neck, 50 mm), BowContact
+(the closest point between the hair and the string line bridge-nut, 85 mm), BowHand (index / middle middle joints and thumb tip, 65 mm),
+Side (spine_05, from her right, 40 mm). Focus distance keyed per frame. Keys cover the render range plus 20 frames.
+
+**Checks** (`build.json`): (1) the bake's `checks` bone positions against the imported AnimSequence evaluated in Unreal (frame index,
+axes, units, root offset; a constant offset would be reported and added to the props); (2) the imported mesh bounds against the bake's
+`ue_bounds_cm` (FBX axes and units). Round 1 (interim bake): bones within 0.0003 cm at frames 200 and 660 for both sets, mesh bounds
+within 0.0005 cm, so the instrument and bow actors stand exactly where the bake put them relative to the hands.
 
 ## Status
 
