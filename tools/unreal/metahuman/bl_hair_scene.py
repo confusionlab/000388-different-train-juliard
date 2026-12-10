@@ -7,8 +7,13 @@ from mathutils import Matrix, Vector
 
 W = "T:/unreal/metahuman"
 HAIR = f"{W}/hair"
-TMP = f"{HAIR}/tmp"
-HEAD_FBX = f"{W}/body/cellist_B_mh_head.fbx"
+PLAYER = os.environ.get("HAIR_PLAYER", "cellist")      # the other players: hair/<player>/tmp, grown on body/<player>_built_face.fbx (hair_quiff.py)
+if PLAYER == "cellist":
+    TMP = f"{HAIR}/tmp"
+    HEAD_FBX = f"{W}/body/cellist_B_mh_head.fbx"
+else:
+    TMP = f"{HAIR}/{PLAYER}/tmp"
+    HEAD_FBX = os.environ.get("HAIR_HEAD", f"{W}/body/{PLAYER}_built_face.fbx")
 
 
 def load_head(albedo=True):
@@ -22,7 +27,14 @@ def load_head(albedo=True):
     J = {n: np.array(arm.matrix_world @ arm.data.bones[n].head_local) for n in ("head", "FACIAL_L_Eye", "FACIAL_R_Eye")}
     J["head_matrix"] = np.array(arm.matrix_world @ arm.data.bones["head"].matrix_local)
     if albedo:
-        col = np.load(f"{TMP}/head_col.npy")
+        if PLAYER == "cellist":
+            col = np.load(f"{TMP}/head_col.npy")
+        else:      # source colours on the head; the haired scalp toned down (undercoat via 'cover' = hair mask)
+            gz = np.load(f"{TMP}/geo.npz"); col = np.concatenate([gz["head_col"], np.zeros((len(gz["head_col"]), 1), np.float32)], 1)
+            if os.path.exists(f"{TMP}/cover.npy"):
+                col[:, 3] = np.load(f"{TMP}/cover.npy")
+        if len(col) != len(head.data.vertices):
+            raise RuntimeError("head colour count mismatch %d vs %d" % (len(col), len(head.data.vertices)))
         rgba = np.concatenate([col[:, :3], np.ones((len(col), 1), np.float32)], 1)
         ca = head.data.color_attributes.new("albedo", "FLOAT_COLOR", "POINT")
         ca.data.foreach_set("color", rgba.ravel())
@@ -66,7 +78,7 @@ def load_head(albedo=True):
         mr.inputs[1].default_value = 0.0006; mr.inputs[2].default_value = 0.0032; mr.inputs[3].default_value = 0.0; mr.inputs[4].default_value = 1.0
         mr2 = N("ShaderNodeMapRange"); nt.links.new(y, mr2.inputs[0])                    # the part ends at the crown
         mr2.inputs[1].default_value = HP.PART_END_Y - 0.03; mr2.inputs[2].default_value = HP.PART_END_Y; mr2.inputs[3].default_value = 0.0; mr2.inputs[4].default_value = 1.0
-        off_part = math_("MAXIMUM", mr.outputs[0], mr2.outputs[0])
+        off_part = math_("MAXIMUM", mr.outputs[0], mr2.outputs[0]) if PLAYER == "cellist" else 1.0
         cvn = N("ShaderNodeAttribute"); cvn.attribute_name = "cover"
         fac = math_("MULTIPLY", math_("MULTIPLY", cvn.outputs["Fac"], off_part), HP.SCALP_UNDERCOAT)
         mix = N("ShaderNodeMix"); mix.data_type = "RGBA"

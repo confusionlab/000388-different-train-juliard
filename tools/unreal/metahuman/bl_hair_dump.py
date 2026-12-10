@@ -14,11 +14,19 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 W = "T:/unreal/metahuman"
-HEAD = f"{W}/body/cellist_B_mh_head.fbx"
-REF_HEAD = f"{W}/body/cellist_mh_head.fbx"
-GLB = f"{W}/head/meshy_a/model.glb"
-XFORM = f"{W}/head/a_xform.json"
-OUT = f"{W}/hair/tmp/geo.npz"
+PLAYER = os.environ.get("HAIR_PLAYER", "cellist")
+if PLAYER == "cellist":
+    HEAD = f"{W}/body/cellist_B_mh_head.fbx"
+    REF_HEAD = f"{W}/body/cellist_mh_head.fbx"
+    GLB = f"{W}/head/meshy_a/model.glb"
+    XFORM = f"{W}/head/a_xform.json"
+    OUT = f"{W}/hair/tmp/geo.npz"
+else:   # the other players: grow on the assembled (built) face the groom will be bound to; the source model is aligned by the head fit's xform
+    HEAD = os.environ.get("HAIR_HEAD", f"{W}/body/{PLAYER}_built_face.fbx")
+    REF_HEAD = f"{W}/body/{PLAYER}_mh_head.fbx"
+    GLB = os.environ.get("HAIR_GLB", f"T:/dt-work/chars/{PLAYER}/character.glb")
+    XFORM = f"{W}/head/{PLAYER}_a_xform.json"
+    OUT = f"{W}/hair/{PLAYER}/tmp/geo.npz"
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -62,6 +70,21 @@ new, arm, J = load_head(HEAD)
 shift = (J["FACIAL_L_Eye"] + J["FACIAL_R_Eye"]) / 2 - (Jref["FACIAL_L_Eye"] + Jref["FACIAL_R_Eye"]) / 2
 tv = tv + shift
 print("scan shift", shift, "scan bbox", tv.min(0), tv.max(0))
+if PLAYER != "cellist":       # full-body source model: keep the head and neck only
+    eyez = ((J["FACIAL_L_Eye"] + J["FACIAL_R_Eye"]) / 2)[2]
+    keep = (tv[tris][:, :, 2] > eyez - 0.20).all(1)
+    tris, tuv = tris[keep], tuv[keep]
+    print("head crop: triangles kept", int(keep.sum()))
+    # tmp/scan_fix.npy (4x4, optional): rigid ICP of the source's face onto the head (scratch icp.py, hair_quiff.py --stage icp); the head
+    # fit's xform does not land the full-body model on the built face (4-5 cm off for violin_right)
+    _fx = os.path.join(os.path.dirname(OUT), "scan_fix.npy")
+    if os.path.exists(_fx):
+        FX = np.load(_fx); tv = tv @ FX[:3, :3].T + FX[:3, 3]
+        print("scan_fix applied")
+    else:
+        FX = np.eye(4)
+    _sh = np.eye(4); _sh[:3, 3] = shift
+    np.save(os.path.join(os.path.dirname(OUT), "source_xform.npy"), FX @ _sh @ X)    # source glb object space -> head space (QA renders)
 scan_col = np.zeros((len(tv), 3), np.float32); cnt = np.zeros(len(tv))
 for t, uv in zip(tris, tuv):
     for k in range(3):
@@ -101,7 +124,32 @@ for i in np.unique(skin_t):
     hit = bvh2.ray_cast(C0, d / L, L + 0.01)
     occl[i] = (L - hit[3]) if hit[0] is not None else 0.0      # metres of surface in front of this vertex (0 = first hit)
 print("occluded skin verts (> 3 mm):", int((occl > 0.003).sum()))
-np.savez_compressed(OUT, head_occl=occl, head_c0=np.array(C0), head_v=hv, head_t=ht, head_mat=hm, head_slots=np.array(names), head_col=col, head_scan_dist=dist,
+extra = {}
+if PLAYER != "cellist":
+    # hair shell of the source model: per skin vertex, distance along the outward normal to the OUTER surface of the source mesh
+    # (ray from 25 cm out towards the vertex, first hit), and the source colour there (the hair's colour over the scalp)
+    me.calc_normals_split() if hasattr(me, "calc_normals_split") else None
+    vn = np.array([v.normal for v in me.vertices]) @ np.linalg.inv(HM[:3, :3])
+    vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12
+    cc = np.array(C0)
+    if (np.sum((hv - cc) * vn, 1) < 0).mean() > 0.5:
+        vn = -vn
+    shell = np.full(len(hv), np.nan, np.float32); shell_col = np.zeros((len(hv), 3), np.float32)
+    for i in np.unique(skin_t):
+        o = Vector(hv[i] + vn[i] * 0.25)
+        loc, nrm, idx, d = bvh.ray_cast(o, Vector(-vn[i]), 0.40)
+        if loc is None:
+            continue
+        shell[i] = 0.25 - d
+        t = tris[idx]; A, B, Cc = tv[t[0]], tv[t[1]], tv[t[2]]
+        v0, v1, v2 = B - A, Cc - A, np.array(loc) - A
+        d00, d01, d11, d20, d21 = v0 @ v0, v0 @ v1, v1 @ v1, v2 @ v0, v2 @ v1
+        den = d00 * d11 - d01 * d01 + 1e-20
+        bv = (d11 * d20 - d01 * d21) / den; bw = (d00 * d21 - d01 * d20) / den
+        shell_col[i] = samp(tuv[idx][0] * (1 - bv - bw) + tuv[idx][1] * bv + tuv[idx][2] * bw)
+    extra = dict(head_vn=vn.astype(np.float32), head_shell=shell, head_shell_col=shell_col)
+    print("shell (m) pcts", np.nanpercentile(shell, [5, 50, 95]))
+np.savez_compressed(OUT, **extra, head_occl=occl, head_c0=np.array(C0), head_v=hv, head_t=ht, head_mat=hm, head_slots=np.array(names), head_col=col, head_scan_dist=dist,
                     scan_v=tv, scan_t=tris, scan_col=scan_col,
                     j_head=J["head"], j_leye=J["FACIAL_L_Eye"], j_reye=J["FACIAL_R_Eye"])
 print("wrote", OUT)

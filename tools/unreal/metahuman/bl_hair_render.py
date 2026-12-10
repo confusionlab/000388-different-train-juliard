@@ -17,7 +17,7 @@ a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 def opt(n, d):
     return a[a.index(n) + 1] if n in a else d
 views = opt("--views", "y000,y030,y-30,y060,y090,y-90,y135,y180,p20").split(",")
-out = opt("--out", f"{S.HAIR}/qa"); os.makedirs(out, exist_ok=True)
+out = opt("--out", f"{S.HAIR}/qa" if S.PLAYER == "cellist" else f"{S.HAIR}/{S.PLAYER}/qa"); os.makedirs(out, exist_ok=True)
 tag = opt("--tag", "")
 resx = int(opt("--res", "1100"))
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -26,9 +26,25 @@ head, arm, J = S.load_head()
 eye = (J["FACIAL_L_Eye"] + J["FACIAL_R_Eye"]) / 2
 hair_all = hair_nohat = None
 if "--nohair" not in a:
-    mat = S.hair_material()
+    if S.PLAYER == "cellist":
+        mat = S.hair_material()
+    else:
+        import hair_params as HP
+        st = HP.STYLES[S.PLAYER]
+        mat = S.hair_material(melanin=st["QA_MELANIN"], redness=st["QA_REDNESS"], roughness=0.3, radial=0.5)
     hair_all = S.build_hair(groups=(0, 1, 2, 3), name="hair_all", mat=mat)       # without the hat: everything
     hair_nohat = S.build_hair(groups=(0, 1, 2), name="hair_hat", mat=mat)        # with the hat: group 3 hidden
+src_objs = []
+if "--source" in a:           # the other players: the source model (aligned by tmp/source_xform.npy) rendered in the same views
+    from mathutils import Matrix
+    b4 = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.environ.get("HAIR_GLB", f"T:/dt-work/chars/{S.PLAYER}/character.glb"))
+    XS = Matrix(np.load(f"{S.TMP}/source_xform.npy").tolist())
+    src_objs = [o for o in bpy.data.objects if o not in b4]
+    for o in src_objs:
+        if o.parent is None:
+            o.matrix_world = XS @ o.matrix_world
+    bpy.context.view_layer.update()
 hat = None
 if "--hat" in a or "--both" in a:
     with bpy.data.libraries.load(f"{S.HAIR}/cellist_hat.blend") as (src, dst):
@@ -72,6 +88,19 @@ def set_view(v):
     if v in ("bunback", "bunside", "hattop", "hatside", "part"):
         sc.render.resolution_x, sc.render.resolution_y = (resx, resx if v == "part" else int(resx * 0.75))
 
+if src_objs:              # first pass: the source alone (render_<view>_src.png), then the groom on the head
+    vis = {o: o.hide_render for o in bpy.data.objects}
+    for o in bpy.data.objects:
+        if o.type not in ("LIGHT", "CAMERA") and o not in src_objs and o.name != "pivot":
+            o.hide_render = True
+    for v in views:
+        set_view(v)
+        sc.render.filepath = f"{out}/render_{v}_src.png"
+        bpy.ops.render.render(write_still=True)
+    for o, h in vis.items():
+        o.hide_render = h
+    for o in src_objs:
+        o.hide_render = True
 modes = [False, True] if "--both" in a else [("--hat" in a)]
 for with_hat in modes:
     if hat:

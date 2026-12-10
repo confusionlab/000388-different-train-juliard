@@ -9,6 +9,11 @@ strand groom and hat: ue_dress.py). Re-run after every ue_character.py build (th
 2. every groom of the build: ray-tracing geometry ON (the path tracer skips strand hair otherwise), strand simulation OFF (deterministic renders);
 3. BP_MHC_<player>_Clothed: a copy for the carriage (ue_body_clothed.py puts the clothed body on it); MH_CLOTHED_COPY=0 skips it;
 4. lists every groom component, its groom / binding and material parameters -> <work>/dress_<player>.json.
+Custom strand groom (replaces the stock Hair groom; brows / lashes / peach fuzz stay stock): <work>/look/<player>_hair_look.json with
+   {"custom": true, "abc": "hair/<player>_hair_ue.abc", "scalar": {MI_Hair parameters}} (groom from hair_quiff.py + hair_export.py, grown on the
+   built face) -> /Game/MH/<player>/hair/GR_<player>_hair (import without conversion; MH_REIMPORT=1 re-imports), binding GB_<player>_hair to
+   the face mesh, MI_<player>_hair (child of MetaHuman MI_Hair), ray-tracing strands on, simulation off; put on the Hair component of every
+   dressed blueprint (and so on the _Clothed copy).
 """
 import json, os, sys, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,8 +70,67 @@ def child_mi(src, name, params):
     return mi, used, known, vecs
 
 
+def custom_groom():
+    """-> (groom, binding, material) from look/<player>_hair_look.json, or None."""
+    f = f"{WORK}/look/{PLAYER}_hair_look.json"
+    if not os.path.exists(f):
+        return None
+    hl = json.load(open(f))
+    if not hl.get("custom"):
+        return None
+    name = f"GR_{PV}_hair"; path = f"{DST}/{name}"
+    if not EAL.does_asset_exist(path) or os.environ.get("MH_REIMPORT") == "1":
+        t = unreal.AssetImportTask()
+        t.filename = f"{WORK}/{hl['abc']}"; t.destination_path = DST; t.destination_name = name
+        t.automated = True; t.replace_existing = True; t.save = True
+        o = unreal.GroomImportOptions(); cs = o.conversion_settings
+        cs.rotation = unreal.Vector(0, 0, 0); cs.scale = unreal.Vector(1, 1, 1); o.conversion_settings = cs     # file is in Unreal space
+        t.options = o
+        TOOLS.import_asset_tasks([t])
+        log("custom groom imported", t.filename, t.imported_object_paths)
+    g = unreal.load_asset(path)
+    if g is None:
+        raise RuntimeError("custom groom import failed")
+    parent = unreal.load_asset("/MetaHumanCharacter/Optional/Grooms/Materials/MI_Hair")
+    ref = unreal.load_asset(f"{BASE}/Grooms/MI_WI_Eyebrows_M_Full_Hair") or unreal.load_asset(f"{BASE}/Grooms/MI_WI_Eyelashes_S_Fine_Hair")
+    if ref is not None and getattr(ref, "parent", None) is not None:
+        parent = ref.parent
+    mpath = f"{DST}/MI_{PV}_hair"
+    mi = unreal.load_asset(mpath) if EAL.does_asset_exist(mpath) else TOOLS.create_asset(f"MI_{PV}_hair", DST, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    MEL.set_material_instance_parent(mi, parent)
+    known = [str(n) for n in MEL.get_scalar_parameter_names(parent)]
+    for k, v in hl.get("scalar", {}).items():
+        if k in known:
+            MEL.set_material_instance_scalar_parameter_value(mi, k, float(v))
+        else:
+            log("custom groom: unknown material parameter", k)
+    MEL.update_material_instance(mi); EAL.save_asset(mpath)
+    m = unreal.HairGroupsMaterial(); m.set_editor_property("material", mi); m.set_editor_property("slot_name", "Hair")
+    g.set_editor_property("hair_groups_materials", [m])
+    import re
+    out = []
+    for r in g.get_editor_property("hair_groups_rendering"):
+        txt = r.export_text().replace("bUseHairRaytracingGeometry=False", "bUseHairRaytracingGeometry=True")
+        txt = re.sub(r'MaterialSlotName="?[^,)"]*"?', 'MaterialSlotName="Hair"', txt) if "MaterialSlotName=" in txt else (txt[:-1] + ',MaterialSlotName="Hair")')
+        r2 = unreal.HairGroupsRendering(); r2.import_text(txt); out.append(r2)
+    g.set_editor_property("hair_groups_rendering", out)
+    groom_setup(g)                       # rt on (again), simulation off, saved
+    skm = unreal.load_asset(f"{BASE}/Face/SKM_MHC_{PV}_FaceMesh")
+    bpath = f"{DST}/GB_{PV}_hair"
+    if EAL.does_asset_exist(bpath):
+        EAL.delete_asset(bpath)
+    bnd = unreal.GroomLibrary.create_new_groom_binding_asset_with_path(bpath, g, skm, 100, None, 0)
+    if bnd is None:
+        raise RuntimeError("custom groom binding failed")
+    EAL.save_asset(bnd.get_path_name(), only_if_is_dirty=False)
+    log("custom groom", g.get_path_name(), "binding", bnd.get_path_name(), "material", mpath, "groups", len(out))
+    info["custom_groom"] = {"groom": g.get_path_name(), "binding": bnd.get_path_name(), "material": mpath}
+    return g, bnd, mi
+
+
 try:
     look = json.load(open(f"{WORK}/look/{PLAYER}_look.json"))
+    CUSTOM = custom_groom()
     gmi = look.get("groom_mi", {})
     for a in EAL.list_assets(f"{BASE}/Grooms", recursive=False):
         o = unreal.load_asset(a.split(".")[0])
@@ -82,6 +146,12 @@ try:
         comps = bp_components(bp)
         for cname in GROOM_COMPS:
             c = comps.get(cname)
+            if cname == "Hair" and CUSTOM and c is not None:
+                c.set_editor_property("groom_asset", CUSTOM[0]); c.set_editor_property("binding_asset", CUSTOM[1])
+                c.set_editor_property("override_materials", [CUSTOM[2]])
+                info["components"].setdefault(bpn, {})[cname] = {"groom": CUSTOM[0].get_path_name(), "binding": CUSTOM[1].get_path_name(), "custom": True}
+                log(bpn, "Hair: custom groom", CUSTOM[0].get_name())
+                continue
             g = c.get_editor_property("groom_asset") if c else None
             if not g:
                 continue

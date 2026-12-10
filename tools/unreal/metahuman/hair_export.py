@@ -8,7 +8,9 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hair_params as HP
 
-W = "T:/unreal/metahuman"; H = f"{W}/hair"; TMP = f"{H}/tmp"
+W = "T:/unreal/metahuman"; H = f"{W}/hair"
+PLAYER = os.environ.get("HAIR_PLAYER", "cellist")      # other players: hair/<p>/tmp/strands.npz (hair_quiff.py) -> hair/<p>_hair(_ue).abc
+TMP = f"{H}/tmp" if PLAYER == "cellist" else f"{H}/{PLAYER}/tmp"
 z = np.load(f"{TMP}/strands.npz")
 pts, counts, group, width, guide = z["pts"], z["counts"], z["group"], z["width_cm"], z["guide"]
 # the groom was grown on cellist_B_mh_head.fbx; the final head (cellist_mh_head.fbx, after the body pass) is the same head moved rigidly.
@@ -49,6 +51,15 @@ def write(out, mode, keep_curve):
 
 
 allc = np.ones(len(counts), bool)
+if PLAYER != "cellist":
+    write(f"{H}/{PLAYER}_hair.abc", "m", allc)
+    write(f"{H}/{PLAYER}_hair_ue.abc", "ue", allc)
+    st = HP.STYLES[PLAYER]
+    json.dump({"player": PLAYER, "style": st["desc"], "strands": int(len(counts)), "points": int(len(pts)),
+               "groups": {str(k): int((group == k).sum()) for k in sorted(set(group.tolist()))},
+               "files": {f"{PLAYER}_hair_ue.abc": "Unreal space (cm, (x,-y,z)*100), import with no conversion; grown on body/%s_built_face.fbx" % PLAYER},
+               "ue_hair_material": st["UE_HAIR"], "offset_m_applied": OFF.tolist()}, open(f"{H}/{PLAYER}_hair.json", "w"), indent=1)
+    print("wrote", f"{H}/{PLAYER}_hair.json"); raise SystemExit(0)
 write(f"{H}/cellist_hair.abc", "m", allc)
 write(f"{H}/cellist_hair_ue.abc", "ue", allc)
 write(f"{H}/cellist_hair_ue_hat.abc", "ue", group != 3)          # hat worn: without the flyaways rooted under the hat

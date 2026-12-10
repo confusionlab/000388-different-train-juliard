@@ -1,10 +1,14 @@
 """Shared numpy helpers for the groom generator (hair_gen.py): mesh queries, debug splat renders. Runs in the helper venv (numpy + scipy)."""
+import os
 import numpy as np
 from scipy.spatial import cKDTree
 
 W = "T:/unreal/metahuman"
 HAIR = f"{W}/hair"
-TMP = f"{HAIR}/tmp"
+# HAIR_PLAYER selects the player: the cellist (default) keeps hair/tmp, the others use hair/<player>/tmp (hair_quiff.py etc.)
+PLAYER = os.environ.get("HAIR_PLAYER", "cellist")
+PDIR = HAIR if PLAYER == "cellist" else f"{HAIR}/{PLAYER}"
+TMP = f"{PDIR}/tmp"
 
 
 def _closest_pt_tri(p, a, b, c):
