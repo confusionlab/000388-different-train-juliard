@@ -120,12 +120,12 @@ foreach ($g in $Garments.Split(",")) {        # every sim must have reached the 
   $fr = if (Test-Path $pj) { [int]((Get-Content $pj -Raw | ConvertFrom-Json).frame) } else { -1 }
   if ($fr -ne $End) { Say "FAILED: $g$Tag stopped at frame $fr of $End"; exit 1 }
 }
-# post-pass: crease-aware push-out per garment (skirts / bodice / sleeves deeper: hem / tuck / armpit vertices can be trapped up to ~4 cm;
+# post-pass: crease-aware push-out per garment (5-6 cm deep: hem / tuck / armpit vertices can be trapped up to ~4.5 cm;
 # the fix never leaves a vertex deeper than the sim had it)
 $fixed = "${Tag}f"
 $procs = @()
 foreach ($g in $Garments.Split(",")) {
-  $d = if ($g -match "skirt|bodice") { " --depth 0.06" } elseif ($g -match "sleeve") { " --depth 0.05" } else { "" }
+  $d = if ($g -match "skirt|bodice") { " --depth 0.06" } else { " --depth 0.05" }
   $procs += Start-Process -FilePath $bl -ArgumentList "-b `"$Blend`" -P `"$here/bl_cloth_fix.py`" -- $g --in `"$Tag`" --out `"$fixed`"$d" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$logs/fix_$g$fixed.log" -RedirectStandardError "$logs/fix_$g${fixed}_err.log"
 }
 foreach ($p in $procs) { $p.WaitForExit() }
