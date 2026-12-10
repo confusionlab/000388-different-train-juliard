@@ -304,6 +304,16 @@ export class LeftHand {
         }
       }
     }
+    if (Number.isFinite(L.tilt) && L.tilt && !process.env.NOTILT) {
+      // left.tilt (brain round 3): roll of the whole hand about the string, + towards the 4th finger (the little-finger side nearer
+      // the board); about the knuckle centre, the sign chosen so + brings the pinky's knuckle down towards the board
+      const esW = m3.mulv(T.R, base.F.es), nW = m3.mulv(T.R, base.F.n);
+      const pk = m3.mulv(base.Rh, m3.tmulv(this.hand.R, v3.sub(this.rig.bone(`pinky_01_${this.sd}`).p, this.Kr)));
+      const sg = v3.dot(v3.cross(esW, pk), nW) < 0 ? 1 : -1;
+      const Rt = m3.axisAngle(esW, sg * L.tilt * DEG);
+      const Rh = m3.mul(Rt, base.Rh);
+      base = { ...base, Rh, W: v3.add(base.K, m3.mulv(Rh, this.wristFromK)) };
+    }
     const targets = this.orderedFingers(L).map((fs, k) => this.fingerTarget(fs, L, T, k));
     const thumbT = this.thumbTarget(L, T);
     const wtp = this.tpw(L);
@@ -465,7 +475,10 @@ export class LeftHand {
       const loose = Math.max(fs.role === 'free' ? this.tpw(L) : 0, restW);
       const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(lerp(1 / 0.0015, 1 / 0.02, loose), 1 / 0.0001, tg.down / 0.45);
       const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
-      const cosA = Math.cos((90 - st.approach) * DEG);
+      // the brain's contact style (round 3 contract): the end phalanx's angle to the board per finger (fingers[i].contact.approach;
+      // flat pad vs upright tip); without it the style's fixed angle
+      const appr = fs.contact && Number.isFinite(fs.contact.approach) ? clamp(fs.contact.approach, 20, 85) : st.approach;
+      const cosA = Math.cos((90 - appr) * DEG);
       const padTol = tg.down > 0.45 ? 0.0025 : 0;        // a pressing pad is compressed on the board beside the string (and deeper in extensions)
       const resid = (fk, th) => {
         const T3 = fk[2];
