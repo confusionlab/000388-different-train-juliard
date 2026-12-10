@@ -99,4 +99,33 @@ STYLES = {
         "UE_HAIR": {"hairMelanin": 0.45, "hairRedness": 0.06, "HairRoughness": 0.38, "RoughnessOverall": 0.5,
                     "MelaninVariationFine": 0.45, "MelaninVariationRough": 0.3, "Desat": 0.2},
     },
+    # hair_fringe.py (straight hair). Angles: azimuth about a vertical axis through E + (0, AZ_CENTRE_Y), 0 = front, 90 = the ear,
+    # 180 = the back; tables are (|azimuth| deg, z rel. to E.z) pairs, linearly interpolated (symmetric left/right unless *_ASYM).
+    "violin_left": {
+        "desc": "dark-brown straight side-swept curtain fringe over the upper forehead (temples covered), medium length over the ear tops, "
+                "full back to the nape with soft tapered ends, soft volume on top",
+        "MASK_LUM": 0.42, "MASK_SMOOTH": 6, "HAIRLINE": (0.30, 0.62), "AZ_CENTRE_Y": 0.09,
+        # roots: scalp above this line (and dark in the source's nearest colour, holes filled ROOT_FILL above the line)
+        "ROOT_Z": [(0, 0.080), (20, 0.076), (32, 0.066), (42, 0.050), (48, 0.030), (52, -0.005), (58, -0.020), (61.5, 0.035),
+                   (120, 0.035), (128, -0.020), (145, -0.072), (165, -0.088), (180, -0.092)],
+        "ROOT_FILL": 0.012,
+        # strand ends: a strand stops when it drops below this line (fringe tips, over the ears, nape); END_TAPER = per-guide jitter (m)
+        "END_Z": [(0, 0.062), (8, 0.058), (16, 0.046), (26, 0.033), (36, 0.026), (44, 0.020), (49, 0.010), (53, -0.024), (59, -0.026),
+                  (63, 0.000), (100, 0.004), (112, 0.012), (120, 0.002), (130, -0.025), (142, -0.065), (155, -0.090), (168, -0.102), (180, -0.106)],
+        "TUCK": (0.35, 0.045, 135),   # envelope factor at the cut line, rising to 1 over this height above it, only where |azimuth| < this
+        "END_ASYM": 0.0,          # + lowers the fringe on the sweep side (his right, -X) by this at the front, fading to 0 at 90 deg
+        "END_TAPER": (-0.010, 0.008), "MIN_LEN": 0.012, "MAX_LEN": 0.26, "STEP": 0.003,
+        # combing: away from the whorl (crown) horizontally, split at the part (his left of the mid plane), swept to his right in front
+        "WHORL": (0.012, 0.135), "PART_X": 0.010, "PART_PUSH": 0.45, "PART_FALLOFF": 0.015, "SWEEP": 0.25, "FWD": 0.8, "PART_FRONT": 0.15, "PART_Y": (0.03, 0.08),
+        "K_FLOW": 0.20, "G_BASE": 0.02, "G_LEN": 1.6, "LIFT_DEG": (55, 72),   # lift from the normal at the root: top / sides+back
+        # envelope: strands stay below shell * ENV_SCALE + ENV_PAD (the source's outer surface), layer per guide
+        "ENV_SCALE": 1.05, "ENV_FRONT": 1.40, "FRONT_ZONE": (0.02, 0.07), "LIFT_FRONT_DEG": 35, "FLOOR": (0.25, 0.55), "ENV_PAD": 0.006, "LAYER": (0.45, 1.0), "CLEAR": 0.0008,
+        "N_GUIDES": 5000, "N_HAIR": 100000, "N_STRAY": 1500, "CV": 18,
+        "CLUMP_TIP": (0.35, 0.65), "CLUMP_FRONT": 0.9, "CLUMP_EXP_FRONT": 2.2, "CLUMP_KEEP_FRONT": 0.12, "N_LOCKS": 90, "LOCK_STRENGTH": (0.55, 0.95), "LOCK_EXP": 2.0, "LOCK_TRIM": (0.80, 1.0), "N_CLUMPS": 900, "TRIM": (0.80, 1.0),
+        "WAVE_A": (0.0008, 0.0022), "WAVE_LAMBDA": (0.05, 0.09), "FRIZZ": 0.00025,
+        "W_ROOT": 0.0070, "W_TIP": 0.0025,
+        "QA_MELANIN": 0.80, "QA_REDNESS": 0.10,
+        "UE_HAIR": {"hairMelanin": 0.80, "hairRedness": 0.05, "HairRoughness": 0.36, "RoughnessOverall": 0.5,
+                    "MelaninVariationFine": 0.35, "MelaninVariationRough": 0.25, "Desat": 0.15},
+    },
 }

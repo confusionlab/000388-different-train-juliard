@@ -333,7 +333,8 @@ def build_materials(look):
     for key in ("shirt", "tie"):                   # suits: shirt / tie fabrics (crepe recipe, own colour), default = the crepe
         src = L.get(key, L["crepe"])
         out["MI_cloth_" + key] = mi("MI_cloth_" + key, M_tw if (M_tw and src.get("pattern") == "tweed") else M_fab, src["s"], src["v"])
-    out["MI_cloth_button"] = mi("MI_cloth_button", M_button)
+    bt = L.get("button", {})                       # optional per-player override, e.g. viola_right: matte covered button (round 4: the glossy
+    out["MI_cloth_button"] = mi("MI_cloth_button", M_button, bt.get("s"), bt.get("v"))   # black one mirrored the viola = orange ring in PT)
     out["MI_cloth_leather"] = mi("MI_cloth_leather", M_leather, L["leather"]["s"])
     return out
 
