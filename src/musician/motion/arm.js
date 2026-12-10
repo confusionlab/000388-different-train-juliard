@@ -50,16 +50,18 @@ export class Arm {
       const w = this.wrist(res.Rl, Rh);
       let c = (w.flex / (55 * DEG)) ** 2 + (w.dev / (22 * DEG)) ** 2 + (w.twist / (80 * DEG)) ** 2 * 0.5;
       c += (opts.poleWeight ?? 1.5) * (phi / (40 * DEG)) ** 2;
+      if (opts.center !== undefined && opts.center !== null) c += 4 * ((phi - opts.center) / (12 * DEG)) ** 2;     // stay on the previous frame's branch
       if (opts.avoid) c += opts.avoid(E);
       return c;
     };
     let phi = 0;
     if (opts.free !== false) {
       // coarse scan then golden-section refinement around the best sample
-      let best = 0, bc = wristCost(0);
+      const c0 = opts.center ?? 0;
+      let best = c0, bc = wristCost(c0);
       const range = opts.range ?? 70 * DEG;
       const NS = opts.coarse ? 6 : 14;
-      for (let k = -NS; k <= NS; k++) { const p = (k / NS) * range; const c = wristCost(p); if (c < bc) { bc = c; best = p; } }
+      for (let k = -NS; k <= NS; k++) { const p = c0 + (k / NS) * range; const c = wristCost(p); if (c < bc) { bc = c; best = p; } }
       let lo = best - range / NS, hi = best + range / NS;
       for (let it = 0; it < (opts.coarse ? 10 : 24); it++) { const m1 = lo + (hi - lo) * 0.382, m2 = lo + (hi - lo) * 0.618; if (wristCost(m1) < wristCost(m2)) hi = m2; else lo = m1; }
       phi = (lo + hi) / 2;

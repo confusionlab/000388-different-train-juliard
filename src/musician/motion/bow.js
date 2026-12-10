@@ -138,12 +138,18 @@ export class BowHand {
     this.palmarH = m3.tmulv(this.hand.R, rig.hands[sd].palmar);
     this.prev = null; this.prevX = null; this.ref = null;
     this.drape = true;
+    // violin / viola: the pinky stands curved ON TOP of the stick over the frog's back half (Galamian; Flesch): an explicit place,
+    // not a drape (draped, it hung below the stick in the hands lab)
+    this.fixed = new Set(kind === 'cello' ? [] : ['pinky']);
     // explicit hold frames in BF (see reference()); cello: hand axis down the strings (-y) slanted to the tip (+x) and a little
     // outward (+z); knuckles 4 cm above, 1.5 cm outside the stick at the ferrule
     this.explicit = kind === 'cello' ? { axis: [0.30, -0.90, 0.25], K: [0.014, 0.040, 0.020] } : { axis: [0.45, -0.75, -0.45], K: [0.016, 0.030, 0.035] };
   }
   gripTarget(name) {
     const g = this.grip[name];
+    // explicit contact places from the bow spec ([instrument] frog.contacts) for fingers that do not drape
+    const sc = this.fixed?.has(name) && this.bow.frog?.contacts?.[name];
+    if (sc) return { p: sc.p, n: sc.n };
     const st = this.bow.stickAt(g.x);
     const ps = g.psi * DEG;
     if (g.frog && g.x < 0.002) {
@@ -180,7 +186,7 @@ export class BowHand {
       // the stick's axis near this finger (world)
       const st = this.bow.stickAt(g.x);
       const a0 = v3.add(m3.mulv(Tb.R, st.p), Tb.p), ad = m3.mulv(Tb.R, [1, 0, 0]);
-      const drape = name !== 'thumb' && this.drape;
+      const drape = name !== 'thumb' && this.drape && !this.fixed.has(name);
       const resid = (fk, th) => {
         let r;
         if (drape) {
@@ -247,7 +253,15 @@ export class BowHand {
         const fin = this.solveFingers(I, this._handBF(R2, K2), 16, false);
         const r = [];
         for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' ? 0.5 : 0.4)); r.push(f.dev / 15); }
-        r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / (14 * DEG)));
+        const armed = ctx && this.kind !== 'cello';
+        r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((armed ? 30 : 14) * DEG)));
+        if (armed) {
+          // violin / viola (round 3): the hold's frame from pedagogy alone left the wrist 40-46 deg deviated with this arm (the
+          // "pencil" look in the hands lab); the reference now also asks for a natural wrist at the canonical stroke
+          const Rh = m3.mul(ctx.Tb.R, R2), hb = this._handBF(R2, K2), W = v3.add(m3.mulv(ctx.Tb.R, hb.p), ctx.Tb.p);
+          const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 0.6, coarse: true, range: 80 * DEG });
+          r.push(sol.wrist.flex / (18 * DEG), sol.wrist.dev / (10 * DEG), Math.max(0, Math.abs(sol.wrist.twist) - 50 * DEG) / (12 * DEG), sol.short * 1000 / 3);
+        }
         return { r, fin, R: R2, K: K2 };
       };
       let x = [0, 0, 0, 0, 0, 0], cur = cost(x), e = cur.r.reduce((a2, b2) => a2 + b2 * b2, 0);
@@ -404,14 +418,26 @@ export class BowHand {
       const W2 = v3.add(m3.mulv(mod.TbWrist.R, hb.p), mod.TbWrist.p);
       Rh = m3.mul(m3.between(v3.sub(Kh, W), v3.sub(Kh, W2)), Rh); W = W2;
     }
-    const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, range: 80 * DEG });
+    const sol = ctx.arm.solve(ctx.S, W, Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.0, range: ctx.phi0 != null ? 35 * DEG : 80 * DEG, center: ctx.phi0 });
     const handW = { R: Rh, p: sol.W };
     // where the arm falls short the fingers keep the table's grip shape (continuously: the pull to it grows with the shortfall)
     this.prev = th; this.proxW = 4 + 60 * smooth(sol.short / 0.012);
     const fin = this.solveFingers(Tb, handW, 4, false, a.flex + (mod.flex || 0));
     this.proxW = 0.05;
     const K = v3.add(m3.mulv(Tb.R, a.K), Tb.p);
-    return { locals: { ...ctx.arm.locals(ctx.Rclav, sol, Rh), ...fin.locals }, report: fin.report, sol, K, x };
+    return { locals: { ...ctx.arm.locals(ctx.Rclav, sol, Rh), ...fin.locals }, report: fin.report, sol, K, x, Rh, hb, th, flex: a.flex + (mod.flex || 0) };
+  }
+
+  // The hand placed directly (rest <-> play transitions, Performer): fingers on the bow from the grip table's posture at (u,
+  // level); the bow transform follows from the hand: Tb = hand o (hand in BF)^-1.
+  holdFromHand(handW, sol, u, level, ctx) {
+    const { x, th } = this.lookup(u, level);
+    const a = this.adapt(u, x), hb = this._handBF(a.R, a.K);
+    const R = m3.mul(handW.R, m3.T(hb.R)), Tb = { R, p: v3.sub(handW.p, m3.mulv(R, hb.p)) };
+    this.prev = th; this.proxW = 60;
+    const fin = this.solveFingers(Tb, handW, 4, false, a.flex);
+    this.proxW = 0.05;
+    return { Tb, locals: { ...ctx.arm.locals(ctx.Rclav, sol, handW.R), ...fin.locals }, report: fin.report, sol, K: v3.add(m3.mulv(Tb.R, a.K), Tb.p), x, Rh: handW.R };
   }
 
   // virtual: the fingers are solved at the hand's intended place on the bow even where the arm falls short (grip table)
@@ -426,9 +452,10 @@ export class BowHand {
       const fin = this.solveFingers(Tb, handW, iters, commit, a.flex);
       const r = [];
       for (const f of fin.report) { r.push(f.err_mm / (f.name === 'thumb' || f.name === 'middle' ? 0.5 : 1.0)); r.push(f.dev / 15); }
-      const w = sol.wrist;
-      r.push(w.flex / (30 * DEG), w.dev / (15 * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
-      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / (10 * DEG)));
+      const w = sol.wrist, vl = this.kind !== 'cello';
+      // violin / viola: the wrist counts more and the hand may turn further within the hold (the deviation was 40 deg)
+      r.push(w.flex / ((vl ? 22 : 30) * DEG), w.dev / ((vl ? 9 : 15) * DEG), Math.max(0, Math.abs(w.twist) - 70 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      r.push(...x.slice(0, 3).map((v) => v / 0.008), ...x.slice(3, 6).map((v) => v / ((vl ? 20 : 10) * DEG)));
       if (this.prevX) r.push(...x.slice(0, 3).map((v, i) => (v - this.prevX[i]) / 0.004), ...x.slice(3, 6).map((v, i) => (v - this.prevX[i + 3]) / (4 * DEG)));
       return { r, sol, fin, Rh };
     };
