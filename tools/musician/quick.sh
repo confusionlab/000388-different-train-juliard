@@ -38,7 +38,7 @@ now() { date +%s.%N; }
 el() { awk "BEGIN{printf \"%.1f\", $(now)-$1}"; }
 TA=$(now)
 echo "[quick] $P $K $SCORE frames $F0-$F1 (warm $WARM s) -> $OUT"
-node tools/musician/bake.mjs --player $P --kind $K --score "$SCORE" --f0 $F0 --f1 $F1 --warm $WARM $CACHE --name "$NAME" --out "$OUT/bake" "$@" > "$OUT/bake.log" 2>&1 || { tail -30 "$OUT/bake.log"; exit 1; }
+node tools/musician/bake.mjs --player $P --kind $K --score "$SCORE" --f0 $F0 --f1 $F1 --warm $WARM $CACHE --metrics-worker --name "$NAME" --out "$OUT/bake" "$@" > "$OUT/bake.log" 2>&1 || { tail -30 "$OUT/bake.log"; exit 1; }
 TB=$(el $TA); echo "[quick] bake ${TB} s: $(grep -m1 baked "$OUT/bake.log")"
 NF=$((F1 - F0 + 1)); TQ=0
 if [ $BAKEONLY = 0 ] && [ $MODE = blender ]; then

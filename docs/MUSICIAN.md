@@ -1858,8 +1858,11 @@ frame time: the left hand's `heelClear` and the metrics' `bodyInstrument` query 
 each of 125-343 grid cells per query. Now it uses integer cell keys and skips cells whose box is farther than the best point so far. That is the same
 cells in the same order with the same strict test, so the results are bit-identical. `sdf()` gets the same treatment (commit 1e2c5fd). Full four-player demo
 set (`bake.mjs`, one process per player): **486 s -> 151 s**, all 12 files byte-identical; per frame violin 88 -> 55 ms, cellist 252 -> 78 ms.
-Remaining hot spots: metrics 25-38 % of a frame (`fingerOverlap`, `bodyInstrument`, `bowBody`), the brain's planning ~3 s per process
-(`planBowing`), and the joint left-hand solve.
+The metrics (`fingerOverlap`, `bodyInstrument`, `bowBody`: 25-38 % of a frame) can run in a worker thread: `bake.mjs --metrics-worker`
+(`fast/metrics_pipe.mjs`, on by default in quick.sh and bake_par.mjs). The same `Metrics` class gets the same per-frame inputs in the same order
+(structured clone keeps doubles exact, ~68 KB per frame), so metrics.json is byte-identical (checked on whole takes, all four players).
+Interleaved A/B runs on a loaded machine (another agent's 10-14 Blender cloth jobs): violin_right 100 / 80 -> 55 / 45 ms per frame, cellist
+160 / 148 -> 119 / 116 ms per frame. Remaining hot spots: the brain's planning ~3 s per process (`planBowing`) and the joint left-hand solve.
 
 **Parallel bakes** (`bake_par.mjs`):
 

@@ -49,7 +49,7 @@ const tmp = path.join(outDir, '_chunks');
 fs.mkdirSync(tmp, { recursive: true });
 const T0 = Date.now();
 const log = (s) => console.log(`[${((Date.now() - T0) / 1000).toFixed(0).padStart(4)} s] ${s}`);
-const bakeArgs = (j) => ['tools/musician/bake.mjs', '--player', j.player, '--kind', j.kind, ...(j.score ? ['--score', j.score] : []), ...(opt('--t0') ? ['--t0', opt('--t0')] : []), ...(opt('--t1') ? ['--t1', opt('--t1')] : []), '--cache', ...extra];
+const bakeArgs = (j) => ['tools/musician/bake.mjs', '--player', j.player, '--kind', j.kind, ...(j.score ? ['--score', j.score] : []), ...(opt('--t0') ? ['--t0', opt('--t0')] : []), ...(opt('--t1') ? ['--t1', opt('--t1')] : []), '--cache', '--metrics-worker', ...extra];
 
 // ---- frame counts (bake.mjs --count: the brain's duration on the same grid)
 await Promise.all(jobs.map((j) => new Promise((res, rej) => execFile(process.execPath, [...bakeArgs(j), '--count'], { cwd: REPO, encoding: 'utf8' }, (e, out) => {

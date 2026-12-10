@@ -80,7 +80,9 @@ if (has('--base-follow')) {
 }
 const P = new Performer(rig, kind, specs, baseAnim, { baseFrame: +opt('--base-frame', 200), skin, cloud, basePose, carryHold: has('--carry-hold') });
 const keyed = P.keyedBones();
-const metrics = new Metrics(rig, specs, P);
+// --metrics-worker: the metrics run in a worker thread on the same inputs (tools/musician/fast/metrics_pipe.mjs; identical results)
+const MW = has('--metrics-worker') ? await (await import('./fast/metrics_pipe.mjs')).start({ rigPath, kind, skinPath, ptsPath }) : null;
+const metrics = MW ? MW.create() : new Metrics(rig, specs, P);
 
 const bones = Object.fromEntries(keyed.map((n) => [n, { q: [], p: [] }]));
 const props = { instrument: { static_mesh: specs.spec.unreal?.static_mesh || null, p: [], q: [], if_to_component: [] }, bow: { static_mesh: specs.bow.unreal?.static_mesh || null, p: [], q: [], bf_to_component: [] } };
@@ -105,7 +107,7 @@ const T0 = Date.now();
 let prevQ = {};
 const once = has('--cache') ? await (await import('./fast/once_cache.mjs')).attach(P, { repo: process.cwd(), argv, files: [rigPath, skinPath, ptsPath, basePath, `tools/musician/instruments/${kind}.json`, `tools/musician/instruments/${kind}_bow.json`], ...(opt('--cache-dir') ? { dir: opt('--cache-dir') } : {}) }) : null;
 if (kW > 0 && !has('--no-prime')) { P.frame(stateFn(t0), t0, stateFn); once?.save(); }
-const warmMetrics = kM > kW ? new Metrics(rig, specs, P) : null;     // the two frames before kM prime the per-frame velocity / pop metrics
+const warmMetrics = kM > kW ? (MW ? MW.create() : new Metrics(rig, specs, P)) : null;     // the two frames before kM prime the per-frame velocity / pop metrics
 for (let k = kW; k <= k1; k++) {
   const i = k - k0;
   const t = t0 + k / fps;
@@ -168,6 +170,7 @@ for (let k = kW; k <= k1; k++) {
 for (const n of blenderBones) blender[n] = blender[n].map((v, i, a) => v || a.find((x) => x));
 qa.blender = blender;
 qa.hold = holdInfo;
+if (MW) { await MW.finish(metrics); MW.close(); }     // the worker's last frames (included in ms_per_frame)
 const ms = (Date.now() - T0) / (k1 - kW + 1);
 
 const anim = { fps, frames: nOut, first_frame: 0, player, scale: 1.0, source: 'musician engine (tools/musician/bake.mjs)', bones, bone_scale: {},
