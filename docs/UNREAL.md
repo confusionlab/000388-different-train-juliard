@@ -494,6 +494,62 @@ Re-port done 11 Dec 02:50 (8/8 scene + garment steps OK, `compare\main_port_r4.j
 horizontal smear in the main project's path-traced still (dt.ps1 render has no simulation warm-up like `mh_render`'s 64-120 frames: add
 warm-up there or switch the simulation off in the main project); the cellist's sheer sleeve is still the old-arm cache.
 
+### Characters round 5 (10 Dec): face shape through the DNA, violin_left groom, viola lips
+
+Log: `T:\unreal\musician\characters\PROGRESS.md` (round 5), helper log `characters\hair_r5.md`. Sheets `compare\<p>_sheet_r5.jpg`
+(source / round 4 / round 5), review strips `compare\<p>\*_review*.jpg`, DNA QA `T:\unreal\metahuman\dna\<p>\qa\`.
+
+**Why the DNA**: the Creator keeps the face on its identity model (round 4: 1-2 mm moved of 3-6 mm asked). A face DNA imported as a whole rig
+is used as it is: mesh, joints, skin weights and blend shapes come from the file and are not refitted.
+
+**Tools.** Epic's public `dna` / `dnacalib` Python modules (MetaHuman-DNA-Calibration 1.3.1) read DNA 2.1 only. UE 5.8 writes a chunked
+layout, generation 2 version 5 (head) / 8 (body): `"DNA"`, u16 generation, u16 version, u32 section count, then per section tag[4], u16, u16,
+u32 offset, u32 size (big-endian). The sections are desc, defn, bhvr, geom, mlbh, rbfb, rbfe, jbmd and twsw (the body adds mlbe and dsce). Inside
+a section an array is a u32 count followed by its values, and a vec3 array is xs, ys, zs back to back.
+- `dna25.py` finds the position arrays by that signature and patches them in place; every other byte stays the same. It finds 50 meshes
+  (head, teeth, saliva, eyes, eyeshell, lashes, eyeEdge, cartilage, all LODs) and, in defn, the 870 joints (translations, rotations,
+  hierarchy, names).
+- Frames: Blender = (x, -z, y) x 0.01 of the DNA, Unreal = (x, z, y). Joint rotations are Euler xyz in Maya order (checked: the eye joints sit
+  at the centres of the eye meshes).
+- `ue_dna.py` export calls `MetaHumanCharacterExportBlueprintLibrary.export_dna` and writes `<work>\dna\<pv>\MHC_<pv>_Head|Body.dna`.
+- `ue_dna.py` import calls `import_from_face_dna` with `import_whole_rig=True` and alignment NONE, then saves at once. Then build with
+  `ue_character.py MH_STEPS=assemble` (or `look,assemble`). Never run `rig` after this: auto-rigging would replace the imported rig.
+- **Memory**: the import needs more than 15 GB of commit, and this machine has only about 16-18 GB of commit headroom (64 GB RAM, a small
+  pagefile on the full C:). In the GPU editor the import ran out of memory. It works in the `-NoGpu` editor (`-nullrhi`), but there
+  `commit_face_state` / geometry export afterwards crash, so they only run with `MH_DNA_POST=1`.
+
+**Edit** (`dna_face_edit.py`).
+- (a) Residual to the source head. The stored head targets sit about 2 cm off the current heads, so they are re-aligned first by an ICP on
+  the upper face. After that, the heads already match the Meshy geometry to 1.8 mm on average. The "heavier, older" look comes from the
+  model's painted shading, and following the Meshy jaw-to-neck geometry would make the jaw *less* defined, so this mode is unused
+  (`--gain 0`).
+- (b) Sculpt ops on the Creator's 79 landmarks (same format as `face_sculpt.py`: vector moves with a Gaussian falloff, each side moved
+  separately). The neck seam is pinned (fade 2-5 cm above the lowest ring, so the body DNA's neck still matches), and so is the back of the
+  head. Every mesh and LOD and every joint get the displacement interpolated from the LOD0 head (joints are rebuilt in world space and
+  written back as local translations). Blend-shape deltas are left unchanged.
+- Ops files are in `T:\unreal\metahuman\dna\ops\`. Clay before/after previews: `bl_dna_preview.py`.
+
+**Checked on a duplicate first** (MHC_viola_right_D, 6.2 mm max): the import succeeded, the build ran, and the re-exported DNA equals the edited
+one to 0.000 mm. No seam or tear showed at the neck. The duplicate (and round 4's `_T`) was deleted afterwards (`ue_del.py`). The real characters
+keep a backup `MHC_<p>_preDNA`.
+
+**Applied**:
+- viola_right: jowls, jaw line, jaw angle and chin sides in, under-chin up, throat back, fuller lips, lifted cheek apples (`viola_right_d2`
+  x 1.25, max 8.2 mm), then +1.7 mm of lips with lip accents 0.62/0.58/0.48.
+- violin_right: fuller cheeks and jowls, a less square jaw angle, a shorter and softer chin, fuller lips (max 3.4 mm).
+- violin_left: jaw angle, lower cheeks, jowls and cheek sides in, a longer chin (2.6 mm, then +3.2 mm).
+- The scenes and garments were not touched: [integration]'s carriage_r4 is in SEQ_MH_*, and the sequences reference BP_MHC_<p>_Clothed by path.
+
+**violin_left groom** (helper; `hair_fringe.py` options `LOCK_ROUND` and the curtain growth step):
+- v24 looked right in Blender, but in Unreal it read as dagger-shaped locks with bare, shaved-looking temples.
+- v30 has broad locks with soft rounded ends and a narrow V at the centre-left part. The temples are covered, the sideburn reaches mid-ear,
+  the sides are fuller, and the hair touches the upper ear rim.
+- Its look values (melanin 0.70, redness 0.05) render auburn under path tracing. Next: redness 0.02, Desat 0.25, melanin 0.74.
+
+**Results** (SFace of path-traced studio portraits vs the source, y 0/30/60/90, threshold 0.363), round 4 -> round 5:
+violin_right 0.327/0.446/0.382/0.481 -> 0.353/0.449/0.467/0.508; viola_right 0.422/0.466/0.418/0.614 -> 0.415/0.496/0.425/0.633;
+violin_left 0.394/0.388/0.355/0.419 -> 0.355/0.385/0.373/0.414.
+
 ### Garments on the [motion] engine's bakes (one command; 10 Dec, characters round 2)
 
 One command re-simulates a player's garments on a bake of `tools/musician/bake.mjs` (anim JSON on the MetaHuman skeleton, 30 fps, no
