@@ -79,7 +79,7 @@ STYLES = {
         "desc": "brown-blond curly textured quiff on top (7-12 cm, swept up and back, leaning to his right), clipper-faded short sides and back",
         # hair mask from the source model's colour over the scalp (shell colour): hair = red < MASK_R and blue/red < MASK_BR
         "MASK_R": 0.86, "MASK_BR": 0.70, "MASK_SMOOTH": 6, "HAIRLINE": (0.30, 0.62),
-        "EAR_Y": 0.075, "FRONT_Y": 0.055, "FRONT_Z": 0.068, "BACK_TOP_Z": 0.06, "SIDEBURN_Z": -0.025, "NAPE_Z": -0.105,     # mask limits rel. to E (sideburn bottom in front of the ears, nape)
+        "EAR_Y": 0.075, "FRONT_Y": 0.055, "FRONT_Z": 0.06, "BACK_TOP_Z": 0.06, "SIDEBURN_Z": -0.025, "NAPE_Z": -0.105,     # mask limits rel. to E (sideburn bottom in front of the ears, nape)
         # zones: top where the source's hair shell is thicker than TOP_SHELL (soft over the range), sides elsewhere
         "TOP_SHELL": (0.010, 0.026), "TOP_ZMIN": 0.035,       # top zone not below E.z + TOP_ZMIN
         "N_TOP": 42000, "N_SIDE": 70000, "N_GUIDES_TOP": 450, "N_STRAY": 1500,
@@ -87,10 +87,10 @@ STYLES = {
         "SIDE_LEN": (0.0035, 0.016), "SIDE_Z": (-0.085, 0.045), "SIDE_LIFT_DEG": (28, 6), "SIDE_FLOW": (0.0, 0.55, -1.0),
         # top: length range, start angle from the normal (front / back), envelope = source shell * layer (LAYER range) + ENV_PAD
         "TOP_LEN": (0.075, 0.115), "TOP_LEN_K": 2.0, "TOP_LEN_B": 0.025,   # guide length = K * shell at the root + B, clipped
-        "TOP_ANGLE_DEG": (18, 55), "LAYER": (0.35, 1.0), "ENV_PAD": 0.004, "ENV_SCALE": 1.08,
+        "TOP_ANGLE_DEG": (8, 55), "LAYER": (0.35, 1.0), "ENV_PAD": 0.004, "ENV_SCALE": 1.12,
         "TOP_FLOW": (-0.22, 1.0, 0.0), "TOP_BACK_DROP": 0.15,    # flow: back and a little to his right; behind the crown it turns down
         # curls: helix radius / wavelength per clump (top), ramp from the root, child jitter; clump tightening towards the tip
-        "CURL_R": (0.009, 0.015), "CURL_LAMBDA": (0.048, 0.068), "CURL_RAMP": 0.012, "CURL_JIT": 0.12, "CURL_PHASE_JIT": 0.2, "FRONT_UP": 0.6,
+        "CURL_R": (0.009, 0.015), "CURL_LAMBDA": (0.048, 0.068), "CURL_RAMP": 0.012, "CURL_JIT": 0.12, "CURL_PHASE_JIT": 0.2, "FRONT_UP": 0.85,
         "CLUMP_TIP": 0.8, "FRIZZ": 0.0003, "SIDE_WAVE": 0.0003,
         "CV_TOP": 30, "CV_SIDE": 5,
         "W_ROOT": 0.0075, "W_TIP": 0.0025,
