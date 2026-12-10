@@ -1,0 +1,249 @@
+// The left hand on the real string geometry.
+//
+// 1. Hand frame. From the neck at the hand's position (string set, hand position = semitone of finger 1's place, extension)
+//    the knuckle line and the hand's axis are placed the way a trained player's are (cello: knuckles ahead of the board on the
+//    treble side, the knuckle line along the string, the hand arched over the board so the fingers come down square onto the
+//    strings; the farther the string from the treble edge, the farther the hand reaches over and the higher the elbow).
+// 2. Arm. The hand frame gives the wrist target and the hand's rotation; the arm (arm.js) reaches it with a hinge elbow.
+// 3. Fingers. Each finger is solved from the hand where the arm actually put it: the stopping pad's skin (the support point
+//    of the end phalanx's real vertices towards the board) lands on the top of the pressed string at the stop, the end
+//    phalanx comes down steeply, the finger stays in its plane across the string; lifted fingers hover over their next stop,
+//    curved and relaxed; partly down fingers (shifts, guide fingers, drops) lie between touching and pressing.
+// 4. Thumb. Behind the neck opposite finger 2, its pad lightly on the neck's back (cello) / its side at the neck (violin).
+// 5. Vibrato. The stop rolls by the pitch deviation; the hand and forearm swing along the string about the fingertip
+//    (1.6 x the stop's travel), the finger joints absorb the roll.
+import { v3, m3, DEG, clamp, lerp, smooth } from './math.js';
+import { Chain, solveLin } from './chain.js';
+
+export const CELLO_LH = {
+  semis: [0, 1, 2, 3],          // fingers 1..4 above finger 1's place (no extension)
+  ka0: 0.048, kaSlope: 0.30,    // knuckle centre beyond the played string towards the treble side: ka0 + kaSlope * (distance from the treble string)
+  kn0: 0.020, knSlope: 0.30,    // knuckle height above the board at the played string
+  ks: 0.004,                    // knuckle centre along the string (towards the nut +) from the middle of the four stops
+  gamma0: 22, gammaSlope: 9,    // deg: hand axis tilted over the board (from the board normal towards the bass side), + per string from treble
+  klTwist: 8,                   // deg: knuckle line turned about the board normal (pinky end towards the bass side)
+  approach: 62,                 // deg: end phalanx angle to the board for a stopping finger
+  hoverCurl: { mcpFlex: 42, pipFlex: 62, dipFlex: 30 },
+  thumbPhi: 12,                 // deg: around the neck from the back centre towards the treble side
+  thumbAtFinger: 1.6,           // thumb opposite this finger's place (between 1 and 2, nearer 2)
+  vibHand: 1.6,                 // hand travel / stop travel in vibrato
+};
+
+export class LeftHand {
+  constructor(rig, inst, style = CELLO_LH, sd = 'l') {
+    this.rig = rig; this.inst = inst; this.style = style; this.sd = sd;
+    this.fingers = ['index', 'middle', 'ring', 'pinky'].map((f) => new Chain(rig, sd, f));
+    this.thumb = new Chain(rig, sd, 'thumb');
+    const b = (n) => rig.bone(`${n}_${sd}`);
+    this.hand = b('hand');
+    const i1 = b('index_01').p, p1 = b('pinky_01').p;
+    this.Kr = v3.lerp(i1, p1, 0.5);
+    const kl = v3.norm(v3.sub(p1, i1)), ax = v3.norm(v3.sub(this.Kr, this.hand.p));
+    this.Br = m3.frameXY(ax, kl);                       // rest basis: x = hand axis, y = knuckle line
+    this.wristFromK = m3.tmulv(this.hand.R, v3.sub(this.hand.p, this.Kr));   // in the hand frame
+    this.prev = null;
+  }
+
+  // IF quantities of the hand frame for a state (continuous in the state)
+  frameIF(L) {
+    const inst = this.inst, st = this.style, ts = inst.trebleSign;
+    const s = clamp(L.string, 0, inst.n - 1);
+    const ext = L.extension || { kind: 'none', amount: 0 };
+    const semis = st.semis.map((x, k) => x + (ext.kind === 'forward' && k > 0 ? ext.amount : 0) + (ext.kind === 'backward' && k === 0 ? -ext.amount : 0));
+    let vibShift = 0;
+    if (L.vibrato && L.vibrato.finger && L.vibrato.cents) vibShift = this.vibTravel(L);
+    const d1 = inst.stopDist(s, L.pos + semis[0]), d4 = inst.stopDist(s, L.pos + semis[3]);
+    const dm = (d1 + d4) / 2 + st.ks - vibShift * st.vibHand;
+    const P = inst.stringPoint(s, dm);
+    const n = inst.boardNormal(P[0], P[1]);
+    const es = v3.norm(v3.perp(inst._str(s).dir, n));
+    const ea = v3.norm(v3.perp([ts, 0, 0], n));
+    // lateral distance of the played string from the treble string at this place
+    const tre = ts > 0 ? inst.n - 1 : 0;
+    const dA = Math.abs(inst.stringPoint(tre, dm)[0] - P[0]);
+    const ka = st.ka0 + st.kaSlope * dA, kn = st.kn0 + st.knSlope * dA;
+    const zb = inst.boardZ(P[0], P[1]);
+    const base = [P[0], P[1], zb];
+    const K = v3.add(base, v3.add(v3.scale(ea, ka), v3.scale(n, kn)));
+    const g = (st.gamma0 + st.gammaSlope * (dA / 0.012)) * DEG;
+    const axis = v3.norm(v3.sub(v3.scale(n, Math.cos(g)), v3.scale(ea, Math.sin(g))));
+    let kl = m3.mulv(m3.axisAngle(n, -ts * st.klTwist * DEG), v3.neg(es));
+    return { K, axis, kl, n, es, ea, dm, semis };
+  }
+  // stop travel of the vibrating finger (m along the string, + towards the nut) for the current pitch deviation
+  vibTravel(L) {
+    const f = L.fingers[L.vibrato.finger - 1];
+    const d = this.inst.stopDist(f.string, f.semis);
+    const c = (L.vibrato.cents / 2) * Math.sin(L.vibrato.phase);          // cents is the peak-to-peak extent
+    return d - d * Math.pow(2, -c / 1200);                               // pitch up -> stop towards the bridge (d smaller)
+  }
+
+  // hand target in world: rotation of hand_l and the wrist (hand bone) position
+  handTarget(L, T) {
+    const F = this.frameIF(L);
+    const Kw = v3.add(m3.mulv(T.R, F.K), T.p);
+    const ax = m3.mulv(T.R, F.axis), kl = m3.mulv(T.R, F.kl);
+    const Bt = m3.frameXY(ax, kl);
+    const Rh = m3.mul(m3.mul(Bt, m3.T(this.Br)), this.hand.R);
+    const W = v3.add(Kw, m3.mulv(Rh, this.wristFromK));
+    return { Rh, W, K: Kw, F };
+  }
+
+  // finger target (world) for finger state fs; returns { target, n, es, weight, down }
+  fingerTarget(fs, L, T, k) {
+    const inst = this.inst;
+    let semis = fs.semis;
+    if (L.vibrato && L.vibrato.finger === k + 1 && L.vibrato.cents) {
+      const c = (L.vibrato.cents / 2) * Math.sin(L.vibrato.phase);
+      semis += c / 100;
+    } else if (L.vibrato && L.vibrato.finger && L.vibrato.cents && fs.down > 0.5) {
+      // kept fingers move with the hand (lightly on the string)
+      semis -= 12 * Math.log2(1 - (this.vibTravel(L) * this.style.vibHand) / inst.stopDist(fs.string, fs.semis));
+    }
+    const st = inst.stop(fs.string, semis);
+    const freeTop = v3.madd(st.free, st.n, st.radius);
+    const hFree = v3.dot(v3.sub(freeTop, st.top), st.n);
+    const d = clamp(fs.down, 0, 1);
+    const h = d >= 0.5 ? hFree * (1 - (d - 0.5) * 2) : hFree + (fs.hover ?? 0.01) * smooth(1 - d * 2);
+    const target = v3.madd(st.top, st.n, h);
+    return { target: v3.add(m3.mulv(T.R, target), T.p), n: m3.mulv(T.R, st.n), es: m3.mulv(T.R, st.dir), down: d, stop: st };
+  }
+
+  // the hand frame + delta (dK: metres in world, dr: rotation vector in world about K)
+  handPose(base, dK, dr) {
+    const Rd = v3.len(dr) > 1e-12 ? m3.axisAngle(dr, v3.len(dr)) : m3.I();
+    const Rh = m3.mul(Rd, base.Rh);
+    const K = v3.add(base.K, dK);
+    return { Rh, W: v3.add(K, m3.mulv(Rh, this.wristFromK)), K };
+  }
+  metaFrom(handW) {
+    return ['index', 'middle', 'ring', 'pinky'].map((f) => {
+      const b = this.rig.bone(`${f}_metacarpal_${this.sd}`);
+      return { R: m3.mul(handW.R, b.lR), p: v3.add(handW.p, m3.mulv(handW.R, b.lp)) };
+    });
+  }
+
+  // Full solve: the hand frame is refined around the technique formula so that the pads land, the fingers stay in comfortable
+  // ranges, the thumb reaches its place and the wrist stays near neutral (with the arm solved inside). ctx: { S, Rclav, arm,
+  // pole, poleWeight }. Returns locals (arm, hand, fingers, thumb) and a report.
+  solve(L, T, ctx) {
+    const base = this.handTarget(L, T);
+    const targets = L.fingers.map((fs, k) => this.fingerTarget(fs, L, T, k));
+    const thumbT = this.thumbTarget(L, T);
+    const evalX = (x, iters, commit) => {
+      const hp = this.handPose(base, x.slice(0, 3), x.slice(3, 6));
+      const sol = ctx.arm.solve(ctx.S, hp.W, hp.Rh, ctx.pole, { poleWeight: ctx.poleWeight ?? 1.2, coarse: !commit });
+      // the hand where the arm put it (reach shortfall moves it along the shoulder-wrist line)
+      const handW = { R: hp.Rh, p: sol.W };
+      const fin = this.solveFingers(L, T, handW, this.metaFrom(handW), targets, thumbT, iters, commit);
+      const r = [];
+      for (const f of fin.report) {
+        if (f.finger === 0) { r.push(f.err_mm / 3); continue; }
+        const w = f.down > 0.45 ? 1 / 0.3 : 1 / 4;                  // mm scale: pressing pads 0.3 mm, hovering 4 mm
+        r.push(f.err_mm * w);
+        // comfort: MCP 25..65, PIP 35..95, DIP 5..50 (deg), abduction within +-15
+        const a = f.anat, band = (v, lo, hi, s) => (v < lo ? (lo - v) / s : v > hi ? (v - hi) / s : 0);
+        r.push(band(a.mcpFlex, 25, 65, 12), band(a.pipFlex, 35, 95, 12), band(a.dipFlex, 5, 50, 12), band(Math.abs(a.mcpAbd), 0, 15, 8));
+      }
+      const w = sol.wrist;
+      r.push(w.flex / (25 * DEG), w.dev / (14 * DEG), Math.max(0, Math.abs(w.twist) - 50 * DEG) / (15 * DEG), sol.short * 1000 / 2);
+      // stay near the technique frame
+      r.push(...x.slice(0, 3).map((v) => v / 0.012), ...x.slice(3, 6).map((v) => v / (14 * DEG)));
+      return { r, sol, fin, hp };
+    };
+    let x = this.prevX ? this.prevX.slice() : [0, 0, 0, 0, 0, 0];
+    let cur = evalX(x, 10, false), e = cur.r.reduce((a, b) => a + b * b, 0);
+    for (let it = 0; it < 6; it++) {
+      const J = [];
+      for (let j = 0; j < 6; j++) {
+        const h = j < 3 ? 0.0004 : 0.006;
+        const x2 = x.slice(); x2[j] += h;
+        const r2 = evalX(x2, 6, false).r;
+        J.push(r2.map((v, i) => (v - cur.r[i]) / h));
+      }
+      const A = J.map((a) => J.map((b) => a.reduce((s2, v, i) => s2 + v * b[i], 0)));
+      for (let k = 0; k < 6; k++) A[k][k] += 1e-3 + A[k][k] * 0.05;
+      const g = J.map((a) => -a.reduce((s2, v, i) => s2 + v * cur.r[i], 0));
+      const dx = solveLin(A, g);
+      if (!dx) break;
+      let step = 1, ok = false;
+      for (let ls = 0; ls < 4; ls++) {
+        const x2 = x.map((v, i) => v + dx[i] * step);
+        const c2 = evalX(x2, 10, false), e2 = c2.r.reduce((a, b) => a + b * b, 0);
+        if (e2 < e) { x = x2; cur = c2; e = e2; ok = true; break; }
+        step *= 0.5;
+      }
+      if (!ok) break;
+    }
+    this.prevX = x;
+    const fin = evalX(x, 30, true);
+    const locals = { ...ctx.arm.locals(ctx.Rclav, fin.sol, fin.hp.Rh), ...fin.fin.locals };
+    return { locals, report: fin.fin.report, sol: fin.sol, base, x };
+  }
+
+  thumbTarget(L, T) {
+    const inst = this.inst, st = this.style;
+    const s = clamp(Math.round(L.string), 0, inst.n - 1);
+    let vib = 0;
+    if (L.vibrato && L.vibrato.finger && L.vibrato.cents) vib = this.vibTravel(L) * st.vibHand;
+    const d = inst.stopDist(s, L.pos + (st.thumbAtFinger - 1)) - vib;
+    const y = Math.max(inst.stringPoint(s, d)[1], inst.spec.neck.heel_y + 0.01);
+    const { p, n } = inst.neckSurface(y, inst.trebleSign * st.thumbPhi * DEG);
+    return { target: v3.add(m3.mulv(T.R, p), T.p), n: m3.mulv(T.R, n) };
+  }
+
+  // fingers and thumb from the hand's world transform
+  solveFingers(L, T, handW, metaW, targets, thumbT, iters = 30, commit = true) {
+    const st = this.style;
+    const out = { locals: {}, report: [] };
+    const prevF = this.prev?.f;
+    this.fingers.forEach((ch, k) => {
+      const fs = L.fingers[k];
+      const tg = targets[k];
+      const parent = metaW[k];
+      const wPos = tg.down > 0.45 ? 1 / 0.0001 : lerp(1 / 0.0015, 1 / 0.0001, tg.down / 0.45);
+      const hov = ch.fromAnat({ ...st.hoverCurl, mcpAbd: 0 });
+      const cosA = Math.cos((90 - st.approach) * DEG);
+      const resid = (fk, th) => {
+        const T3 = fk[2];
+        const sp = ch.support(T3, ch.seg3, v3.neg(tg.n));
+        const r = v3.sub(sp, tg.target).map((v) => v * wPos);
+        const a3 = ch.axis3(T3);
+        r.push((v3.dot(a3, v3.neg(tg.n)) - cosA) * 4 * (0.3 + tg.down));
+        const fx = m3.mulv(fk[1].R, ch.c.local[2].flex);
+        r.push((1 - Math.abs(v3.dot(fx, tg.es))) * 2);
+        const an = ch.anat(th);
+        r.push(((an.dipFlex - 0.55 * an.pipFlex) * DEG) * 0.6 * tg.down);
+        r.push(th[1] * 0.4);
+        for (const j of [0, 2, 3]) r.push((th[j] - hov[j]) * 0.25 * (1 - tg.down) + (th[j] - hov[j]) * 0.03);
+        return r;
+      };
+      const th0 = prevF?.[k] || hov;
+      const sol = ch.solve(parent, th0, resid, iters);
+      const fk = ch.fk(parent, sol.th);
+      const lr = ch.locals(sol.th);
+      ch.c.names.forEach((n, j) => { out.locals[n] = lr[j]; });
+      const sp = ch.support(fk[2], ch.seg3, v3.neg(tg.n));
+      out.report.push({ finger: k + 1, down: tg.down, role: fs.role, err_mm: v3.dist(sp, tg.target) * 1000, along_mm: v3.dot(v3.sub(sp, tg.target), tg.es) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: tg.target });
+    });
+    // thumb: pad lightly on the neck
+    const ch = this.thumb;
+    const pref = ch.fromAnat({ cmcFlex: 10, cmcAbd: 15, mcpFlex: 18, ipFlex: 18, cmcRoll: 0 });
+    const resid = (fk, th) => {
+      const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
+      const r = v3.sub(sp, thumbT.target).map((v) => v * 2000);
+      for (let j = 0; j < 5; j++) r.push((th[j] - pref[j]) * 0.08);
+      return r;
+    };
+    const prevT = this.prev?.t;
+    const sol = ch.solve(handW, prevT || pref, resid, iters);
+    const lr = ch.locals(sol.th);
+    ch.c.names.forEach((nm, j) => { out.locals[nm] = lr[j]; });
+    const fk = ch.fk(handW, sol.th);
+    const sp = ch.support(fk[2], ch.seg3, v3.neg(thumbT.n));
+    out.report.push({ finger: 0, err_mm: v3.dist(sp, thumbT.target) * 1000, anat: ch.anat(sol.th), th: sol.th, contact: sp, target: thumbT.target });
+    if (commit) { this.prev = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th }; this._trial = null; }
+    else this._trial = { f: out.report.slice(0, 4).map((r) => r.th), t: sol.th };
+    return out;
+  }
+}
