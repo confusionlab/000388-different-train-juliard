@@ -1376,6 +1376,91 @@ transitions, ce1 / ce2 = cello on body E).
 * Trill finger shape beyond the brain's down oscillation; violin vibrato style.
 * The viola plays the violin demo a fifth lower until [brain] writes a viola score.
 
+## Integration: the carriage performance (`tools/musician/perf/`)
+
+The engine plays the real 56.7 s carriage segment (94.0-150.7 s of `287_0880`, the 1700 frames of DT_Main) for all four MetaHumans in
+`DifferentTrains_MH`, on each player's real seated body, with the instrument and bow as their own actors. Work files:
+`T:\unreal\musician\integration\` (score, bake, logs, backup, renders, run).
+
+```
+node tools/musician/perf/score_from_capture.mjs                              # transcription + capture -> integration/score/carriage_transcribed.json
+bash tools/musician/perf/run_bake.sh <name> [score.json] [rev]               # four bakes in parallel on a snapshot of the committed engine + check_perf.mjs
+node tools/musician/perf/check_skin.mjs <bake dir>                            # bows / bodies against the neighbours' real skin
+powershell -File tools/unreal/metahuman/cloth_sim_all.ps1 -Player <p> -Bake <bake dir> -Out <root>/<p>_<name>   # garments, x4 (detached)
+CLOTH_ROOT=<root> CLOTH_TAG=_s1 bash tools/musician/perf/perf_unreal.sh <bake dir> backup,anim,cloth,scene,props,hands,check,scenecheck
+bash tools/musician/perf/perf_render.sh <tag>                                 # path-traced stills, Lumen clip with the recording, review sheet
+```
+
+**Time base.** Frame k is at k x 1001 / 30000 s of the segment (the sequences play 30 fps keys at 0.999, docs/UNREAL.md), and every time
+in the score, the events and the transcription is a segment time. `bake_perf.mjs` samples the engine there, so frame k of the bake is
+frame k of the scene, of the base animation and of the audio (`T:\unreal\metahuman\src\audio\quartet.wav`, t = 0 at frame 0).
+
+**Score** (`score_from_capture.mjs`). Until the real score arrives the notes are the transcription (`public/train/quartet3d/procplay_notes.json`,
+one note per captured bow stroke, docs/TRAIN.md "Notes, fingering and hands") and the captured events (`procplay.json`):
+
+* every captured stroke is its own bow stroke (strokes the transcription split share a slur id), with the captured direction as the
+  `bow` hint (u growing = down-bow): the bow changes land exactly on the footage's (230 / 313 / 119 / 161 strokes);
+* `bowU` [u0, u1] = where on the hair the footage played the stroke. The brain's bow DP pulls the stroke's start and end towards it
+  (`bowing.js BOW_U_HINT`, w 1 per (du / 0.08)^2; Schelleng still 100 % valid): the violins play at u 0.77-0.79 in the footage
+  (upper half), and the plan now follows (|u0 - captured| median 0.03; without the hint the plan sat at 0.53, which put violin_right's bow
+  tip through viola_right's head);
+* `string` hints only for confident notes (>= 0.35) that are playable on the captured string from the captured hand position and in
+  the neck positions (<= 7 semitones): the capture's string estimate is noisy, and the cello's captured hand position (7.5-8.5) put G3
+  into thumb position when it was trusted;
+* low-confidence notes keep the transcribed pitch if it is in the passage's pitch set (pitch classes weighted by confidence x duration,
+  92 % of the weight; else the nearest pitch of the set) and get no string hint, so the brain fingers them plausibly; 83 / 73 / 2 / 23
+  such notes (cellist / violin_left / viola_right / violin_right), 7 / 0 / 0 / 1 snapped;
+* dynamics per stroke `0.2 + 0.6 x` the capture's 0..1; tempo 107 (the strokes' modal spacing, 0.14 s = sixteenths), 4/4;
+* `players.<p>.posture.restMin` = 1e6: the violins and viola keep the instrument up through every rest, as in the footage (the brain reads
+  per-player posture parameters from the score; `plan/index.js`).
+
+**The real score later** (one command, then rebake): `python tools/musician/score_import.py <score.musicxml> --align --events
+public/train/quartet3d/procplay.json --out <aligned.json>` (fits the score to the captured bow changes), then `node
+tools/musician/perf/score_from_capture.mjs --score <aligned.json>` adds the capture's bow directions, `bowU` and string hints to every
+note that starts on a captured bow change (within 60 ms) and writes `<aligned>_hinted.json`; `bash tools/musician/perf/run_bake.sh <name> <aligned>_hinted.json`.
+
+**Body.** `bake_perf.mjs` uses the engine API (above): `basePose.at(t)` follows the deployed carriage animation frame by frame (the
+procplay retarget with the train-motion passenger layer: `T:\unreal\metahuman\anim\<p>_body_anim.json`, the cellist's
+`cellist_body_anim_procplayE.json`, read-only) with no synthetic sway (the source has breathing and sway); the cello keeps its 7 deg lean
+over the instrument; violin / viola heads start neutral for the hold to turn. `ref()` = a typical playing frame (the sounding frame
+whose spine_05 / neck / head are closest to their mean: cellist 1458, violin_right 576, violin_left 1218, viola_right 1110); `carryHold`
+for the violin family. The pelvis stays where the retarget put it, so each MetaHuman is at its seat. Chin cup against the head over the
+take (the hold riding the chest while the head follows the base): mean 0.13-0.17 mm, p95 <= 1.3 mm, max 2.8-9.7 mm in single frames
+(the trunk's reach turn at the tip moves the head, not the instrument). `--style "az=50,azSd=2"` overrides the violin hold's priors for one
+player (tried for violin_right's tight seat: a larger scroll azimuth moves his left forearm into the viola's bow, so it is not used).
+
+**Unreal** (`perf_unreal.sh`, claims the MH project, waits for other claims). Backups first: a file copy of `Content/DT/Maps`, `DT/Seq`,
+`MH/Seq`, `MH/<p>/anim` to `integration\backup\mh_pre_<bake>_<stamp>\` (restore = copy back with the editor closed) and asset copies
+`A_<p>_body_procplay`. Then per player `ue_anim.py` (`MH_ANIM_JSON` = the bake) -> `A_<p>_body`; `ue_mh_scene.py` (the MetaHuman at the
+seat on CoachRig, `SEQ_MH_<p>` rebuilt, a sub track of every `SEQ_<Look>_<Camera>`); `ue_cloth.py` (scene; the re-simulated variant with
+`CLOTH_TAG`); `ue_perf_scene.py` props: the old Meshy player fully hidden (every slot `M_Invisible`), `MH_<p>_instrument` / `_bow` (the
+instrument agent's `SM_Cello` / `SM_Violin` / `SM_Viola` and bows) and the cello's `MH_cellist_endpin` (attached to the cello at the
+hold's endpin length), each attached to the MetaHuman's Body component in `SEQ_MH_<p>` (attach track, as the hat) with a transform track
+keyed on all 1700 frames from props.json. Euler keys: UE's own Rotator -> Quat (what Sequencer evaluates) differs from a plain
+`Quat.rotator()` round trip by up to 0.14 deg in this build, so the keys are solved by Newton on UE's forward conversion. Hand cameras
+(`ue_hands_cam.py`) get their targets from the bake (`hand_targets.mjs`: the cellist's hands at frames 200 / 1400 in the coach's rest frame).
+
+**Checks** (`<bake>\ue_scene_check.json`, `ue_scene_scene.json`, `cross_check.json`, `skin_check.json`):
+
+| check | cellist | violin_right | violin_left | viola_right |
+|---|---|---|---|---|
+| stop error, sounding finger mean / p95 / max (mm) | 0.009 / 0 / 2.0 | 0.012 / 0.07 / 0.26 | 0.028 / 0.17 / 6.0 | 0.047 / 0.22 / 0.56 |
+| finger pops (frames) | 2 | 1 | 3 | 0 |
+| bow hair gap mean / max (mm); sounding point err mean (mm) | 0.005 / 0.18; 0.07 | 0.008 / 0.52; 0.07 | 0.011 / 0.65; 0.07 | 0.010 / 0.76; 0.09 |
+| bow grip worst finger mean / p95 (mm); bow-arm reach shortfall | 1.4 / 3.2; 0 | 0.8 / 1.3; 0 | 0.9 / 1.5; 0 | 0.8 / 0.9; 0 |
+| right wrist deviation mean / p95 (deg) | 3 / 7 | 12 / 19 | 12 / 17 | 4 / 9 |
+| AnimSequence vs bake (cm, 13 check frames) | 0.0009 | 0.0009 | 0.058 | 0.075 |
+| in the scene (editor Sequencer, SEQ_Warm_Close): bones / prop position (cm) | 0.006 / 0.0 | 0.005 / 0.0 | 0.060 / 0.0 | 0.077 / 0.0 |
+
+(engine 42a7c18, bake `carriage_r2`.) The 0.06-0.08 cm of violin_left / viola_right: their heads were rebuilt in characters round 3 after
+the rigs were extracted. Prop rotations in the scene were 0.06-0.11 deg off with plain Euler keys (fixed as above).
+
+**Neighbours.** All four face +x in the coach; viola_right and violin_right sit 37 cm apart, cellist and violin_left 44 cm. Capsule check
+(`check_perf.mjs`, conservative radii) flagged violin_right's bow tip in viola_right's head; on the real skin (`check_skin.mjs`) the bows
+touch a neighbour on 7 frames (viola bow / violin_right's left forearm, 4.5 mm) and 2 frames (violin_right's bow / the viola player's right
+forearm). The upper arms of the two pairs overlap in every frame (>= 3 cm), in the engine bake AND in the deployed procplay retargets: the
+seats are too close for these bodies (a scene change, not made here).
+
 ## Status
 
 See `T:\unreal\musician\PROGRESS.md`.
