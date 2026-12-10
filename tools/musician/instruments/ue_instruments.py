@@ -218,6 +218,20 @@ def m_pbrtex(TX):
     return g.done()
 
 
+MPC_PATH = f"{MATD}/MPC_MI_Strings"
+
+
+def make_mpc():
+    """MPC_MI_Strings.StringPhase: a phase clock for the strings, keyed by the sequences (Sequencer evaluates it at every temporal
+    sub-sample of a Movie Render Queue frame, the material Time does not advance there)"""
+    delete(MPC_PATH)
+    mpc = TOOLS.create_asset("MPC_MI_Strings", MATD, unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    sp = unreal.CollectionScalarParameter(); sp.set_editor_property("parameter_name", "StringPhase"); sp.set_editor_property("default_value", 0.0)
+    mpc.set_editor_property("scalar_parameters", [sp])
+    EAL.save_asset(MPC_PATH, only_if_is_dirty=False)
+    return mpc
+
+
 def m_string(TX):
     g = G("M_MI_String")
     uv = g.uv(); u = g.mask(uv, "r"); v = g.mask(uv, "g")
@@ -240,7 +254,8 @@ def m_string(TX):
     sS = g.add(sN, g.mul(g.sub(sB, sN), sf))
     tv = g.div(g.sub(u, sS), g.mx(g.sub(sB, sS), 0.01))
     env = g.sat(g.mul(g.mul(tv, g.sub(1.0, tv)), 4.0))                      # 4 t (1 - t) on [stop, bridge], 0 elsewhere
-    osc = g.sin1(g.add(g.mul(g.time(), g.scalar("VisFreq", 60.0)), g.scalar("Phase", 0.0)))
+    clock = g.node(E.MaterialExpressionCollectionParameter, collection=unreal.load_asset(MPC_PATH), parameter_name="StringPhase")
+    osc = g.sin1(g.add(g.add(g.mul(g.time(), g.scalar("VisFreq", 0.0)), g.scalar("Phase", 0.0)), clock))
     vib = g.mul(g.mul(g.vector("VibDir", (1, 0, 0)), g.mul(g.scalar("VibAmp", 0.0), 100.0)), g.mul(env, osc))
     up = g.sat(g.div(g.sub(u, sN), g.mx(g.sub(sS, sN), 0.01)))
     dn = g.sat(g.div(g.sub(sB, u), g.mx(g.sub(sB, sS), 0.01)))
@@ -435,6 +450,7 @@ def assign(sm, kind, M, spec, bow=False, bowspec=None):
 def make_materials(TX):
     M = {}
     pbr = m_pbrtex(TX)
+    make_mpc()
     M["string"] = m_string(TX); M["silk"] = m_silk(TX); M["hair"] = m_hair(TX); M["body"] = m_body(TX)
     M["M_Ebony"] = instance("MI_MI_Ebony", pbr, {"ClearCoat": 0.12, "CoatRough": 0.25, "RoughMul": 1.15, "RoughAdd": 0.08, "UVScaleU": 1.0, "UVScaleV": 1.0},
                             textures={"BaseTex": TX["T_Ebony_D"], "RoughTex": TX["T_Ebony_R"], "NormalTex": TX["T_Ebony_N"]})
@@ -596,10 +612,22 @@ def shot_sequence(name, cam):
     p = f"{SEQD}/SEQ_Inst_{name}"
     delete(p)
     seq = TOOLS.create_asset(f"SEQ_Inst_{name}", SEQD, unreal.LevelSequence, unreal.LevelSequenceFactoryNew())
-    seq.set_display_rate(unreal.FrameRate(30, 1)); seq.set_playback_start(0); seq.set_playback_end(2)
+    seq.set_display_rate(unreal.FrameRate(30, 1)); seq.set_playback_start(0); seq.set_playback_end(40)
     b = seq.add_possessable(cam)
     ct = seq.add_track(unreal.MovieSceneCameraCutTrack)
-    s = ct.add_section(); s.set_range(0, 2); s.set_camera_binding_id(seq.get_binding_id(b))
+    s = ct.add_section(); s.set_range(0, 40); s.set_camera_binding_id(seq.get_binding_id(b))
+    # the strings' phase clock: 2 cycles per frame (one cycle within a 180 deg shutter), linear
+    try:
+        mt = seq.add_track(unreal.MovieSceneMaterialParameterCollectionTrack)
+        mt.set_editor_property("mpc", unreal.load_asset(MPC_PATH))
+        ms = mt.add_section(); ms.set_range(0, 41)
+        tr = seq.get_tick_resolution(); tpf = tr.numerator / tr.denominator / 30.0
+        for k in (0, 40): ms.add_scalar_parameter_key("StringPhase", unreal.FrameNumber(int(round(k * tpf))), 2.0 * k)
+        ch = [c for c in ms.get_all_channels() if "StringPhase" in str(c.get_name())]
+        for c in ch:
+            for key in c.get_keys(): key.set_interpolation_mode(unreal.RichCurveInterpMode.RCIM_LINEAR)
+    except Exception as ex:
+        log("string phase track:", ex)
     EAL.save_asset(p)
     return p
 
@@ -616,7 +644,7 @@ def write_queue(jobs, res=(1600, 1200), spatial=8):
         out = cfg.find_or_add_setting_by_class(unreal.MoviePipelineOutputSetting)
         out.output_directory = unreal.DirectoryPath(j["out"]); out.file_name_format = "{sequence_name}"
         out.output_resolution = unreal.IntPoint(res[0], res[1]); out.override_existing_output = True
-        out.use_custom_playback_range = True; out.custom_start_frame, out.custom_end_frame = 0, 1
+        out.use_custom_playback_range = True; out.custom_start_frame, out.custom_end_frame = 10, 11   # inside the phase ramp
         if j.get("deferred"):
             cfg.find_or_add_setting_by_class(unreal.MoviePipelineDeferredPassBase)
         else:
@@ -655,8 +683,9 @@ def set_string_state(act, kind, spec, states):
         if not nm.startswith("M_String_"): continue
         name = nm[len("M_String_"):]
         if name not in states: continue
-        amp, sf, pd = states[name]
-        mi = instance(f"MI_MI_String_{kind.capitalize()}_{name}_Demo", sm.get_material(i), {"VibAmp": amp, "StopF": sf, "PressDepth": pd})
+        amp, sf, pd = states[name][:3]
+        extra = states[name][3] if len(states[name]) > 3 else {}
+        mi = instance(f"MI_MI_String_{kind.capitalize()}_{name}_Demo", sm.get_material(i), {"VibAmp": amp, "StopF": sf, "PressDepth": pd, **extra})
         c.set_material(i, mi)
 
 
@@ -724,7 +753,10 @@ try:
         sp = specs["cello"]
         D_ = sp["strings"][2]
         f_stop = 0.30
-        set_string_state(acts["cello"], "cello", sp, {"C": (0.0024, 0.0, 0.0), "D": (0.0012, f_stop, 0.0042)})
+        if os.environ.get("MI_DEMO_TEST"):      # exaggerated, static: proves the offset reaches the renderer
+            set_string_state(acts["cello"], "cello", sp, {"C": (0.02, 0.0, 0.0, {"VisFreq": 0.0, "Phase": 0.25}), "D": (0.0, f_stop, 0.03)})
+        else:
+            set_string_state(acts["cello"], "cello", sp, {"C": (0.0024, 0.0, 0.0), "D": (0.0012, f_stop, 0.0042)})
         report["vibration_demo"] = {"C": {"VibAmp_m": 0.0024, "StopF": 0, "PressDepth_m": 0}, "D": {"VibAmp_m": 0.0012, "StopF": f_stop, "PressDepth_m": 0.0042}}
     jobs = []
     shots = {"Wide": camera("Cam_Wide", (-330, 0, 95), (0, 0, 75), 40)}

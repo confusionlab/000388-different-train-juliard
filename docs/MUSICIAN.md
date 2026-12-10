@@ -854,7 +854,8 @@ positions_reference, board, bridge and levels identical to v1; `node --test tool
 Triangles: SM_Cello 162k, SM_Violin 120k, SM_Viola 134k, bows 135-147k (hair 73-84k), SM_CelloEndpin 2k. Path-traced close-ups
 (MRQ path tracer, 32 temporal x 8-16 spatial samples, denoised, 1600x1200; bridge, bridge profile, nut, tail with tuners,
 endpin, frog, tip, strings, violin bridge and tail): `T:\unreal\musician\instrument\ue_renders_r2\` (contact sheet
-`_contact_sheet.jpg`); round 1 for comparison: `ue_renders\`. The studio's PostProcess uses a manual exposure (bias -8.3) and
+`_contact_sheet.jpg`, `_before_after_cello_bridge.jpg`, `_vibration_crop_pt_vs_lumen.png`; the stills are frame 10 of their
+one-shot sequences, inside the phase ramp); round 1 for comparison: `ue_renders\`. Blender close-ups: `renders_r2\`. The studio's PostProcess uses a manual exposure (bias -8.3) and
 motion blur amount 0.5; close-up keys KeyCello / KeyCelloNut / KeyViolin.
 
 ### String vibration (Unreal string material `M_MI_String`; props.json `strings`)
@@ -875,9 +876,15 @@ draws the string's state, so the strings need no skeleton:
   board), the winding (`WindPerU` bands per 10 mm, helix), and a light rosin dusting where the bow plays;
 * per frame (sequencer material parameter tracks on the instrument actor's string slots, or MIDs): `VibAmp` (m, the peak at the
   middle of the sounding segment), `StopF`, `PressDepth` (m) from props.json `strings[name].amp / stop / press`;
-* `VisFreq` (default 60 Hz) is a VISUAL frequency, not the pitch: with a 30 fps / 180 deg shutter (the studio's motion blur
-  amount 0.5; path tracer reference motion blur) one cycle spreads over the shutter, so the samples of a frame fill the
-  envelope evenly (a real string's blur); `Phase` differs per string.
+* the oscillation's phase is `VisFreq * time + Phase + MPC_MI_Strings.StringPhase`. In Movie Render Queue the material time
+  does NOT advance between the temporal samples of a frame, so renders drive the phase from the sequence: a Material Parameter
+  Collection track keys `StringPhase` linearly at 2 cycles per frame (60 Hz at 30 fps: one cycle within a 180 deg shutter),
+  and Sequencer evaluates it at every temporal sample, so the samples of a frame fill the envelope (a real string's blur:
+  translucent, brighter at the two extremes). Use >= 16 temporal samples (the studio uses 32 x 8-16 spatial, path tracer).
+  `VisFreq` (default 0) is a visual frequency for real-time use only; `Phase` differs per string. Checked: in
+  `ue_renders_r2\_vibration_crop_pt_vs_lumen.png` the bowed C (open) and D (stopped) strings show their blur bands, the
+  silent G and A stay sharp; an exaggerated static state (C 20 mm, D pressed 30 mm) displaced / bent exactly the expected
+  segments.
 * `stringVibration(spec, i, { semis, pressed, bowSpeed, soundPoint, amp })` (instrument.js) gives `{ amp, stop, press, freq }`:
   stop / press from `stopPoint` (press = the distance from the unpressed string's axis to the pressed one at the stop:
   cello D a fifth up 3-4 mm), amp from Helmholtz motion `v / (8 f beta)` with beta = the bow's distance from the bridge as
@@ -962,9 +969,12 @@ every semitone on every string, strings clear the board, bow levels clear their 
 * Bows: the hair's turn up into the head mortise shows as a short step from a low front angle; the head plate is plain bone.
 * The rosin haze in M_MI_Body read as pale stains (box edges, too white): it is in the material but switched off (`Rosin` 0);
   the strings' own rosin dusting (M_MI_String `Rosin` 0.55) is on. The varnish-wear patches are on (`Wear` 0.5).
-* The vibration offset needs the world time to advance within a frame: MRQ temporal samples (the studio queue uses 32) or
-  rasterised motion blur with `world_position_offset_writes_velocity`; with a single sample the string is drawn displaced at
-  one phase. Confirm on the hands-lab renders when [motion] exports `strings`.
+* The vibration blur needs the StringPhase ramp in the sequence (see "String vibration") and temporal samples; the hands
+  lab must add that track (and the per-frame VibAmp / StopF / PressDepth tracks) when [motion] exports `strings`.
+* The Meshy top plate is coarse: at close range its facets show in the clear-coat reflections of a near light (the bridge
+  close-up); the plate round the bridge is re-meshed but further out it is not (a smoothed / re-meshed plate or a normal
+  map is next). A few Meshy slivers remain beside the cello's endpin plug, under the viola's treble bridge foot and under
+  the violin chinrest's ridge.
 
 ## Motion (`src/musician/motion/*.js`, `tools/musician/bake.mjs`)
 
