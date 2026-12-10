@@ -1,8 +1,12 @@
 // Posture over time: when the violin / viola goes down to rest position and comes back up, and what the cellist does in
 // rests ("ready"). Pure.
 //
-// Seated orchestral and chamber practice (as taught and as seen in professional sections; no measured study found, so the
-// numbers below are conservative observations and are parameters):
+// Seated orchestral and chamber practice. No measured study exists (round-2 search); the one written source found is an
+// orchestral-etiquette guide (Eastman School of Music, Institute for Music Leadership, "Jedi Orchestral Skills"): "bring
+// instrument up calmly a bar early", "bring bow up one beat before entrance, in rhythm", and for pizzicato entrances
+// "bring right hand up two or three beats early". So the instrument is up a bar before the entry (upLead = one bar of
+// the entry's metre and tempo, 1.2-3 s), the bow over the string one beat before (tracks.js). The rest position itself
+// (on the lap / thigh) is common practice, not from a source. The other numbers are parameters:
 //  * Violin / viola: in a rest of a few seconds the instrument stays up; the bow is lifted off the string and held just above
 //    it, or brought a little away. In a long rest (here >= 7 s of silence) the player lowers the instrument to REST
 //    POSITION: the violin comes off the shoulder and rests on the left thigh / lap, held by the neck in the left hand
@@ -45,6 +49,8 @@ export function planPosture(kind, notes, end, opts = {}) {
       rests.push({ t0: -Infinity, t1: notes[0].t0, long: true });
     }
   }
+  // a bar of the entry's metre at its tempo (when the score says it), else the fixed upLead
+  const barOf = (n) => (Number.isFinite(n.beatSec) && Number.isFinite(n.barBeats) ? Math.min(3, Math.max(1.2, n.beatSec * n.barBeats)) : P.upLead);
   for (let k = 0; k + 1 < N; k++) {
     const a = notes[k], b = notes[k + 1];
     const gap = b.t0 - a.t1;
@@ -52,7 +58,7 @@ export function planPosture(kind, notes, end, opts = {}) {
     if (gap >= P.restMin) {
       rests.push({ t0: a.t1, t1: b.t0, long: true });
       const d0 = a.t1 + P.downDelay, d1 = d0 + P.downDur;
-      const u1 = b.t0 - (chin ? P.upLead : P.readyLead + 0.6), u0 = u1 - P.upDur;
+      const u1 = b.t0 - (chin ? (opts.posture?.upLead ?? barOf(b)) : P.readyLead + 0.6), u0 = u1 - P.upDur;
       if (u0 > d1 + 0.5) {
         moves.push({ t0: d0, t1: d1, from: 1, to: 0, why: 'rest' });
         moves.push({ t0: u0, t1: u1, from: 0, to: 1, why: 'entry' });

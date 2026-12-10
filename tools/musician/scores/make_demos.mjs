@@ -35,6 +35,7 @@ class Part {
       if (o.finger != null) n.finger = o.finger;
       if (o.string) n.string = o.string;
       if (o.vibrato != null) n.vibrato = o.vibrato;
+      for (const k of ['dynEnd', 'pizz', 'harmonic', 'trill', 'sp', 'accent', 'attack', 'tremolo']) if (o[k] != null) n[k] = o[k];
       this.notes.push(n);
       this.b += beats;
     }
@@ -160,6 +161,82 @@ function write(name, player, instrument, { tempo, P }, description) {
     sections: P.sections, players: { [player]: { instrument, notes: P.notes } } };
   fs.writeFileSync(path.join(here, `${name}.json`), JSON.stringify(score, null, 1) + '\n');
   console.log(`${name}: ${P.notes.length} notes, ${end} s`);
+}
+
+// Round 2 features (one score, both players): a long ff note and a long ff slur that need hidden bow changes, hairpins
+// inside notes, pizzicato between arco passages, natural and artificial harmonics, trills, substitution on a repeated note,
+// portato, marcato, fp, sul ponticello tremolo, sul tasto.
+function featuresCello() {
+  const tempo = 72, P = new Part(tempo);
+  P.rest(2);
+  P.section('split', 'a long ff note (6 beats) and a long ff slur (8 quarters): more bow than there is, hidden bow changes');
+  P.play([['D3', 6, { dyn: 'ff', artic: 'tenuto' }]]);
+  P.rest(1);
+  P.slur++; P.play(['G2', 'B2', 'D3', 'G3', 'B3', 'D4', 'B3', 'G3'].map((n) => [n, 1, { dyn: 'ff', slur: P.slur }]));
+  P.rest(1);
+  P.section('hairpins', 'hairpins inside long notes: A3 pp < f, then F3 f > p (bow speed, sounding point and force move together)');
+  P.play([['A3', 4, { dyn: 'pp', dynEnd: 'f' }], ['F3', 4, { dyn: 'f', dynEnd: 'p' }]]);
+  P.rest(1);
+  P.section('pizz', 'pizzicato quarters between arco notes: the right hand changes to the pizz hold and back');
+  P.play([['G3', 1, { dyn: 'mf' }]]);
+  P.play(['G2', 'D3', 'A3', 'D4'].map((n) => [n, 1, { dyn: 'mf', pizz: true }]));
+  P.rest(1);
+  P.play([['F#3', 2, { dyn: 'mf' }]]);
+  P.section('harmonics', 'natural harmonics: the octave on the A and D strings, the double octave (1/4 node) on the A string');
+  P.play([['A4', 2, { dyn: 'p', harmonic: { kind: 'natural' } }], ['D4', 2, { dyn: 'p', harmonic: { kind: 'natural' } }],
+    ['A5', 2, { dyn: 'p', harmonic: { kind: 'natural' }, string: 'A' }]]);
+  P.section('trill', 'a trill E3 - F#3 (a whole step)');
+  P.play([['E3', 3, { dyn: 'mf', trill: { upper: midi('F#3') } }], ['D3', 1, { dyn: 'mf' }]]);
+  P.section('subst', 'a repeated note at a bow change taken by another finger to move up the A string');
+  P.play(['B3', 'C#4', 'D4', 'D4', 'E4', 'F#4', 'G4', 'A4'].map((n) => [n, 1, { dyn: 'mf', artic: 'detache', string: 'A' }]));
+  P.section('colours', 'fp, marcato, sul ponticello tremolo, sul tasto');
+  P.play([['G3', 3, { dyn: 'p', attack: 'fp', accent: true }]]);
+  P.play(['C3', 'E3', 'G3'].map((n) => [n, 1, { dyn: 'f', artic: 'marcato' }]));
+  for (let i = 0; i < 24; i++) P.play([['D3', 1 / 8, { dyn: 'pp', artic: 'detache', sp: 'pont', tremolo: true }]]);
+  P.play([['A3', 4, { dyn: 'p', sp: 'tasto' }]]);
+  return { tempo, P };
+}
+function featuresViolin() {
+  const tempo = 72, P = new Part(tempo);
+  P.rest(2);
+  P.section('split', 'a long ff note (6 beats): hidden bow change');
+  P.play([['A4', 6, { dyn: 'ff', artic: 'tenuto' }]]);
+  P.rest(1);
+  P.slur++; P.play(['G3', 'B3', 'D4', 'G4', 'B4', 'D5', 'B4', 'G4'].map((n) => [n, 1, { dyn: 'ff', slur: P.slur }]));
+  P.rest(1);
+  P.section('hairpins', 'hairpins inside long notes');
+  P.play([['E5', 4, { dyn: 'pp', dynEnd: 'f' }], ['C5', 4, { dyn: 'f', dynEnd: 'p' }]]);
+  P.rest(1);
+  P.section('pizz', 'pizzicato (thumb braced on the corner of the fingerboard), a double stop pizz, back to arco');
+  P.play([['D5', 1, { dyn: 'mf' }]]);
+  P.play(['G4', 'D5', 'B4', 'G4'].map((n) => [n, 1, { dyn: 'mf', pizz: true }]));
+  P.play([[['G3', 'D4'], 1, { dyn: 'f', pizz: true }]]);
+  P.rest(1);
+  P.play([['A4', 2, { dyn: 'mf' }]]);
+  P.section('harmonics', 'natural harmonics (octave on A, double octave on E) and an artificial harmonic (E4 stopped + A4 touched = E6)');
+  P.play([['A5', 2, { dyn: 'p', harmonic: { kind: 'natural' } }], ['E7', 2, { dyn: 'p', harmonic: { kind: 'natural' } }],
+    ['E6', 2, { dyn: 'p', harmonic: { kind: 'artificial', base: midi('E4'), touch: 5, partial: 4 } }]]);
+  P.section('trill', 'a trill G5 - A5');
+  P.play([['G5', 3, { dyn: 'mf', trill: { upper: midi('A5') } }], ['F#5', 1, { dyn: 'mf' }]]);
+  P.section('subst', 'a repeated D5 at a bow change taken by the first finger to move into third position');
+  P.play(['B4', 'C#5', 'D5', 'D5', 'E5', 'F#5', 'G5', 'A5'].map((n) => [n, 1, { dyn: 'mf', artic: 'detache', string: 'A' }]));
+  P.section('colours', 'portato, fp, marcato, sul ponticello tremolo, sul tasto');
+  P.slur++; P.play(['D5', 'C5', 'B4', 'A4'].map((n) => [n, 1, { dyn: 'mp', artic: 'portato', slur: P.slur }]));
+  P.play([['G4', 3, { dyn: 'p', attack: 'fp', accent: true }]]);
+  P.play(['C5', 'E5', 'G5'].map((n) => [n, 1, { dyn: 'f', artic: 'marcato' }]));
+  for (let i = 0; i < 24; i++) P.play([['D5', 1 / 8, { dyn: 'pp', artic: 'detache', sp: 'pont', tremolo: true }]]);
+  P.play([['A4', 4, { dyn: 'p', sp: 'tasto' }]]);
+  return { tempo, P };
+}
+{
+  const c = featuresCello(), v = featuresViolin();
+  const end = +(Math.max(c.P.b, v.P.b) * (60 / c.tempo) + 2).toFixed(3);
+  const score = { name: 'features', description: 'Round 2 brain features: hidden bow changes on long notes / slurs, hairpins inside notes, pizzicato, natural and artificial harmonics, trills, substitution, portato, marcato, fp, sul ponticello tremolo, sul tasto. Cello and violin separately (not an ensemble piece).',
+    tempo: c.tempo, meter: [4, 4], offset: +(2 * (60 / c.tempo)).toFixed(4), end,
+    sections: { cello: c.P.sections, violin: v.P.sections },
+    players: { cello: { instrument: 'cello', notes: c.P.notes }, violin: { instrument: 'violin', notes: v.P.notes } } };
+  fs.writeFileSync(path.join(here, 'features.json'), JSON.stringify(score, null, 1) + '\n');
+  console.log(`features: ${c.P.notes.length} + ${v.P.notes.length} notes, ${end} s`);
 }
 
 write('cello_demo', 'cello', 'cello', cello(), 'Cello demo (~70 s at 72 bpm): scale with shifts into thumb position, arpeggios, lyrical melody, detache, slurs, spiccato, a Different Trains style figure, martele / accents, final double stop.');

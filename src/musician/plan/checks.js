@@ -69,12 +69,33 @@ export function checkTracks(plan, tr, opts = {}) {
     if (nx && tgt.f > 0 && nx.left.chord.some((c) => c.f === tgt.f && (c.s !== tgt.s || c.n !== tgt.n))) tEnd = Math.min(tEnd, nx.t0 - 0.16);
     const i0 = Math.ceil((n.t0 + 0.012) * rate), i1 = Math.floor(tEnd * rate);
     let wrong = 0, cnt = 0;
+    const touchC = n.left.chord.find((c) => c.touch);
     for (let i = i0; i <= i1 && i < S.length; i++) {
       const st = S[i];
       if (st.posture.blend < 0.99) continue;
+      if (n.left.trill) {
+        // a trill: the main note's finger (or the open string) stays, the trilling finger alternates over its stop
+        cnt++;
+        const mf = n.left.f >= 1 && n.left.f <= 4 ? st.left.fingers[n.left.f - 1] : null;
+        const tf = st.left.fingers[n.left.trill.f - 1];
+        if ((mf && (mf.down < 0.5 || Math.abs(mf.semis - n.left.n) > 0.05)) || (tf.down > 0.5 && Math.abs(tf.semis - n.left.trill.n) > 0.05)) wrong++;
+        continue;
+      }
+      if (touchC) {
+        // a harmonic: the touching finger rests lightly (touch) on the node; the base finger (artificial) stopped below it
+        cnt++;
+        const F = st.left.fingers[touchC.f - 1];
+        let bad = F.down < 0.5 || F.touch < 0.5 || Math.abs(F.semis - touchC.n) > 0.05 || Math.abs(F.string - touchC.s) > 0.05;
+        const base = n.left.chord.find((c) => !c.touch && c.f >= 1 && c.f <= 4);
+        if (base) { const G = st.left.fingers[base.f - 1]; if (G.down < 0.5 || Math.abs(G.semis - base.n) > 0.05) bad = true; }
+        // a natural harmonic: nothing else may stop that string (a kept finger below would shorten it)
+        else if (st.left.fingers.some((G, gi) => gi !== touchC.f - 1 && G.down > 0.5 && G.touch < 0.5 && Math.abs(G.string - touchC.s) < 0.55)) bad = true;
+        if (bad) wrong++;
+        continue;
+      }
       let top = 0;
       // a pressed finger stops its string; at a half-way string value it lies across both neighbours (a fifth)
-      for (const F of st.left.fingers) if (F.down > 0.5 && Math.abs(F.string - s) < 0.55 && F.semis > top) top = F.semis;
+      for (const F of st.left.fingers) if (F.down > 0.5 && F.touch < 0.5 && Math.abs(F.string - s) < 0.55 && F.semis > top) top = F.semis;
       if (st.left.thumb.stop && st.left.thumb.slide > 0.5) {
         const th = st.left.thumb.stop; if (st.left.thumb.down > 0.75 && (Math.abs(th.string - s) < 0.25 || Math.abs(th.string + 1 - s) < 0.25) && th.semis > top) top = th.semis;
       }
@@ -99,13 +120,15 @@ export function checkTracks(plan, tr, opts = {}) {
   // Schelleng on the sustained part of on-string notes: contact, moving at >= 35 % of the note's planned speed, past the
   // attack (40 ms) and not in the last 30 ms
   for (const n of notes) {
-    const b = n.bow; if (!b || b.off) continue;
+    const b = n.bow; if (!b || b.off || b.pizz) continue;
     const c = n.left.chord.find((x) => x.midi === n.midi) || n.left.chord.at(-1);
-    const Lopen = inst.lengths[c.s], Lstop = Lopen * Math.pow(2, -c.n / 12);
+    const Lopen = inst.lengths[c.s], Lstop = Lopen * Math.pow(2, -(n.left.nBow ?? c.n) / 12);
+    const shiftsHere = [n.left.shiftIn, plan.notes[n.i + 1]?.left.shiftIn].filter(Boolean);
     const a = Math.max(n.t0 + 0.04, b.active[0] + 0.04), e = Math.min(n.t1 - 0.03, b.active[1] - 0.03);
     for (let t = a; t <= e; t += 1 / rate) {
       const st = tr.state(t);
       if (st.bow.contact < 0.95 || Math.abs(st.bow.vel) < 0.35 * b.speed) continue;
+      if (shiftsHere.some((s) => t > s.t0 && t < s.t1)) continue;          // the bow is lightened during a shift
       const beta = (st.bow.sound_point * Lopen) / Lstop;
       const { fmin, fmax } = schelleng(inst.z0[c.s], st.bow.vel, beta);
       res.schelleng.samples++;

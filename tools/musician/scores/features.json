@@ -1,0 +1,1095 @@
+{
+ "name": "features",
+ "description": "Round 2 brain features: hidden bow changes on long notes / slurs, hairpins inside notes, pizzicato, natural and artificial harmonics, trills, substitution, portato, marcato, fp, sul ponticello tremolo, sul tasto. Cello and violin separately (not an ensemble piece).",
+ "tempo": 72,
+ "meter": [
+  4,
+  4
+ ],
+ "offset": 1.6667,
+ "end": 61.167,
+ "sections": {
+  "cello": [
+   {
+    "name": "split",
+    "what": "a long ff note (6 beats) and a long ff slur (8 quarters): more bow than there is, hidden bow changes",
+    "t0": 1.6667
+   },
+   {
+    "name": "hairpins",
+    "what": "hairpins inside long notes: A3 pp < f, then F3 f > p (bow speed, sounding point and force move together)",
+    "t0": 15
+   },
+   {
+    "name": "pizz",
+    "what": "pizzicato quarters between arco notes: the right hand changes to the pizz hold and back",
+    "t0": 22.5
+   },
+   {
+    "name": "harmonics",
+    "what": "natural harmonics: the octave on the A and D strings, the double octave (1/4 node) on the A string",
+    "t0": 29.1667
+   },
+   {
+    "name": "trill",
+    "what": "a trill E3 - F#3 (a whole step)",
+    "t0": 34.1667
+   },
+   {
+    "name": "subst",
+    "what": "a repeated note at a bow change taken by another finger to move up the A string",
+    "t0": 37.5
+   },
+   {
+    "name": "colours",
+    "what": "fp, marcato, sul ponticello tremolo, sul tasto",
+    "t0": 44.1667
+   }
+  ],
+  "violin": [
+   {
+    "name": "split",
+    "what": "a long ff note (6 beats): hidden bow change",
+    "t0": 1.6667
+   },
+   {
+    "name": "hairpins",
+    "what": "hairpins inside long notes",
+    "t0": 15
+   },
+   {
+    "name": "pizz",
+    "what": "pizzicato (thumb braced on the corner of the fingerboard), a double stop pizz, back to arco",
+    "t0": 22.5
+   },
+   {
+    "name": "harmonics",
+    "what": "natural harmonics (octave on A, double octave on E) and an artificial harmonic (E4 stopped + A4 touched = E6)",
+    "t0": 30
+   },
+   {
+    "name": "trill",
+    "what": "a trill G5 - A5",
+    "t0": 35
+   },
+   {
+    "name": "subst",
+    "what": "a repeated D5 at a bow change taken by the first finger to move into third position",
+    "t0": 38.3333
+   },
+   {
+    "name": "colours",
+    "what": "portato, fp, marcato, sul ponticello tremolo, sul tasto",
+    "t0": 45
+   }
+  ]
+ },
+ "players": {
+  "cello": {
+   "instrument": "cello",
+   "notes": [
+    {
+     "t0": 1.6667,
+     "t1": 6.6667,
+     "midi": 50,
+     "dyn": "ff",
+     "artic": "tenuto"
+    },
+    {
+     "t0": 7.5,
+     "t1": 8.3333,
+     "midi": 43,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 8.3333,
+     "t1": 9.1667,
+     "midi": 47,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 9.1667,
+     "t1": 10,
+     "midi": 50,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 10,
+     "t1": 10.8333,
+     "midi": 55,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 10.8333,
+     "t1": 11.6667,
+     "midi": 59,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 11.6667,
+     "t1": 12.5,
+     "midi": 62,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 12.5,
+     "t1": 13.3333,
+     "midi": 59,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 13.3333,
+     "t1": 14.1667,
+     "midi": 55,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 15,
+     "t1": 18.3333,
+     "midi": 57,
+     "dyn": "pp",
+     "dynEnd": "f"
+    },
+    {
+     "t0": 18.3333,
+     "t1": 21.6667,
+     "midi": 53,
+     "dyn": "f",
+     "dynEnd": "p"
+    },
+    {
+     "t0": 22.5,
+     "t1": 23.3333,
+     "midi": 55,
+     "dyn": "mf"
+    },
+    {
+     "t0": 23.3333,
+     "t1": 24.1667,
+     "midi": 43,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 24.1667,
+     "t1": 25,
+     "midi": 50,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 25,
+     "t1": 25.8333,
+     "midi": 57,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 25.8333,
+     "t1": 26.6667,
+     "midi": 62,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 27.5,
+     "t1": 29.1667,
+     "midi": 54,
+     "dyn": "mf"
+    },
+    {
+     "t0": 29.1667,
+     "t1": 30.8333,
+     "midi": 69,
+     "dyn": "p",
+     "harmonic": {
+      "kind": "natural"
+     }
+    },
+    {
+     "t0": 30.8333,
+     "t1": 32.5,
+     "midi": 62,
+     "dyn": "p",
+     "harmonic": {
+      "kind": "natural"
+     }
+    },
+    {
+     "t0": 32.5,
+     "t1": 34.1667,
+     "midi": 81,
+     "dyn": "p",
+     "string": "A",
+     "harmonic": {
+      "kind": "natural"
+     }
+    },
+    {
+     "t0": 34.1667,
+     "t1": 36.6667,
+     "midi": 52,
+     "dyn": "mf",
+     "trill": {
+      "upper": 54
+     }
+    },
+    {
+     "t0": 36.6667,
+     "t1": 37.5,
+     "midi": 50,
+     "dyn": "mf"
+    },
+    {
+     "t0": 37.5,
+     "t1": 38.3333,
+     "midi": 59,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 38.3333,
+     "t1": 39.1667,
+     "midi": 61,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 39.1667,
+     "t1": 40,
+     "midi": 62,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 40,
+     "t1": 40.8333,
+     "midi": 62,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 40.8333,
+     "t1": 41.6667,
+     "midi": 64,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 41.6667,
+     "t1": 42.5,
+     "midi": 66,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 42.5,
+     "t1": 43.3333,
+     "midi": 67,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 43.3333,
+     "t1": 44.1667,
+     "midi": 69,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 44.1667,
+     "t1": 46.6667,
+     "midi": 55,
+     "dyn": "p",
+     "accent": true,
+     "attack": "fp"
+    },
+    {
+     "t0": 46.6667,
+     "t1": 47.5,
+     "midi": 48,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 47.5,
+     "t1": 48.3333,
+     "midi": 52,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 48.3333,
+     "t1": 49.1667,
+     "midi": 55,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 49.1667,
+     "t1": 49.2708,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.2708,
+     "t1": 49.375,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.375,
+     "t1": 49.4792,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.4792,
+     "t1": 49.5833,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.5833,
+     "t1": 49.6875,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.6875,
+     "t1": 49.7917,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.7917,
+     "t1": 49.8958,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 49.8958,
+     "t1": 50,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50,
+     "t1": 50.1042,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.1042,
+     "t1": 50.2083,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.2083,
+     "t1": 50.3125,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.3125,
+     "t1": 50.4167,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.4167,
+     "t1": 50.5208,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.5208,
+     "t1": 50.625,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.625,
+     "t1": 50.7292,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.7292,
+     "t1": 50.8333,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.8333,
+     "t1": 50.9375,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 50.9375,
+     "t1": 51.0417,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.0417,
+     "t1": 51.1458,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.1458,
+     "t1": 51.25,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.25,
+     "t1": 51.3542,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.3542,
+     "t1": 51.4583,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.4583,
+     "t1": 51.5625,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.5625,
+     "t1": 51.6667,
+     "midi": 50,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 51.6667,
+     "t1": 55,
+     "midi": 57,
+     "dyn": "p",
+     "sp": "tasto"
+    }
+   ]
+  },
+  "violin": {
+   "instrument": "violin",
+   "notes": [
+    {
+     "t0": 1.6667,
+     "t1": 6.6667,
+     "midi": 69,
+     "dyn": "ff",
+     "artic": "tenuto"
+    },
+    {
+     "t0": 7.5,
+     "t1": 8.3333,
+     "midi": 55,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 8.3333,
+     "t1": 9.1667,
+     "midi": 59,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 9.1667,
+     "t1": 10,
+     "midi": 62,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 10,
+     "t1": 10.8333,
+     "midi": 67,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 10.8333,
+     "t1": 11.6667,
+     "midi": 71,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 11.6667,
+     "t1": 12.5,
+     "midi": 74,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 12.5,
+     "t1": 13.3333,
+     "midi": 71,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 13.3333,
+     "t1": 14.1667,
+     "midi": 67,
+     "dyn": "ff",
+     "slur": 1
+    },
+    {
+     "t0": 15,
+     "t1": 18.3333,
+     "midi": 76,
+     "dyn": "pp",
+     "dynEnd": "f"
+    },
+    {
+     "t0": 18.3333,
+     "t1": 21.6667,
+     "midi": 72,
+     "dyn": "f",
+     "dynEnd": "p"
+    },
+    {
+     "t0": 22.5,
+     "t1": 23.3333,
+     "midi": 74,
+     "dyn": "mf"
+    },
+    {
+     "t0": 23.3333,
+     "t1": 24.1667,
+     "midi": 67,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 24.1667,
+     "t1": 25,
+     "midi": 74,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 25,
+     "t1": 25.8333,
+     "midi": 71,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 25.8333,
+     "t1": 26.6667,
+     "midi": 67,
+     "dyn": "mf",
+     "pizz": true
+    },
+    {
+     "t0": 26.6667,
+     "t1": 27.5,
+     "midi": 62,
+     "dyn": "f",
+     "double": [
+      55
+     ],
+     "pizz": true
+    },
+    {
+     "t0": 28.3333,
+     "t1": 30,
+     "midi": 69,
+     "dyn": "mf"
+    },
+    {
+     "t0": 30,
+     "t1": 31.6667,
+     "midi": 81,
+     "dyn": "p",
+     "harmonic": {
+      "kind": "natural"
+     }
+    },
+    {
+     "t0": 31.6667,
+     "t1": 33.3333,
+     "midi": 100,
+     "dyn": "p",
+     "harmonic": {
+      "kind": "natural"
+     }
+    },
+    {
+     "t0": 33.3333,
+     "t1": 35,
+     "midi": 88,
+     "dyn": "p",
+     "harmonic": {
+      "kind": "artificial",
+      "base": 64,
+      "touch": 5,
+      "partial": 4
+     }
+    },
+    {
+     "t0": 35,
+     "t1": 37.5,
+     "midi": 79,
+     "dyn": "mf",
+     "trill": {
+      "upper": 81
+     }
+    },
+    {
+     "t0": 37.5,
+     "t1": 38.3333,
+     "midi": 78,
+     "dyn": "mf"
+    },
+    {
+     "t0": 38.3333,
+     "t1": 39.1667,
+     "midi": 71,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 39.1667,
+     "t1": 40,
+     "midi": 73,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 40,
+     "t1": 40.8333,
+     "midi": 74,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 40.8333,
+     "t1": 41.6667,
+     "midi": 74,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 41.6667,
+     "t1": 42.5,
+     "midi": 76,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 42.5,
+     "t1": 43.3333,
+     "midi": 78,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 43.3333,
+     "t1": 44.1667,
+     "midi": 79,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 44.1667,
+     "t1": 45,
+     "midi": 81,
+     "dyn": "mf",
+     "artic": "detache",
+     "string": "A"
+    },
+    {
+     "t0": 45,
+     "t1": 45.8333,
+     "midi": 74,
+     "dyn": "mp",
+     "artic": "portato",
+     "slur": 2
+    },
+    {
+     "t0": 45.8333,
+     "t1": 46.6667,
+     "midi": 72,
+     "dyn": "mp",
+     "artic": "portato",
+     "slur": 2
+    },
+    {
+     "t0": 46.6667,
+     "t1": 47.5,
+     "midi": 71,
+     "dyn": "mp",
+     "artic": "portato",
+     "slur": 2
+    },
+    {
+     "t0": 47.5,
+     "t1": 48.3333,
+     "midi": 69,
+     "dyn": "mp",
+     "artic": "portato",
+     "slur": 2
+    },
+    {
+     "t0": 48.3333,
+     "t1": 50.8333,
+     "midi": 67,
+     "dyn": "p",
+     "accent": true,
+     "attack": "fp"
+    },
+    {
+     "t0": 50.8333,
+     "t1": 51.6667,
+     "midi": 72,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 51.6667,
+     "t1": 52.5,
+     "midi": 76,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 52.5,
+     "t1": 53.3333,
+     "midi": 79,
+     "dyn": "f",
+     "artic": "marcato"
+    },
+    {
+     "t0": 53.3333,
+     "t1": 53.4375,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.4375,
+     "t1": 53.5417,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.5417,
+     "t1": 53.6458,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.6458,
+     "t1": 53.75,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.75,
+     "t1": 53.8542,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.8542,
+     "t1": 53.9583,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 53.9583,
+     "t1": 54.0625,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.0625,
+     "t1": 54.1667,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.1667,
+     "t1": 54.2708,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.2708,
+     "t1": 54.375,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.375,
+     "t1": 54.4792,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.4792,
+     "t1": 54.5833,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.5833,
+     "t1": 54.6875,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.6875,
+     "t1": 54.7917,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.7917,
+     "t1": 54.8958,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 54.8958,
+     "t1": 55,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55,
+     "t1": 55.1042,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.1042,
+     "t1": 55.2083,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.2083,
+     "t1": 55.3125,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.3125,
+     "t1": 55.4167,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.4167,
+     "t1": 55.5208,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.5208,
+     "t1": 55.625,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.625,
+     "t1": 55.7292,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.7292,
+     "t1": 55.8333,
+     "midi": 74,
+     "dyn": "pp",
+     "artic": "detache",
+     "sp": "pont",
+     "tremolo": true
+    },
+    {
+     "t0": 55.8333,
+     "t1": 59.1667,
+     "midi": 69,
+     "dyn": "p",
+     "sp": "tasto"
+    }
+   ]
+  }
+ }
+}

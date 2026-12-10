@@ -3,9 +3,12 @@
 //
 // How a string player thinks about it, and how this file models it:
 //  * The hand sits in a POSITION: `pos` = semitones above the open string where finger 1 stops in its normal place
-//    (violin / viola: half 1, first 2, second 3-4, third 5, fourth 7, fifth 8-9, sixth 10, seventh 12; cello: half 1,
-//    first 2, second 3, third 4, fourth 5, then 6-9 up to seventh position where finger 4 reaches the octave; cello thumb
-//    position: the thumb lies across two strings, usually a whole tone below finger 1, e.g. on the octave harmonic).
+//    (violin / viola: half 1, first 2, second 3-4, third 5, fourth 7, fifth 8-9, sixth 10, seventh 12; cello, after
+//    Davidoff's Violoncell-Schule (1888): half 1, first 2, "1 1/2" or lower second 3, second 4, third 5, "3 1/2" 6, fourth 7
+//    (the neck positions), then up to the octave where the thumb leaves the neck (Adler: "in seventh position the left thumb
+//    leaves its position around the neck"); many US methods call 3 "second", so labels vary - the planner only uses
+//    semitones. Cello thumb position: the thumb across two strings a whole tone below finger 1, first learned on the octave
+//    harmonic - Wikipedia "Thumb position"; Jesselson, The Instrumentalist 2014).
 //  * Within a position each finger has its natural place and a few idiomatic alternatives (violin "low 1", "low / high 2",
 //    "high 3", "extended 4"; cello closed hand 1-2-3-4 = a minor third, forward extension 1-2 a whole tone, backward
 //    extension finger 1 a semitone back). See FRAMES.
@@ -76,6 +79,7 @@ export const COST = {
   shiftShortPrev: 0.45, shiftCross: 0.35, shiftThumb: 0.5, shiftOpen: 0.45, shiftRest: 0.2, shiftLongRest: 0.05,
   slide: 0.55, slideFast: 0.9, sameAcross: 0.25, sameAcrossFast: 0.9, crossed: 12, sameFret: 0.6,
   shapeChange: 0.25, cross: 0.1, skip: 0.5, lyricCross: 0.5, openHop: 0.05,
+  trillImpossible: 8, subst: 0.35, substDist: 0.04,
 };
 
 const sstep = (x) => { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); };
@@ -89,8 +93,76 @@ function stringIndex(inst, hint) {
   return inst.names.indexOf(String(hint).toUpperCase());
 }
 
+// Natural harmonics: partial k sounds when a finger lightly touches the string at a node j/k of its length from the nut
+// (octave: 1/2; twelfth: 1/3 and 2/3; double octave: 1/4 and 3/4; 17th: 1/5 .. 4/5; 19th: 1/6, 5/6). The node lies
+// -12 log2(1 - j/k) semitones above the open string (exactly, not tempered: 3.86 for the 1/5 node).
+export const HARM_NODES = [[2, 1], [3, 1], [3, 2], [4, 1], [4, 3], [5, 1], [5, 2], [5, 3], [5, 4], [6, 1], [6, 5]];
+export const nodeSemis = (k, j) => -12 * Math.log2(1 - j / k);
+
+// All ways to play a natural or artificial harmonic. Natural: the touching finger placed like a stopped note at the
+// node's nearest semitone in some position (the planner prefers low nodes j and low partials k: the octave and the
+// 4th-finger double-octave harmonic in first position are what players reach for). Artificial: a stopped base note and
+// a finger of the same hand frame lightly touching a fourth above (double octave, partial 4), a fifth (partial 3) or a
+// major third (partial 5); on the cello in thumb position (thumb stops, 3rd finger touches the fourth), on violin and
+// viola with 1 stopping and 4 touching.
+function harmonicStates(inst, midi, nt) {
+  const h = nt.harmonic, out = [], plain = { ...nt, harmonic: null };
+  if (h.kind === 'artificial') {
+    const iv = h.touch ?? 5, k = h.partial ?? ({ 5: 4, 7: 3, 4: 5, 12: 2 }[iv] || 4);
+    const base = h.base ?? midi - Math.round(12 * Math.log2(k));
+    for (const st of singleStates(inst, base, plain)) {
+      if (st.f === 0) continue;
+      const g = touchFinger(inst, st, iv);
+      if (!g) continue;
+      out.push({ ...st, c: st.c + 0.15 + g.c, nBow: st.n, harm: { kind: 'artificial', k, touchF: g.f, touchN: st.n + iv },
+        chord: [{ s: st.s, f: st.f, n: st.n, midi: base }, { s: st.s, f: g.f, n: st.n + iv, midi, touch: true }] });
+    }
+    return out;
+  }
+  for (let s = 0; s < 4; s++) {
+    for (const [k, j] of HARM_NODES) {
+      if (inst.open[s] + Math.round(12 * Math.log2(k)) !== midi) continue;
+      const n = nodeSemis(k, j), nr = Math.round(n);
+      if (nr > inst.maxStop[s] || nr < 1) continue;
+      if (Number.isFinite(h.touch) && Math.abs(h.touch - n) > 0.3) continue;        // the score fixed the node
+      for (const st of singleStates(inst, inst.open[s] + nr, plain)) {
+        if (st.s !== s || st.f === 0) continue;
+        // higher partials speak less easily and are less secure: the octave (k 2) and the double octave / twelfth are
+        // preferred to the 17th and 19th
+        out.push({ ...st, n, nBow: 0, c: st.c + 0.12 * (j - 1) + 0.15 * Math.pow(k - 2, 1.3) + (st.f === 5 ? 0.3 : 0),
+          harm: { kind: 'natural', k, j }, chord: [{ s, f: st.f, n, midi, touch: true }] });
+      }
+    }
+  }
+  return out;
+}
+// a finger of st's hand frame that lies iv semitones above st's finger (artificial harmonics)
+function touchFinger(inst, st, iv) {
+  let best = null;
+  for (let g = 1; g <= 4; g++) {
+    if (g === st.f || (st.f !== 5 && g < st.f)) continue;
+    for (const [o, c] of fingerOffsets(inst, st, g)) if (st.off + iv === o && (!best || c < best.c)) best = { f: g, c };
+  }
+  return best;
+}
+// Trills: the trilling finger is the next finger (or the one after) of the same hand frame on the same string, d
+// semitones above the main note (on an open string: finger 1 or 2 of the position). A main note without such a finger
+// cannot be trilled in that fingering (the 4th finger cannot trill upwards), so the planner pays heavily for it.
+function trillFinger(inst, st, d) {
+  const cands = st.f === 0 || st.f === 5 ? [1, 2] : [st.f + 1, st.f + 2];
+  for (const g of cands) {
+    if (g > 4) continue;
+    for (const [o, c] of fingerOffsets(inst, st, g)) {
+      const ok = st.f === 0 ? st.pos + o === d : st.off + d === o;
+      if (ok) return { f: g, n: st.n + d, c: c + (g === st.f + 2 ? 0.3 : 0) };
+    }
+  }
+  return null;
+}
+
 // all ways to play a single note: { s, f, pos, ext, thumb, n, off, c }
 function singleStates(inst, midi, nt) {
+  if (nt && nt.harmonic) return harmonicStates(inst, midi, nt);
   const F = FRAMES[inst.kind], out = [];
   for (let s = 0; s < 4; s++) {
     const n = midi - inst.open[s];
@@ -184,6 +256,17 @@ function unaryCost(inst, st, nt, C) {
   const sh = stringIndex(inst, nt.stringHint);
   if (nt.fingerHint != null && nt.fingerHint !== st.f) c += C.hintViolated;
   if (sh >= 0 && sh !== st.s) c += C.hintViolated;
+  if (nt.trill) {
+    const tf = trillFinger(inst, st, nt.trill.upper - nt.midi);
+    st.trillF = tf;
+    c += tf ? 0.05 + tf.c : C.trillImpossible;
+  }
+  if (st.harm) {
+    // a harmonic has no vibrato and no tone-colour cost of its own; only the position costs apply
+    if (!st.thumb) c += C.posHigh * Math.max(0, st.pos - 5) + (st.pos === 1 ? C.posHalf : 0);
+    else c += C.thumbBase;
+    return c;
+  }
   if (st.f === 0) {
     // open strings: idiomatic and resonant in quick notes; on a long expressive note they stick out (no vibrato, a
     // different colour) and a player takes the 4th finger in the lower position instead (Galamian; Fischer, "Basics").
@@ -232,7 +315,13 @@ function pairCost(inst, a, b, na, nb, C) {
   const rest = nb.restBefore;
   const sameGroup = na.group === nb.group;              // in one bow stroke (slur)
   const stopped = a.f !== 0 && b.f !== 0;
-  if (a.pos !== b.pos || a.thumb !== b.thumb) {
+  // substitution: a repeated note taken by another finger, the hand moving into the new position while the old finger
+  // holds the note (the classic silent way to change position on a repeated note at a bow change: the pitch does not
+  // move, so nothing slides). Only for small moves and when the bow changes (or there is a breath) between the notes.
+  const subst = isSubst(a, b, na, nb) && Math.abs(a.pos - b.pos) <= (inst.kind === 'cello' ? 4 : 5) && (!sameGroup || rest >= 0.05) && na.dur >= 0.1;
+  if (subst) {
+    c += C.subst + C.substDist * Math.abs(a.pos - b.pos) + (a.thumb !== b.thumb ? C.shiftThumb : 0);
+  } else if (a.pos !== b.pos || a.thumb !== b.thumb) {
     const d = Math.abs(a.pos - b.pos);
     if (rest >= 1) c += C.shiftLongRest + 0.01 * d;                            // a real rest: the natural moment to move
     else if (rest >= 0.25) c += C.shiftRest + 0.03 * d;                        // time to move in the rest: almost free
@@ -283,6 +372,9 @@ function pairCost(inst, a, b, na, nb, C) {
   return c;
 }
 
+const isSubst = (a, b, na, nb) => na.midi === nb.midi && !na.double && !nb.double && a.f > 0 && b.f > 0 && a.s === b.s
+  && a.f !== b.f && Math.abs(a.n - b.n) < 1e-6 && !a.harm && !b.harm && (a.pos !== b.pos || a.thumb !== b.thumb);
+
 export function planFingering(inst, notes, opts = {}) {
   const C = { ...COST, ...(opts.cost || {}) };
   const N = notes.length;
@@ -316,23 +408,35 @@ export function planFingering(inst, notes, opts = {}) {
   const out = [];
   for (let k = 0; k < N; k++) {
     const x = S[k][pick[k]];
-    out.push({ s: x.s, f: x.f, pos: x.pos, ext: x.ext, thumb: x.thumb, n: x.n, off: x.off,
-      chord: x.chord || [{ s: x.s, f: x.f, n: x.n, midi: notes[k].midi }], cost: +x.u.toFixed(3) });
+    const o = { s: x.s, f: x.f, pos: x.pos, ext: x.ext, thumb: x.thumb, n: x.n, off: x.off, nBow: x.nBow ?? x.n,
+      chord: x.chord || [{ s: x.s, f: x.f, n: x.n, midi: notes[k].midi }], cost: +x.u.toFixed(3) };
+    if (x.harm) o.harm = x.harm;
+    if (x.trillF) o.trill = { f: x.trillF.f, s: x.s, n: x.trillF.n, upper: notes[k].trill.upper };
+    out.push(o);
   }
   planShifts(inst, notes, out, opts);
   return out;
 }
 
-// Shifts: kind, guide finger and timing. Galamian / Flesch: the shift belongs to the END of the old note (the old note is
-// shortened, not the new one late); the hand arrives just before the new note sounds, the finger already down. Kinds:
+// Shifts: kind, guide finger and timing. The shift takes its time from the END of the old note and the new note is on time
+// (S. Fischer, "Changing position", The Strad / Basics: "cut the value of the note before the shift by half and use the
+// remainder of the time to shift", then shorten the shift until it lands a fraction of a second before the note; Galamian,
+// Principles p. 26, warns against shortening the note before the shift - which is why the share is capped). Measured: 6
+// professional violinists, 540 shifts, duration from the start of the move to the arrival note 294-461 ms on average,
+// arrival 27-68 ms before the note (Visentin, Staples, Wasiak & Shan, PeerJ 2015). Kinds:
 //  * guide: the finger that played the old note slides lightly on its string to its place in the new position, then the new
 //    finger drops (Flesch's "B-portamento"; the usual, nearly inaudible shift) - or the same finger slides if it plays both;
 //  * portamento: the same, slower and later, audible on purpose (a slurred expressive shift in a slow lyrical line);
 //  * open: the hand moves while an open string sounds (no finger on the string);
-//  * silent: the hand moves during a rest or a lift of the bow.
-// Duration: measured whole-move 240 ms (10-90 % 142 ms, procplay's mocap reference), a little longer for long distances,
-// and never more than ~70 % of what the old note (plus any rest) leaves.
-export const SHIFT = { base: 0.2, perSemi: 0.012, max: 0.38, porta: 0.32, minDur: 0.06, prePlace: 0.035, share: 0.7 };
+//  * silent: the hand moves during a rest or a lift of the bow;
+//  * subst: substitution on a repeated note (the new finger replaces the old on the same stop as the hand moves; widely
+//    taught, no measured source found);
+//  * jump: the old finger is needed on another string in the new note, so it cannot guide: the hand moves with the
+//    fingers lifted.
+// Duration: 0.2 s + 12 ms per semitone, at most 0.4 s (our mocap reference: whole move 240 ms, 10-90 % 142 ms; the
+// min-jerk profile's slow start and end make this comparable to Visentin's 294-461 ms from first motion), and at most 55 %
+// of what the old note (plus any rest) leaves (Fischer's half, a little more for very short notes).
+export const SHIFT = { base: 0.2, perSemi: 0.012, max: 0.4, porta: 0.32, minDur: 0.06, prePlace: 0.035, share: 0.55, subst: 0.18 };
 
 function planShifts(inst, notes, fing, opts) {
   const P = { ...SHIFT, ...(opts.shift || {}) };
@@ -346,12 +450,19 @@ function planShifts(inst, notes, fing, opts) {
     const room = Math.max(0.04, nb.t0 - na.t0);                                   // the old note (and any rest after it)
     let kind = 'guide', guide = a.f >= 1 && a.f <= 4 ? a.f : null;
     if (nb.restBefore >= 0.15) { kind = 'silent'; guide = null; }
+    else if (isSubst(a, b, na, nb)) { kind = 'subst'; guide = null; }
+    // the old finger is needed on another string in the new note: it cannot slide as a guide; the hand moves with the
+    // fingers lifted ("jump": a quick shift with no finger on the string, timed like a guide shift)
+    if (kind === 'guide' && guide && b.chord.some((c) => c.f === guide && c.s !== a.s)) { kind = 'jump'; guide = null; }
     else if (a.f === 0) { kind = 'open'; guide = null; }
     else if (b.f === 0) { kind = 'open'; guide = null; }                          // the hand moves while the open string sounds
     else if (na.group === nb.group && na.dur >= 0.45 && lyrical(na) && na.dyn <= 0.75 && d >= 3) kind = 'portamento';
     let dur = kind === 'portamento' ? P.porta : Math.min(P.max, P.base + P.perSemi * d);
+    if (kind === 'subst') dur = Math.min(dur, P.subst);
     if (kind === 'silent') dur = Math.min(Math.max(dur, 0.25), 0.8 * nb.restBefore + P.share * na.dur);
-    dur = Math.max(P.minDur, Math.min(dur, P.share * room));
+    // Fischer's half of the old note; quick notes leave no half worth keeping, so up to 70 % of a note under 0.2 s
+    const share = P.share + (0.7 - P.share) * (1 - sstep((room - 0.2) / 0.3));
+    dur = Math.max(P.minDur, Math.min(dur, share * room));
     // the guide finger's place in the new position (the "intermediate note"): its offset in the new frame
     let guideTo = null;
     if (guide) {

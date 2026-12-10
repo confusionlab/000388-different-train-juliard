@@ -6,7 +6,7 @@ import { planFingering, fingeringStats } from './fingering.js';
 import { planBowing, bowingStats } from './bowing.js';
 import { planPosture } from './posture.js';
 
-export const PLAN_VERSION = 1;
+export const PLAN_VERSION = 2;
 
 // planPlayer(score, playerName?, { spec, bowSpec, cost, shift, posture }) -> plan
 export function planPlayer(score, playerName, opts = {}) {
@@ -20,6 +20,8 @@ export function planPlayer(score, playerName, opts = {}) {
     i: k, t0: nt.t0, t1: nt.t1, dur: nt.dur, midi: nt.midi, chord: nt.chord, dyn: nt.dyn, artic: nt.art, slur: nt.slur,
     group: nt.group, strength: nt.strength, beat: +nt.beat.toFixed(3), ioi: nt.ioi, restBefore: nt.restBefore,
     restAfter: nt.restAfter, phraseStart: nt.phraseStart, phraseEnd: nt.phraseEnd, vibrato: nt.vibrato,
+    dynEnd: nt.dynEnd, accent: nt.accent, attack: nt.attack, pizz: nt.pizz, harmonic: nt.harmonic, trill: nt.trill,
+    tremolo: nt.tremolo, spHint: nt.spHint, fermata: nt.fermata, grace: nt.grace, bar: nt.bar, art: nt.art,
     left: fing[k], bow: bow.notes[k],
   }));
   return {

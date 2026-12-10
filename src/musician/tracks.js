@@ -22,6 +22,7 @@
 
 import { PP_MEASURED } from '../train/procplay_rigs.js';
 import { BOW, strokeWeight, schelleng, measuredProfile } from './plan/bowing.js';
+import { planPlayer } from './plan/index.js';
 
 export const RATE = 120;
 export const TIMING = {
@@ -30,9 +31,22 @@ export const TIMING = {
   guideDown: 0.35, keepAcrossIoi: 0.4, keepLookahead: 4, keepMax: 2.0,
   vibMin: 0.3, vibGate: 0.06,
   land: 0.13, liftRise: 0.12, bowAway: 0.07, changeWin: 0.04,
+  // pizzicato (right hand): the hand changes from the bow hold to the pizz hold (bow held by the other fingers against the
+  // palm, index free: Adler, The Study of Orchestration) over pizzIn before the first pluck and back over pizzOut after
+  // the last; when there is no time it is quicker (minimum pizzMin: "keep the bow in hand, extend the index and pluck").
+  // No measured switching times exist (Adler only says time must be allowed); these are parameters.
+  pizzIn: 0.4, pizzOut: 0.45, pizzMin: 0.12, pluckApproach: 0.12, pluckTouch: 0.03, pluckFollow: 0.09, pluckRelease: 0.03,
+  pluckDepth: { violin: [0.0015, 0.0045], viola: [0.0018, 0.005], cello: [0.0025, 0.007] },
+  // trills: cycles per second of the trilling finger (one cycle = two notes). No measured string-player trill rate was
+  // found (round-2 search); 6-7 cycles (12-14 notes) a second is the rate players aim for in a fast trill, a little slower
+  // on the cello where the finger travels further. The trill starts on the main note (modern practice) after trillStart.
+  trillRate: { violin: 6.8, viola: 6.5, cello: 6.2 }, trillStart: 0.07, trillEnd: 0.06,
+  // a guide / substitution shift while the old note sounds: the bow is lightened a little (common teaching to keep the
+  // slide discreet; no measured study found)
+  shiftLighten: 0.85,
 };
-const ROLES = ['free', 'stop', 'keep', 'prep', 'guide'];
-const PHASES = ['stroke', 'change', 'lift', 'retake', 'rest'];
+const ROLES = ['free', 'stop', 'keep', 'prep', 'guide', 'trill'];
+const PHASES = ['stroke', 'change', 'lift', 'retake', 'rest', 'pizz'];
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const lerp = (a, b, x) => a + (b - a) * x;
 const mj = (x) => { x = clamp(x, 0, 1); return x * x * x * (10 + x * (-15 + 6 * x)); };
@@ -137,7 +151,7 @@ export function createTracks(plan, opts = {}) {
       const a = stopped[q - 1], b = stopped[q];
       const t1 = b.t0 - pre[b.i] - 0.5 * drop[b.i];
       // the hand moves over to the new string at the end of the old note (as the fingers prepare there)
-      const t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.04, 0.16 + 0.06 * Math.abs(handS(b) - handS(a)));
+      const t0 = t1 - clamp(0.6 * (b.t0 - a.t0), 0.09, 0.16 + 0.06 * Math.abs(handS(b) - handS(a)));
       hs.list.push({ t0, t1, dv: handS(b) - handS(a) });
     }
     const extOf = (n) => {
@@ -170,19 +184,19 @@ export function createTracks(plan, opts = {}) {
         const tDown = n.t0 - pre[k], tDrop = tDown - drop[k];
         const list = eng[f];
         const E = list[list.length - 1];
-        if (E && !E.closed && covers(E, c.s) && Math.abs(E.n - c.n) < 1e-6 && !(shiftAt[k] && shiftAt[k].guide !== f)) {
+        if (E && !E.closed && covers(E, c.s) && Math.abs(E.n - c.n) < 1e-6 && !!E.touch === !!c.touch && !(shiftAt[k] && shiftAt[k].guide !== f)) {
           E.sounds.push(k); E.last = k; continue;                    // the same stop again (repeated note / kept finger)
         }
         // a fifth with one finger (the same stop on the neighbouring string, no shift): the finger lies flat across both
         // strings for the figure instead of hopping (the usual way to play an alternating fifth); fingers[].string is then
         // the half-way value between the two strings while it is pressed
-        if (E && !E.closed && !E.barre && f <= 4 && Math.abs(E.s - c.s) === 1 && Math.abs(E.n - c.n) < 1e-6 && !shiftAt[k] && n.t0 - notes[E.last].t0 <= 0.8
+        if (E && !E.closed && !E.barre && !c.touch && !E.touch && f <= 4 && Math.abs(E.s - c.s) === 1 && Math.abs(E.n - c.n) < 1e-6 && !shiftAt[k] && n.t0 - notes[E.last].t0 <= 0.8
           && !notes.slice(E.first, k).some((m) => m.left.chord.some((x) => x.s === c.s && x.n < c.n))) {   // nothing lower on the new string meanwhile
           E.barre = true; E.sA = Math.min(E.s, c.s); E.sB = Math.max(E.s, c.s); E.s = 0.5 * (E.sA + E.sB);
           E.sounds.push(k); E.last = k; continue;
         }
         if (E && !E.closed) closeEng(E, k, tDrop);
-        list.push({ f, s: c.s, n: c.n, tDrop, tDown, first: k, last: k, sounds: [k], closed: false, guideIn: null });
+        list.push({ f, s: c.s, n: c.n, tDrop, tDown, first: k, last: k, sounds: [k], closed: false, guideIn: null, touch: !!c.touch });
       }
       // after this note: close engagements that cannot be kept into the next note
       for (let f = 1; f <= 5; f++) {
@@ -200,6 +214,10 @@ export function createTracks(plan, opts = {}) {
       if (!nxt) return;
       // a shift into the next note: lift at its start, unless this finger is the guide
       const sh = shiftAt[k + 1];
+      if (sh && sh.kind === 'subst' && notes[k].left.f === E.f && covers(E, nxt.left.s) && Math.abs(nxt.left.n - E.n) < 1e-6) {
+        // substitution: the old finger holds the note while the hand moves and leaves when the new finger is down on it
+        E.tUp = nxt.t0 - pre[k + 1]; E.closed = true; return;
+      }
       if (sh) {
         if (sh.guide === E.f && E.s === sh.guideString && sh.kind !== 'silent' && sh.kind !== 'open') {
           E.guideOut = sh; E.tUp = sh.t1; E.closed = true; return;
@@ -208,7 +226,8 @@ export function createTracks(plan, opts = {}) {
       }
       if (nxt.restBefore >= 0.25) { E.tUp = Math.min(n.t1 + 0.05, nxt.t0 - 0.1); E.closed = true; return; }
       // the next note decides: lower note on this string (or its open string) -> lift on its onset
-      const lowerHere = nxt.left.chord.some((c) => covers(E, c.s) && c.n < E.n - 1e-6 && c.f !== E.f);
+      // (a natural harmonic on this string needs it free under the touching finger: like a lower note)
+      const lowerHere = nxt.left.chord.some((c) => covers(E, c.s) && c.f !== E.f && (c.n < E.n - 1e-6 || (c.touch && nxt.left.harm?.kind === 'natural')));
       const usesMe = nxt.left.chord.find((c) => c.f === E.f);
       // the lift is the articulation of the lower note: the finger leaves the string (down passes 0.5) on its onset
       if (lowerHere) { E.tUp = nxt.t0 - 0.5 * Math.min(T.fingerLift, Math.max(0.025, 0.5 * nxt.ioi)) - 0.004; E.closed = true; return; }
@@ -247,7 +266,7 @@ export function createTracks(plan, opts = {}) {
   const hov = T.hover[kind];
   for (let f = 1; f <= 4; f++) {
     const list = eng[f];
-    const down = mkSteps(L, 0);
+    const down = mkSteps(L, 0), tch = mkSteps(L, 0);
     const sKeys = [], nKeys = [], hKeys = [];
     const role = new Int8Array(L);
     let prevEnd = -Infinity, prev = null;
@@ -262,6 +281,7 @@ export function createTracks(plan, opts = {}) {
         sKeys.push([a, prev.s], [b, E.s]); nKeys.push([a, prev.guideOut ? (prev.guideOut.guideTo ?? prev.n) : prev.n], [b, E.n]);
       } else { sKeys.push([E.tDrop, E.s]); nKeys.push([E.tDrop, E.n]); }
       down.list.push({ t0: E.tDrop, t1: E.tDown, dv: 1 });
+      if (E.touch) tch.list.push({ t0: E.tDrop - 0.01, t1: E.tDown, dv: 1 });
       if (E.guideOut) {
         // the guide: pressure eases off as the hand starts the shift, the finger slides to its place in the new position,
         // then lifts as the new finger lands (or presses again if it plays the next note: then the next engagement drops it)
@@ -278,6 +298,7 @@ export function createTracks(plan, opts = {}) {
         nKeys.push([tUp, E.n]); sKeys.push([tUp, E.s]);
         E.nEnd = E.n;
       }
+      if (E.touch) tch.list.push({ t0: E.tUp, t1: E.tUp + liftD, dv: -1 });
       // roles: prep during the drop, stop while one of its notes sounds, keep otherwise while down
       const i0 = Math.max(0, Math.floor(E.tDrop * RATE)), i1 = Math.min(L - 1, Math.ceil((E.guideOut ? E.guideOut.t0 : tUp + liftD) * RATE));
       for (let i = i0; i <= i1; i++) {
@@ -323,7 +344,8 @@ export function createTracks(plan, opts = {}) {
       const fast = 1;
       Hh[i] = hov * lerp(role[i] === 3 ? T.hoverPrep : 1, T.hoverRest, 1 - ch.blend[i]) * fast;
     }
-    fingerCh.push({ down: dn, string: gauss(S, 0.012), semis: gauss(Nn, 0.012), hover: gauss(Hh, 0.06), role });
+    fingerCh.push({ down: dn, string: gauss(S, 0.012), semis: gauss(Nn, 0.012), hover: gauss(Hh, 0.06), role,
+      touch: renderSteps(tch).map((v) => clamp(v, 0, 1)) });
   }
   // the hover while down is irrelevant; while lifted in fast passages lower (economy of motion)
   {
@@ -332,6 +354,39 @@ export function createTracks(plan, opts = {}) {
     const fs = gauss(fastness, 0.15);
     for (const F of fingerCh) for (let i = 0; i < L; i++) F.hover[i] *= lerp(1, T.hoverFast, fs[i]);
   }
+  // ---- trills: the trilling finger (plan left.trill: finger, string, stop) comes over its stop as the main note starts
+  // and oscillates on and off the string at the trill rate, starting and ending lifted (a whole number of cycles, so the
+  // trill ends on the main note); the rate eases in over the first 150 ms
+  ch.trill = new Int32Array(L).fill(-1);
+  for (const n of notes) {
+    const tr = n.left.trill; if (!tr) continue;
+    const F = fingerCh[tr.f - 1]; if (!F) continue;
+    const tA = n.t0 + Math.min(T.trillStart, 0.25 * n.dur);
+    // the trilling finger's own engagements before / after: it must have left the last and must reach the next in time
+    const nextE = eng[tr.f].find((E) => E.tDrop >= n.t0), prevE = [...eng[tr.f]].reverse().find((E) => E.tDrop < n.t0);
+    const outEnd = nextE ? Math.min(n.t1 - Math.min(T.trillEnd, 0.15 * n.dur) + 0.13, nextE.tDrop - 0.005) : n.t1 + 0.07;
+    const tB = Math.min(n.t1 - Math.min(T.trillEnd, 0.15 * n.dur), outEnd - 0.06);
+    const inStart = prevE ? Math.max(tA - 0.15, prevE.tUp + (prevE.liftD || 0.05)) : tA - 0.15;
+    if (tB - tA < 0.12 || tA - 0.03 - inStart < 0.02) continue;
+    const rate = T.trillRate[kind];
+    // phase(t) = 2 pi * c * integral of the eased rate; c scales it to a whole number of cycles
+    const eased = (t) => 0.65 + 0.35 * sstep((t - tA) / 0.15);
+    const iA = Math.max(0, Math.floor(inStart * RATE)), iB = Math.min(L - 1, Math.ceil(outEnd * RATE));
+    let tot = 0; const cum = new Float64Array(iB - iA + 1);
+    for (let i = iA; i <= iB; i++) { const t = i / RATE; if (t > tA && t <= tB) tot += eased(t) / RATE; cum[i - iA] = tot; }
+    const cycles = Math.max(1, Math.round(tot * rate)), c = cycles / tot;
+    for (let i = iA; i <= iB; i++) {
+      const t = i / RATE;
+      const w = sstep((t - inStart) / (tA - 0.03 - inStart)) * sstep((outEnd - t) / (outEnd - tB));
+      F.string[i] = lerp(F.string[i], tr.s, w); F.semis[i] = lerp(F.semis[i], tr.n, w);
+      if (t >= tA && t <= tB) {
+        F.down[i] = Math.max(F.down[i], 0.5 - 0.5 * Math.cos(2 * Math.PI * c * cum[i - iA]));
+        F.role[i] = 5; ch.trill[i] = n.i;
+      }
+      F.hover[i] = lerp(F.hover[i], hov * 0.45, w);
+    }
+  }
+
   // in rest position (violin / viola) the fingers come off the strings: a relaxed hover, nothing pressed
   for (const F of fingerCh) for (let i = 0; i < L; i++) F.down[i] *= sstep((ch.blend[i] - 0.5) / 0.5);
 
@@ -371,7 +426,8 @@ export function createTracks(plan, opts = {}) {
       if (n.vibrato === false || n.vibrato === 0) return 0;
       const f = n.left.f;
       if (f < 1) return 0;                                                   // open string: no vibrato
-      if (['staccato', 'spiccato', 'sautille', 'martele'].includes(n.artic)) return 0;
+      if (['staccato', 'spiccato', 'sautille', 'martele'].includes(n.art || n.artic)) return 0;
+      if (n.left.trill || (n.left.harm && n.left.harm.kind === 'natural')) return 0;      // a trill / a natural harmonic: none
       if (n.dur < T.vibMin || n.ioi < 0.25) return n.vibrato ? 0.5 : 0;
       const w = typeof n.vibrato === 'number' ? n.vibrato : share(n.dur);
       return w * (0.75 + 0.5 * n.dyn);
@@ -446,6 +502,70 @@ export function createTracks(plan, opts = {}) {
     ch.u = u; ch.vel = vel;
   }
 
+  // ---- pizzicato: the right hand. Runs of pizz notes: the hand goes to the pizz hold before the run and back to the bow
+  // hold after it (ch.pblend 0 bow .. 1 pizz). Each pluck: the finger approaches over its string (reach -> 1), touches it
+  // pluckTouch before the note, pulls it sideways (pull -> 1 at the onset = the release, when the string speaks), flicks
+  // past and recoils (pull -> 0 over pluckRelease), then hovers near the strings (reach 0.35) or goes back.
+  {
+    const pz = notes.filter((n) => n.bow && n.bow.pizz);
+    const runs = [];
+    for (const n of pz) {
+      const r = runs[runs.length - 1];
+      if (r && !notes.slice(r.last + 1, n.i).some((m) => !m.bow.pizz)) { r.last = n.i; r.ks.push(n.i); }
+      else runs.push({ first: n.i, last: n.i, ks: [n.i] });
+    }
+    const pb = mkSteps(L, 0);
+    for (const r of runs) {
+      const a = notes[r.first], b = notes[r.last];
+      const prevArco = notes.slice(0, r.first).reverse().find((m) => !m.bow.pizz);
+      const nextArco = notes.slice(r.last + 1).find((m) => !m.bow.pizz);
+      const inEnd = a.t0 - T.pluckApproach, inStart0 = inEnd - T.pizzIn;
+      // a pizz entry after a long silence: the right hand comes up 2-3 beats early (Eastman School: "bring right hand up
+      // two or three beats early" for pizzicato entrances)
+      const quiet = !prevArco || a.t0 - prevArco.t1 > 3;
+      const inStart = quiet ? Math.min(inStart0, a.t0 - 2.5 * clamp(a.beatSec || 0.6, 0.3, 1.0)) : Math.max(inStart0, Math.min(prevArco.t1 + 0.02, inEnd - T.pizzMin));
+      pb.list.push({ t0: inStart, t1: inEnd, dv: 1 });
+      const outStart = b.t0 + T.pluckFollow;
+      let outEnd = outStart + T.pizzOut;
+      if (nextArco) outEnd = Math.min(outEnd, Math.max(outStart + T.pizzMin, nextArco.t0 - T.land - 0.03));
+      pb.list.push({ t0: outStart, t1: outEnd, dv: -1 });
+      r.inStart = inStart; r.outEnd = outEnd;
+    }
+    ch.pblend = renderSteps(pb).map((v) => clamp(v, 0, 1));
+    const reachK = [], pullK = [], strK = [], spK = [];
+    const fingerK = new Int8Array(L).fill(1), pidx = new Int32Array(L).fill(-1), pphase = new Int8Array(L);
+    for (const r of runs) {
+      reachK.push([r.inStart, 0]);
+      r.ks.forEach((k, q) => {
+        const n = notes[k], nx = notes[r.ks[q + 1]];
+        const app = Math.min(T.pluckApproach, q ? 0.6 * (n.t0 - notes[r.ks[q - 1]].t0) : T.pluckApproach);
+        const touch = Math.min(T.pluckTouch, 0.4 * app);
+        reachK.push([n.t0 - app, q ? 0.35 : 0.1], [n.t0 - touch, 1], [n.t0 + Math.min(T.pluckFollow, nx ? 0.5 * (nx.t0 - n.t0) : T.pluckFollow), 0.35]);
+        pullK.push([n.t0 - touch, 0], [n.t0 - 0.004, 1], [n.t0 - 0.004 + T.pluckRelease, 0]);
+        strK.push([n.t0 - app, n.bow.level], [n.t0, n.bow.level]);
+        spK.push([n.t0 - app, n.bow.sp], [n.t0, n.bow.sp]);
+        // index finger; in a quick run index and middle alternate (Adler)
+        const alt = r.ks.length > 2 && (nx ? nx.t0 - n.t0 : n.t0 - notes[r.ks[q - 1]]?.t0) < 0.2;
+        const fin = alt && q % 2 ? 2 : 1;
+        for (let i = Math.max(0, Math.floor((n.t0 - app) * RATE)); i < Math.min(L, Math.ceil((nx ? nx.t0 - 0.6 * (nx.t0 - n.t0) : n.t0 + 0.3) * RATE)); i++) {
+          fingerK[i] = fin; pidx[i] = k;
+          const t = i / RATE;
+          pphase[i] = t < n.t0 - touch ? 1 : t < n.t0 ? 2 : t < n.t0 + T.pluckFollow ? 3 : 4;
+        }
+      });
+      reachK.push([r.outEnd - 0.05, 0]);
+    }
+    ch.reach = renderKeys(L, reachK, 0).map((v) => clamp(v, 0, 1));
+    ch.pull = renderKeys(L, pullK, 0).map((v) => clamp(v, 0, 1));
+    ch.pstring = renderKeys(L, strK, notes[0]?.bow.level ?? 1.5);
+    ch.psp = renderKeys(L, spK, 0.22);
+    ch.pfinger = fingerK; ch.pidx = pidx; ch.pphase = pphase;
+    const dp = T.pluckDepth[kind];
+    ch.pdepth = new Float64Array(L);
+    for (let i = 0; i < L; i++) { const k = pidx[i]; ch.pdepth[i] = k >= 0 ? lerp(dp[0], dp[1], clamp((notes[k].dyn - 0.15) / 0.75, 0, 1)) : dp[0]; }
+    ch.pdepth = gauss(ch.pdepth, 0.03);
+  }
+
   // ---- bow lift / contact
   {
     const keys = [];
@@ -453,7 +573,8 @@ export function createTracks(plan, opts = {}) {
     const keyLiftAt = (ks, t) => { let v = B.lift, bt = -Infinity; for (const k of ks) if (k[0] <= t && k[0] >= bt) { bt = k[0]; v = k[1]; } return v; };
     const first = strokes[0];
     if (first) {
-      keys.push([0, notes[0].t0 > 1 ? away : B.lift]);
+      // (a score that starts at once: the bow is already set on the string at t = 0, its preparation lies before 0)
+      keys.push([Math.min(0, first.ts - 0.5), notes[0].t0 > 1 ? away : B.lift]);
     }
     for (let j = 0; j < strokes.length; j++) {
       const st = strokes[j], nx = strokes[j + 1], pv = strokes[j - 1];
@@ -468,7 +589,9 @@ export function createTracks(plan, opts = {}) {
       for (const k of st.ks) {
         const nb = notes[k].bow; if (!nb.off) continue;
         const n = notes[k], seg = st.segs.find((s) => s.k === k);
-        const cd = n.artic === 'sautille' ? 0.5 * n.ioi : Math.min(0.05, 0.35 * n.ioi);
+        // contact: spiccato ~30 ms of build-up, then the bow leaves the string (Guettler & Askenfelt 1998, via Guettler's
+        // KTH thesis 2002); sautille stays half the note
+        const cd = n.art === 'sautille' ? 0.5 * n.ioi : Math.min(0.035, 0.35 * n.ioi);
         const pk = notes[k - 1], nk = notes[k + 1];
         const apexL = pk && pk.bow.off && n.t0 - pk.t1 < 0.05 ? 0.5 * (nb.lift + pk.bow.lift) : (st.conn ? 0 : nb.lift * 1.5);
         const apexR = nk && nk.bow.off && nk.t0 - n.t1 < 0.05 ? 0.5 * (nb.lift + nk.bow.lift) : nb.lift * 1.2;
@@ -481,13 +604,17 @@ export function createTracks(plan, opts = {}) {
           const rise = Math.min(T.liftRise, 0.35 * gap);
           keys.push([st.te, 0], [st.te + rise, gap >= plan.posture.params.bowAwayMin ? away : B.lift]);
         }
-        if (nx && gap >= plan.posture.params.bowAwayMin) keys.push([nx.ts - Math.min(0.6, 0.4 * gap), B.lift]);
+        // after a long rest the bow comes back over the string one beat before the entry, "in rhythm" (Eastman School,
+        // Jedi Orchestral Skills: "bring bow up one beat before entrance")
+        if (nx && gap >= plan.posture.params.bowAwayMin) keys.push([nx.ts - Math.min(clamp(notes[nx.ks[0]].beatSec || 0.6, 0.3, 1.0), 0.4 * gap), B.lift]);
       } else if (!ln.bow.off && !notes[nx.ks[0]].bow.off) keys.push([st.te, 0]);
     }
     let lift = renderKeys(L, keys, away);
     for (let i = 0; i < L; i++) lift[i] = Math.max(0, lift[i]);
     // long rests / rest position: the bow is away (motion places it from posture + phase "rest")
     for (let i = 0; i < L; i++) lift[i] = lerp(Math.max(lift[i], away), lift[i], ch.blend[i]);
+    // pizzicato: the bow is held away from the strings in the pizz hold
+    for (let i = 0; i < L; i++) lift[i] = Math.max(lift[i], away * sstep(ch.pblend[i] * 1.6));
     ch.lift = lift;
     ch.contact = lift.map((h) => 1 - sstep(h / 0.0015));
   }
@@ -514,7 +641,7 @@ export function createTracks(plan, opts = {}) {
     }
     ch.level = renderSteps(lv);
     const dk = [];
-    for (const n of notes) dk.push([n.t0 - 0.03, n.dyn], [n.t1 - 0.03, n.dyn]);
+    for (const n of notes) dk.push([n.t0 - 0.03, n.dyn], [n.t1 - 0.03, n.dynEnd ?? n.dyn]);
     ch.dyn = renderKeys(L, dk, notes[0]?.dyn ?? 0.5);
   }
 
@@ -527,35 +654,55 @@ export function createTracks(plan, opts = {}) {
     const spk = [];
     for (let k = 0; k < N; k++) {
       const n = notes[k], b = n.bow;
+      if (b.pizz) continue;                                            // the bow is away; the pluck point is pluck.sound_point
       const into = k > 0 && notes[k - 1].bow.sp !== b.sp ? Math.min(0.05, 0.3 * n.dur) : 0;
-      spk.push([n.t0 + into, b.sp], [n.t1 - Math.min(0.05, 0.3 * n.dur), b.sp]);
+      // a hairpin: the sounding point moves with it (towards the bridge in a crescendo)
+      spk.push([n.t0 + into, b.sp0 ?? b.sp], [n.t1 - Math.min(0.05, 0.3 * n.dur), b.sp1 ?? b.sp]);
     }
     ch.sp = renderKeys(L, spk, notes[0]?.bow.sp ?? 0.1);
-    // force: per note with its articulation's envelope, times contact
+    // force: per note piece with its articulation's envelope (only where the piece starts its note; a hidden bow change
+    // inside a long note has no articulation and a smaller dip), times contact. A hairpin ramps the force (force0 -> force1).
     const F = new Float64Array(L);
-    for (let k = 0; k < N; k++) {
-      const n = notes[k], b = n.bow, st = strokes[b.stroke];
-      const isFirst = st.ks[0] === k, isLast = st.ks.at(-1) === k;
-      const a = isFirst ? st.ts : n.t0, e = isLast ? Math.max(st.te, n.t1) : notes[k + 1].t0;
-      for (let i = Math.max(0, Math.floor((a - 0.06) * RATE)); i < Math.min(L, Math.ceil((e + 0.06) * RATE)); i++) {
-        const t = i / RATE;
-        if (t < a - 0.05 || t > e) continue;
-        let g = 1;
-        const x = t - n.t0;
-        switch (b.art) {
-          case 'martele': g = t < n.t0 ? lerp(0.3, 1.45, sstep((t - (n.t0 - 0.05)) / 0.05)) : lerp(1.45, 0.45, sstep(x / Math.max(0.05, b.active[1] - b.active[0])));
-            if (t > b.active[1]) g = 0.25; break;                      // after the stroke: the bow rests on the string, light
-          case 'staccato': g = t < n.t0 ? lerp(0.3, 1.15, sstep((t - (n.t0 - 0.04)) / 0.04)) : lerp(1.15, 0.6, sstep(x / 0.12));
-            if (t > b.active[1]) g = 0.3; break;
-          case 'accent': g = 1 + 0.45 * Math.exp(-Math.max(0, x) / 0.09); break;
-          case 'spiccato': case 'sautille': g = 1; break;
-          default: g = 1;
+    for (const st of strokes) {
+      const P = st.pieces || st.ks.map((k) => ({ k, a: notes[k].t0, b: notes[k].t1 }));
+      P.forEach((pc, q) => {
+        const k = pc.k, n = notes[k], b = n.bow;
+        const isFirst = q === 0, isLast = q === P.length - 1;
+        const fresh = pc.a <= n.t0 + 1e-6;
+        const a = isFirst ? Math.min(st.ts, pc.a) : pc.a, e = isLast ? Math.max(st.te, pc.b) : P[q + 1].a;
+        for (let i = Math.max(0, Math.floor((a - 0.06) * RATE)); i < Math.min(L, Math.ceil((e + 0.06) * RATE)); i++) {
+          const t = i / RATE;
+          if (t < a - 0.05 || t > e) continue;
+          let g = 1;
+          const x = t - n.t0;
+          if (fresh) {
+            switch (b.art) {
+              case 'martele': g = t < n.t0 ? lerp(0.3, 1.45, sstep((t - (n.t0 - 0.05)) / 0.05)) : lerp(1.45, 0.45, sstep(x / Math.max(0.05, b.active[1] - b.active[0])));
+                if (t > b.active[1]) g = 0.25; break;                      // after the stroke: the bow rests on the string, light
+              case 'staccato': g = t < n.t0 ? lerp(0.3, 1.15, sstep((t - (n.t0 - 0.04)) / 0.04)) : lerp(1.15, 0.6, sstep(x / 0.12));
+                if (t > b.active[1]) g = 0.3; break;
+              case 'accent': g = 1 + 0.45 * Math.exp(-Math.max(0, x) / 0.09); break;
+              default: g = 1;
+            }
+            if (n.accent && b.art !== 'accent' && b.art !== 'martele') g *= 1 + 0.35 * Math.exp(-Math.max(0, x) / 0.09);
+            if (n.attack === 'fp') g *= 1 + 1.3 * Math.exp(-Math.max(0, x) / 0.07);          // forte attack, then piano
+          }
+          // bow changes and stroke ends are eased (no click): a light dip around a connected bow change
+          if (isFirst && st.conn && !b.stopped && !b.off) g *= 1 - (fresh ? 0.25 : 0.12) * Math.exp(-(((t - st.ts) / 0.035) ** 2));
+          if (isLast && !b.stopped && !b.off) g *= 1 - 0.25 * Math.exp(-(((t - e) / 0.035) ** 2));
+          if (t >= a - 0.05 && t < a) g *= sstep((t - (a - 0.05)) / 0.05);
+          const base = b.force0 != null ? lerp(b.force0, b.force1, clamp((t - n.t0) / n.dur, 0, 1)) : b.force;
+          F[i] = Math.max(F[i], base * g);
         }
-        // bow changes and stroke ends are eased (no click): a light dip around a connected bow change
-        if (isFirst && st.conn && !b.stopped && !b.off) g *= 1 - 0.25 * Math.exp(-(((t - st.ts) / 0.035) ** 2));
-        if (isLast && !b.stopped && !b.off) g *= 1 - 0.25 * Math.exp(-(((t - e) / 0.035) ** 2));
-        if (t >= a - 0.05 && t < a) g *= sstep((t - (a - 0.05)) / 0.05);
-        F[i] = Math.max(F[i], b.force * g);
+      });
+    }
+    // a guide or substitution shift while the old note still sounds: the bow is lightened a little
+    for (const n of notes) {
+      const s = n.left.shiftIn;
+      if (!s || (s.kind !== 'guide' && s.kind !== 'subst')) continue;
+      for (let i = Math.max(0, Math.floor(s.t0 * RATE)); i <= Math.min(L - 1, Math.ceil(s.t1 * RATE)); i++) {
+        const x = (i / RATE - s.t0) / Math.max(1e-3, s.t1 - s.t0);
+        F[i] *= 1 - (1 - T.shiftLighten) * Math.sin(Math.PI * clamp(x, 0, 1)) ** 2;
       }
     }
     // the player feels the string: where the bow slows (bow changes, the ends of a stroke) the weight eases with the speed
@@ -565,7 +712,8 @@ export function createTracks(plan, opts = {}) {
       const k = ch.note[i] >= 0 ? ch.note[i] : -1;
       if (k < 0 || !F[i]) continue;
       const n = notes[k], b = n.bow, c = n.left.chord.find((x) => x.midi === n.midi) || n.left.chord.at(-1);
-      const Lopen = inst.lengths[c.s], Lstop = Lopen * Math.pow(2, -c.n / 12);
+      if (b.pizz) continue;
+      const Lopen = inst.lengths[c.s], Lstop = Lopen * Math.pow(2, -(n.left.nBow ?? c.n) / 12);
       const beta = (ch.sp[i] * Lopen) / Lstop;
       const v = Math.max(Math.abs(ch.vel[i]), 0.4 * b.speed);
       const fmax = schelleng(inst.z0[c.s], v, beta).fmax;
@@ -595,7 +743,8 @@ export function createTracks(plan, opts = {}) {
     for (let i = 0; i < L; i++) {
       const t = i / RATE;
       let p = 0;
-      if (ch.blend[i] < 0.98 || ch.lift[i] >= T.bowAway * 0.9) p = 4;
+      if (ch.pblend[i] > 0.5) p = 5;
+      else if (ch.blend[i] < 0.98 || ch.lift[i] >= T.bowAway * 0.9) p = 4;
       else if (ch.lift[i] > 0.0015) {
         p = 2;
         // through the air to a new place in the bow in the same direction as the last stroke: a retake
@@ -620,7 +769,9 @@ export function createTracks(plan, opts = {}) {
     const slide = clamp(s(ch.thumbSlide), 0, 1);
     const fingers = fingerCh.map((F) => ({
       string: s(F.string), semis: s(F.semis), down: clamp(s(F.down), 0, 1), hover: Math.max(0, s(F.hover)), role: ROLES[F.role[i]],
+      touch: clamp(s(F.touch), 0, 1),
     }));
+    const pbl = clamp(s(ch.pblend), 0, 1), pk = ch.pidx[i];
     const ext = s(ch.ext);
     const ni = ch.note[i];
     const n = ni >= 0 ? notes[ni] : null;
@@ -652,8 +803,18 @@ export function createTracks(plan, opts = {}) {
         skew: s(ch.skew),
         phase: PHASES[ch.phase[i]],
       },
+      right: {
+        mode: pbl > 0.5 ? 'pizz' : 'bow', blend: pbl,
+        pluck: pbl > 0.001 ? {
+          finger: ch.pfinger[i], string: s(ch.pstring), sound_point: s(ch.psp), reach: clamp(s(ch.reach), 0, 1),
+          pull: clamp(s(ch.pull), 0, 1), depth: Math.max(0, s(ch.pdepth)), span: pk >= 0 ? spanOf(notes[pk]) : 0,
+          phase: ['hold', 'approach', 'pull', 'follow', 'hover'][ch.pphase[i]], note: pk >= 0 ? pk : null,
+          anchor: kind === 'cello' ? 'none' : 'board_corner',
+        } : null,
+      },
       dyn: clamp(s(ch.dyn), 0, 1),
       note: n ? { midi: n.midi, index: ni } : null,
+      trill: ch.trill[i] >= 0 ? { finger: notes[ch.trill[i]].left.trill.f, upper: notes[ch.trill[i]].left.trill.upper } : null,
     };
   }
   return { duration: end, rate: RATE, state, channels: ch, fingers: fingerCh, engagements: eng.slice(1) };
@@ -663,6 +824,9 @@ function sampleArr(a, x) {
   const f = clamp(x, 0, 1) * (a.length - 1), i = Math.min(a.length - 2, Math.floor(f)), r = f - i;
   return lerp(a[i], a[i + 1], r);
 }
+
+// strings spanned by a (plucked) chord: 0 single, 1 two neighbouring strings, ...
+function spanOf(n) { const ss = n.left.chord.map((c) => c.s); return Math.max(...ss) - Math.min(...ss); }
 
 // natural offset (semitones above finger 1) of finger f in the current hand shape (for free fingers)
 function naturalOffset(kind, f, ch, t) {
@@ -687,3 +851,22 @@ export function sampleTracks(tr, rate = 120, t0 = 0, t1 = tr.duration) {
 }
 
 export { schelleng };
+
+// For tools/musician/bake.mjs (the motion agent's bake): the state function of a score's player.
+//   --score <score.json> (default tools/musician/scores/<kind>_demo.json), --score-player <name> (default: the bake's
+//   player if the score has it, else the first player with that instrument). The audio of the same score and player, if
+//   rendered (tools/musician/render_audio.mjs), is returned as `audio` for props.json.
+export async function forBake({ player, kind, spec = null, bow = null, argv = [] }) {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+  const scorePath = opt('--score', `tools/musician/scores/${kind}_demo.json`);
+  const score = JSON.parse(fs.readFileSync(scorePath, 'utf8'));
+  const names = Object.keys(score.players);
+  const sp = opt('--score-player', names.includes(player) ? player : names.find((n) => score.players[n].instrument === kind) ?? names[0]);
+  const bowSpec = bow && Number.isFinite(bow.hair_length) ? bow : null;
+  const plan = planPlayer(score, sp, { spec: spec && spec.strings ? spec : null, bowSpec });
+  const tr = createTracks(plan);
+  const wav = path.join('T:/unreal/musician/brain/audio', `${path.basename(scorePath, '.json')}_${sp}.wav`);
+  return { stateFn: tr.state, duration: tr.duration, plan, tracks: tr, scorePlayer: sp, audio: fs.existsSync(wav) ? wav : null };
+}

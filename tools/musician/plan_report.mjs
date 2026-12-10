@@ -24,7 +24,8 @@ const DYN = [[0.1, 'ppp'], [0.22, 'pp'], [0.37, 'p'], [0.52, 'mp'], [0.67, 'mf']
 const dn = (d) => DYN.find(([v]) => d < v)[1];
 const POSN = {
   violin: { 1: 'half', 2: 'I', 3: 'II', 4: 'II', 5: 'III', 6: 'III+', 7: 'IV', 8: 'V', 9: 'V', 10: 'VI', 11: 'VI+', 12: 'VII', 13: 'VII+', 14: 'VIII', 15: 'IX' },
-  cello: { 1: 'half', 2: 'I', 3: 'II', 4: 'III', 5: 'IV', 6: 'IV+', 7: 'V', 8: 'VI', 9: 'VII' },
+  // cello after Davidoff (1888): 3 = "1 1/2" (lower second), 6 = "3 1/2"; the octave = seventh (Adler)
+  cello: { 1: 'half', 2: 'I', 3: 'I½', 4: 'II', 5: 'III', 6: 'III½', 7: 'IV', 8: 'IV½', 9: 'V', 10: 'VI', 11: 'VI½', 12: 'VII' },
 };
 POSN.viola = POSN.violin;
 const posName = (kind, l) => (l.thumb ? `thumb(${l.pos})` : `${POSN[kind][l.pos] ?? l.pos}`);
@@ -49,8 +50,10 @@ for (const player of players) {
   L.push('legend: str = string, f = finger (O open, T thumb), pos = position (cello thumb(n) = thumb position, n = finger 1 semitones), ext = extension,');
   L.push('        bow D = down (frog->tip) / U = up, u = bow segment (0 frog .. 1 tip), sp = sounding point (share of open string from the bridge),');
   L.push('        F = force N [Schelleng min..max], v = mean bow speed m/s; shift: kind, guide finger, start..arrival');
+  L.push('        dyn a>b = hairpin inside the note; PIZZ = pizzicato (sp = pluck point); split xN = N bows with hidden changes;');
+  L.push('        harm k/j = natural harmonic (partial k, node j/k), art.harm = artificial harmonic; tr = trill (finger -> upper note)');
   L.push('');
-  const secs = (score.sections || []).slice();
+  const secs = (Array.isArray(score.sections) ? score.sections : (score.sections || {})[player] || []).slice();
   L.push('  #     t   beat note   dyn artic     str f pos      ext  | bow  u0 ->  u1    v     sp     F  [min..max]       | shift');
   plan.notes.forEach((n) => {
     while (secs.length && secs[0].t0 <= n.t0 + 1e-6) { const s = secs.shift(); L.push(`--- ${s.name}: ${s.what}`); }
@@ -58,8 +61,12 @@ for (const player of players) {
     const chord = n.chord.length > 1 ? n.left.chord.map((c) => `${nn(c.midi)}:${inst.names[c.s]}${fingerName(c.f)}`).join('+') : '';
     const sh = l.shiftIn ? `${l.shiftIn.kind}${l.shiftIn.guide ? ' g' + l.shiftIn.guide : ''} ${l.shiftIn.from}->${l.shiftIn.to} ${l.shiftIn.t0.toFixed(2)}..${l.shiftIn.t1.toFixed(2)}` : '';
     const strk = plan.strokes[b.stroke];
-    const slur = strk.ks.length > 1 ? (strk.ks[0] === n.i ? '(' : strk.ks.at(-1) === n.i ? ')' : '~') : ' ';
-    L.push(`${String(n.i).padStart(3)} ${n.t0.toFixed(2).padStart(6)} ${n.beat.toFixed(1).padStart(5)} ${(nn(n.midi) + slur).padEnd(5)} ${dn(n.dyn).padStart(4)} ${n.artic.padEnd(9)} ${inst.names[l.s].padStart(3)} ${fingerName(l.f)} ${posName(kind, l).padEnd(8)} ${(l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext).padEnd(4)} | ${b.dir > 0 ? 'D' : 'U'} ${b.u0.toFixed(2)} -> ${b.u1.toFixed(2)} ${b.speed.toFixed(2).padStart(5)} ${b.sp.toFixed(3)} ${b.force.toFixed(2).padStart(5)} [${b.fmin.toFixed(2)}..${b.fmax.toFixed(2)}]`.padEnd(118) + ` | ${sh}${chord ? '  chord ' + chord : ''}`);
+    const slur = strk && strk.ks.length > 1 ? (strk.ks[0] === n.i ? '(' : strk.ks.at(-1) === n.i ? ')' : '~') : ' ';
+    const dyns = n.dynEnd != null ? `${dn(n.dyn)}${n.dynEnd > n.dyn ? '<' : '>'}${dn(n.dynEnd)}` : dn(n.dyn);
+    const extra = [l.harm ? (l.harm.kind === 'natural' ? `harm ${l.harm.k}/${l.harm.j}` : 'art.harm') : '', l.trill ? `tr ${l.trill.f}->${nn(l.trill.upper)}` : '',
+      b.split ? `split x${b.split}` : '', n.accent ? 'acc' : '', n.attack === 'fp' ? 'fp' : '', n.spHint || ''].filter(Boolean).join(' ');
+    const bowTxt = b.pizz ? `PIZZ pluck at sp ${b.sp.toFixed(3)}`.padEnd(52) : `${b.dir > 0 ? 'D' : 'U'} ${b.u0.toFixed(2)} -> ${b.u1.toFixed(2)} ${b.speed.toFixed(2).padStart(5)} ${b.sp.toFixed(3)} ${b.force.toFixed(2).padStart(5)} [${b.fmin.toFixed(2)}..${b.fmax.toFixed(2)}]`;
+    L.push(`${String(n.i).padStart(3)} ${n.t0.toFixed(2).padStart(6)} ${n.beat.toFixed(1).padStart(5)} ${(nn(n.midi) + slur).padEnd(5)} ${dyns.padStart(4)} ${(n.art || n.artic).padEnd(9)} ${inst.names[l.s].padStart(3)} ${fingerName(l.f)} ${posName(kind, l).padEnd(8)} ${(l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext).padEnd(4)} | ${bowTxt}`.padEnd(118) + ` | ${sh}${chord ? '  chord ' + chord : ''}${extra ? '  ' + extra : ''}`);
   });
   fs.writeFileSync(`${base}.txt`, L.join('\n') + '\n');
   // ---- HTML: a notes table and SVG graphs
@@ -77,10 +84,15 @@ for (const player of players) {
     return s;
   };
   const fingerDown = (f) => tr.fingers[f].down;
-  const strokeMarks = plan.strokes.map((s) => `<text x="${(s.ts / dur) * W}" y="10" font-size="9" fill="${s.dir > 0 ? '#c33' : '#36c'}">${s.dir > 0 ? '⊓' : 'V'}</text>`).join('');
+  const strokeMarks = plan.strokes.map((s) => `<text x="${(s.ts / dur) * W}" y="10" font-size="9" fill="${s.dir > 0 ? '#c33' : '#36c'}">${s.hidden ? '·' : ''}${s.dir > 0 ? '⊓' : 'V'}</text>`).join('');
   const rows = plan.notes.map((n) => {
     const l = n.left, b = n.bow;
-    return `<tr><td>${n.i}</td><td>${n.t0.toFixed(2)}</td><td>${nn(n.midi)}${n.chord.length > 1 ? ' +' + n.chord.slice(0, -1).map(nn).join(',') : ''}</td><td>${dn(n.dyn)}</td><td>${n.artic}</td><td>${inst.names[l.s]}</td><td>${fingerName(l.f)}</td><td>${posName(kind, l)}</td><td>${l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext}</td><td class="${b.dir > 0 ? 'd' : 'u'}">${b.dir > 0 ? '⊓' : 'V'}</td><td>${b.u0.toFixed(2)}→${b.u1.toFixed(2)}</td><td>${b.speed.toFixed(2)}</td><td>${b.sp.toFixed(3)}</td><td>${b.force.toFixed(2)}</td><td>${l.shiftIn ? `${l.shiftIn.kind}${l.shiftIn.guide ? ' g' + l.shiftIn.guide : ''} ${l.shiftIn.from}→${l.shiftIn.to}` : ''}</td></tr>`;
+    const dyns = n.dynEnd != null ? `${dn(n.dyn)}${n.dynEnd > n.dyn ? '&lt;' : '&gt;'}${dn(n.dynEnd)}` : dn(n.dyn);
+    const extra = [l.harm ? (l.harm.kind === 'natural' ? `harmonic ${l.harm.k}/${l.harm.j}` : 'artificial harmonic') : '', l.trill ? `trill ${l.trill.f}→${nn(l.trill.upper)}` : '',
+      b.split ? `${b.split} bows` : '', n.accent ? 'accent' : '', n.attack || '', n.spHint || ''].filter(Boolean).join(', ');
+    const bowCells = b.pizz ? `<td>pizz</td><td></td><td></td><td>${b.sp.toFixed(3)}</td><td></td>`
+      : `<td class="${b.dir > 0 ? 'd' : 'u'}">${b.dir > 0 ? '⊓' : 'V'}</td><td>${b.u0.toFixed(2)}→${b.u1.toFixed(2)}</td><td>${b.speed.toFixed(2)}</td><td>${b.sp.toFixed(3)}</td><td>${b.force.toFixed(2)}</td>`;
+    return `<tr><td>${n.i}</td><td>${n.t0.toFixed(2)}</td><td>${nn(n.midi)}${n.chord.length > 1 ? ' +' + n.chord.slice(0, -1).map(nn).join(',') : ''}</td><td>${dyns}</td><td>${n.art || n.artic}</td><td>${inst.names[l.s]}</td><td>${fingerName(l.f)}</td><td>${posName(kind, l)}</td><td>${l.ext === 'none' || l.ext === 'thumb' ? '' : l.ext}</td>${bowCells}<td>${l.shiftIn ? `${l.shiftIn.kind}${l.shiftIn.guide ? ' g' + l.shiftIn.guide : ''} ${l.shiftIn.from}→${l.shiftIn.to}` : ''}</td><td style="text-align:left">${extra}</td></tr>`;
   }).join('');
   const html = `<!doctype html><meta charset="utf-8"><title>${player} plan</title><style>
 body{font:12px system-ui,sans-serif;margin:16px;color:#222} .g{margin:6px 0} .gt{font-weight:600;margin:2px 0}
@@ -100,8 +112,9 @@ ${graph('bow lift (m)', ch.lift, 0, 0.08, '#555')}
 ${graph('vibrato extent (cents p-p)', ch.vibCents, 0, 60, '#707')}
 ${[0, 1, 2, 3].map((f) => graph(`finger ${f + 1} down`, fingerDown(f), 0, 1.05, ['#c60', '#690', '#069', '#906'][f])).join('')}
 ${graph('posture (1 playing, 0 rest / ready)', ch.blend, 0, 1.05, '#000')}
+${ch.pblend.some((v) => v > 0) ? graph('right hand: pizz hold (1) / bow hold (0), and the pluck pull', ch.pblend, 0, 1.05, '#b0b', `<polyline fill="none" stroke="#f80" stroke-width="1" points="${Array.from({ length: Math.ceil(ch.pull.length / 2) }, (_, j) => `${((2 * j / rate) / dur * W).toFixed(1)},${(gh - ch.pull[2 * j] * gh * 0.95).toFixed(1)}`).join(' ')}"/>`) : ''}
 </div>
-<h3>Notes</h3><table><tr><th>#</th><th>t</th><th>note</th><th>dyn</th><th>artic</th><th>str</th><th>f</th><th>pos</th><th>ext</th><th>bow</th><th>u</th><th>v m/s</th><th>sp</th><th>F N</th><th>shift</th></tr>${rows}</table>`;
+<h3>Notes</h3><table><tr><th>#</th><th>t</th><th>note</th><th>dyn</th><th>stroke</th><th>str</th><th>f</th><th>pos</th><th>ext</th><th>bow</th><th>u</th><th>v m/s</th><th>sp</th><th>F N</th><th>shift</th><th>also</th></tr>${rows}</table>`;
   fs.writeFileSync(`${base}.html`, html);
   console.log(`${player}: ${base}.txt, ${base}.html`);
   if (args.includes('--png')) {

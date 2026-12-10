@@ -38,6 +38,8 @@ deterministic, JSON in / JSON out. Units: metres, seconds, radians in data (degr
 | instrument build (Blender, real strings) | `tools/musician/instruments/*.py` | instrument agent |
 | brain: fingering, bowing, posture planning; demo scores | `src/musician/plan/*.js`, `tools/musician/scores/*.json` | brain agent |
 | continuous state | `src/musician/tracks.js` | brain agent |
+| real score import (MusicXML / MIDI -> score JSON), its tests | `tools/musician/score_import.py`, `tools/musician/scores/test/` | brain agent |
+| review audio (synth from the state), its check | `src/musician/synth.js`, `tools/musician/render_audio.mjs`, `tools/musician/check_audio.py` | brain agent |
 | MetaHuman kinematics (hands, arms, bow, instrument hold) | `src/musician/motion/*.js` | motion agent |
 | bake to MetaHuman anim JSON + props JSON | `tools/musician/bake.mjs` | motion agent |
 | Unreal demo stage, import, renders | `tools/musician/unreal/*.py` (+ `tools/unreal/metahuman/mh.ps1` to run them) | Unreal agent |
@@ -84,13 +86,14 @@ pinky and index places), `balance_x`, `mass`, `mesh_to_bf`, `unreal`.
   "left": {
     "string": 2.0,                     // the string the hand is set over (continuous during crossings; 0 = lowest)
     "pos": 3.0,                        // hand position: semitones of finger 1's base place above the open string (continuous during shifts)
-    "shift": { "active": bool, "progress": 0..1, "guide": 1..4 | null, "kind": "guide" | "portamento" | "open" | "silent" },
+    "shift": { "active": bool, "progress": 0..1, "guide": 1..4 | null, "kind": "guide" | "portamento" | "open" | "silent" | "subst" | "jump" },
     "thumb": { "mode": "neck" | "thumbpos" | "off", "stop": null | { "string": i, "semis": n }, "slide": 0..1 },
     "fingers": [ // 1..4 (index..pinky); thumb separately above
       { "string": i, "semis": n,          // the stop this finger is placed for (semitones above the open string; fractional = in tune)
         "down": 0..1,                    // 1 = pressing the string to the board, 0 = fully lifted
         "hover": metres,                 // height above the string when lifted
-        "role": "stop" | "keep" | "prep" | "free" | "guide" }
+        "role": "stop" | "keep" | "prep" | "free" | "guide" | "trill",
+        "touch": 0..1 }                  // 1 = the pad only touches the string surface (harmonic), not pressed to the board
     ],
     "vibrato": { "cents": c, "phase": rad, "finger": 1..4 | null },
     "extension": { "kind": "none" | "forward" | "backward", "amount": semitones }
@@ -105,9 +108,23 @@ pinky and index places), `balance_x`, `mass`, `mesh_to_bf`, `unreal`.
     "lift": metres,                     // height above the string when lifted
     "tilt": rad,                        // hair tilt (stick towards the fingerboard +)
     "skew": rad,                        // deviation from square to the string, + = tip towards the fingerboard
-    "phase": "stroke" | "change" | "lift" | "retake" | "rest"
+    "phase": "stroke" | "change" | "lift" | "retake" | "rest" | "pizz"
   },
-  "dyn": 0..1, "note": { "midi": m, "index": i } | null
+  "right": {                            // round 2: the bow hand's mode (pizzicato)
+    "mode": "bow" | "pizz", "blend": 0..1, // 0 = normal bow hold, 1 = pizz hold (bow held by the other fingers against the palm)
+    "pluck": null | {                   // non-null while blend > 0
+      "finger": 1 | 2,                  // index, or middle (alternating in quick runs)
+      "string": 1.0,                    // the plucked string level (continuous between plucks; chords: the middle, see span)
+      "span": 0 | 1 | 2,                // strings of a plucked chord (strummed low -> high)
+      "sound_point": 0..1,              // pluck point, distance from the bridge as a share of the open string (~0.18-0.26)
+      "reach": 0..1,                    // 0 = finger back at the bow hold, 1 = touching the string at the pluck point
+      "pull": 0..1,                     // sideways pull of the string; 1 at the release (= the note onset), then back to 0
+      "depth": metres,                  // the pull's sideways displacement at 1 (1.5-7 mm by dynamic and instrument)
+      "phase": "hold" | "approach" | "pull" | "follow" | "hover", "note": i | null,
+      "anchor": "board_corner" | "none" } // violin / viola: thumb braced on the corner of the fingerboard; cello: no anchor
+  },
+  "dyn": 0..1, "note": { "midi": m, "index": i } | null,
+  "trill": null | { "finger": 1..4, "upper": midi }   // round 2: a trill is sounding
 }
 ```
 
@@ -145,11 +162,48 @@ transforms (cm, Unreal axes), and optionally per-string vibration amplitude for 
 
 ### Score input (demo now, the real score later)
 
-`tools/musician/scores/<name>.json`:
-`{ "tempo": bpm, "players": { "<name>": { "instrument": "cello" | "violin" | "viola", "notes": [ { "t0": s, "t1": s, "midi": m,
-"dyn": "pp".."ff" | 0..1, "artic": "detache" | "legato" | "staccato" | "spiccato" | "martele" | "accent" | "tenuto",
+`tools/musician/scores/<name>.json` (and imported scores, below):
+`{ "tempo": bpm, "meter": [n, d], "players": { "<name>": { "instrument": "cello" | "violin" | "viola", "notes": [ { "t0": s, "t1": s, "midi": m,
+"dyn": "pp".."ff" | 0..1, "artic": "detache" | "legato" | "staccato" | "spiccato" | "sautille" | "martele" | "accent" | "tenuto" | "marcato" | "portato",
 "slur": id | null, "bow": "down" | "up" | null, "finger": 0..4 | null, "string": name | null, "double": [midi...] } ] } } }`.
-`tools/train3d/score_notes.py` (MusicXML / MIDI) will be extended to write this once the user sends the score.
+
+Round 2 adds (all optional, written by the importer): `dynEnd` (the dynamic at the end of the note: a hairpin inside it),
+`accent` (an accent on top of another articulation; sf / sfz), `attack: "fp"`, `pizz: true | "snap"`, `harmonic: { kind:
+"natural" | "artificial", touch, partial, base }` (`midi` is the sounding pitch), `trill: { upper: midi }`, `tremolo: true`
+(one of the repeated strokes of a bowed tremolo), `sp: "pont" | "tasto"`, `vibrato: false` (non vib.), `fermata`, `grace`,
+`tied` (how many tied notes were merged), and the metre per note: `bar`, `inBar` (beats from the barline in the metre's
+unit), `barBeats`, `beatUnit`, `beatSec` (one beat at the note's tempo). Top level: `tempos` [[t s, bpm, quarter]],
+`meters` [[t, n, d, quarter]], `bars` [t], per player `rests` [[t0, t1]], `directions` [{ t, text | dyn }], `warnings`.
+
+**Importing a real score** (`tools/musician/score_import.py`, Python 3 standard library; numpy only for `--align`):
+
+```
+T:\dt-work\venv\Scripts\python.exe tools/musician/score_import.py <score.musicxml|.mxl|.mid>
+    [--out T:/unreal/musician/brain/scores/<name>.json] [--map "Violin I=violin_left,Violin II=violin_right,Viola=viola_right,Violoncello=cellist"]
+    [--bar <first bar> --bars <last bar> --offset <s>] [--bpm <q/min>] [--align [--events public/train/quartet3d/procplay.json]] [--write-midi <out.mid>]
+node tools/musician/brain.mjs T:/unreal/musician/brain/scores/<name>.json --frames 120        # plans + states per player
+node tools/musician/plan_report.mjs T:/unreal/musician/brain/scores/<name>.json --png         # the musician's review
+node tools/musician/render_audio.mjs T:/unreal/musician/brain/scores/<name>.json              # T:/unreal/musician/brain/audio/<name>[_<player>].wav
+```
+
+MusicXML gives everything a player reads: pitches (with `<transpose>`), chords -> `double`, ties merged into one note, grace
+notes (on the beat, 60 ms each, slurred to the main note), rests, single-note tremolo (1 / 2 strokes measured, 3+ at ~12
+strokes a second); dynamics marks (pppp..ffff; sf / sfz / fz / rfz / sffz = an accent above the current level; fp / sfp),
+hairpins (`<wedge>`) and cresc. / dim. words as a piecewise-linear dynamic (a hairpin runs to the next dynamic mark, or one
+step if none follows within a bar); slurs; staccato, staccatissimo / spiccato (-> spiccato), accent, strong-accent (->
+marcato), tenuto, detached-legato (-> portato); up- / down-bow; fingerings; `<string>` numbers (1 = the highest string) and
+"sul G" words; natural harmonics (`<harmonic>` with touching / base / sounding pitch, or a diamond notehead: the written
+touching pitch becomes the sounding pitch of the node on the best string) and artificial harmonics (stopped base + touched
+fourth -> two octaves up); pizz. / arco (words, `<sound pizzicato>`, snap pizzicato); trills (the upper auxiliary from the key
+signature, the bar's accidentals and `<accidental-mark>`); fermatas; sul pont. / sul tasto / ord.; non vib. / vib.; stroke
+words (spicc., martelé, sautillé, détaché; col legno is a warning); tempo marks (`<sound tempo>`, `<metronome>` with any beat
+unit) and time signatures. MIDI has no markings: notes, tempo map, time signatures, track names and programs (40 / 41 / 42;
+45 = pizzicato strings -> `pizz`), velocity -> `dyn`, CC11 (expression) inside a note -> `dynEnd`, "pizz." / "arco" text
+events. Parts are matched to players by `--map` (part-name substring), else by instrument, else by order (the rules of the
+web importer `tools/train3d/score_notes.py`, which stays as it is for the frozen web build). `--align` fits the score to the
+capture's bow changes exactly as `score_notes.py` does (global scale + offset by grid search, then onsets within 60 ms
+snapped). Tests: a self-made score with every marking (`tools/musician/scores/test/make_test_musicxml.py` ->
+`markings_test.musicxml` / `.mxl`) and a MIDI round trip (`tools/musician/tests/test_score_import.py`, run by `node --test`).
 
 ## Quality bar
 
@@ -236,7 +290,9 @@ score.json -> plan/score.js (dyn numbers, metre and beat strength, rests, phrase
 
 `pos` is the number of semitones from the open string to finger 1's normal place:
 * violin and viola: half position 1, first 2, third 5, fifth 8-9, seventh 12;
-* cello: half 1, first 2, fourth 5, seventh 9;
+* cello (Davidoff, *Violoncell-Schule*, 1888): half 1, first 2, "1½" (lower second) 3, second 4, third 5, "3½" 6, fourth
+  7, and up to the octave, where the thumb leaves the neck ("seventh position", Adler). Many US methods call 3 "second", so
+  labels vary; the planner only uses semitones (round 1 had the cello labels wrong: third is 5, fourth is 7);
 * cello thumb position is `thumb: true` with the thumb a whole tone below finger 1. Finger 5 in the plan is the thumb.
 
 Hand frames per instrument (`FRAMES`):
@@ -262,25 +318,47 @@ is commented in the code:
   instruments, because sul G / sul C passages are a choice the score marks.
 * Score hints (`finger`, `string`) are hard constraints.
 
-Shifts follow Galamian and Flesch. The shift takes its time from the END of the old note, and the hand arrives
-`prePlace` (35 ms) before the new note. Duration is 0.2 s + 12 ms per semitone, at most 0.38 s and at most 70 % of what
-the old note leaves (measured 240 ms whole move, 10-90 % 142 ms). There are four kinds:
+Shifts take their time from the END of the old note, and the new note is on time. This is Simon Fischer's rule (*Basics*;
+"Changing position", The Strad): "cut the value of the note before the shift by half and use the remainder of the time
+to shift", then shorten the shift until it lands a fraction of a second early. Galamian (*Principles*, p. 26) warns against
+shortening the note before the shift (round 1 credited the rule to him by mistake). The hand arrives `prePlace` (35 ms)
+before the new note. Duration is 0.2 s + 12 ms per semitone, at most 0.4 s and at most 55 % of what the old note leaves.
+Measured references: our mocap, 240 ms whole move, 10-90 % 142 ms. Visentin et al. (PeerJ 2015; 6 professional violinists,
+540 shifts): 294-461 ms from the first motion to the arrival note, arrival 27-68 ms early, with a guide finger that
+sometimes stays on the string after the new pitch sounds. The kinds:
 * `guide`: the old finger slides lightly to its place in the new position, then the new finger drops (Flesch's
   B-portamento; a same-finger shift is the same thing);
 * `portamento`: an audible slide in a slow slurred lyrical line;
 * `open`: the hand travels while an open string sounds. Onto an open string, the hand moves during that note;
-* `silent`: in a rest.
+* `silent`: in a rest;
+* `subst` (round 2): substitution on a repeated note at a bow change. The old finger holds the note while the hand moves,
+  and the new finger takes the same stop as it leaves, so no slide is heard. It costs 0.35 + 0.04 per semitone instead of
+  a shift (at most 5 semitones on violin / viola, 4 on cello), so the planner uses it when the passage continues in the
+  new position. This is widely taught; no written source was found;
+* `jump` (round 2): the old finger is needed on another string in the new note, so it cannot guide. The hand moves with
+  its fingers lifted.
 
 Double stops are set in one frame, with the lower notes on the next lower strings.
 
 ### Bow (`plan/bowing.js`)
 
 Helmholtz amplitude grows as v/β, so each dynamic is a target A = v/β:
-* violin: 0.8 at pp to 12 m/s at ff;
-* cello: 0.6 to 9 m/s.
+* violin: 0.8 at pp to 8 m/s at ff (round 1 had 12; lowered in round 2);
+* viola: 0.75 to 7.5 m/s;
+* cello: 0.6 to 6.5 m/s (round 1 had 9).
 
-Schelleng limits the force to F_min = Z0² v / (2 R Δμ β²) .. F_max = 2 Z0 v / (Δμ β), with Δμ = 0.4 and R = 47 Z0,
-calibrated so a violin A string at 0.2 m/s and β 0.1 has a window of 0.1-1.9 N (Askenfelt's performance range).
+With the round-1 targets a sustained violin ff wanted 0.3 m/s at β 1/40, so a 5 s note needed four bows. At the new values
+a sustained ff is a whole bow of about 3-4 s, which is what players do. The measured ranges agree:
+* violin, Askenfelt 1986/1989: bow-bridge distance 11-55 mm in normal playing (6-65 mm at the extremes), force typically
+  0.5-1.5 N, loudness controlled mainly by bow speed and bridge distance;
+* cello, Chudy, Dixon & Perez (ICA 2013, 6 cellists): whole-bow legato 6-32 cm/s at 24-112 mm from the bridge; détaché
+  40 cm/s on average, at most 90 cm/s.
+
+Schelleng limits the force to F_min = Z0² V / (2 R Δμ β²) .. F_max = 2 Z0 v / (Δμ β), with Δμ = 0.4 and R = 47 Z0,
+calibrated so a violin A string at 0.2 m/s and β 0.1 has a window of 0.1-1.9 N (Askenfelt's performance range). Round 2
+fixes V = 0.2 m/s in F_min. Schoonderwaldt, Guettler & Askenfelt (Acta Acustica 94, 2008) measured F_min "independent of
+bow velocity, in clear contradiction to Schelleng's prediction", and consistent with 1/β². At 0.2 m/s the calibration is
+unchanged; the limit is stricter for slower bows and looser for faster ones. The demos stay 99.98-100 % valid.
 * β is relative to the stopped length. `sound_point` in the state is relative to the open length, so in high positions
   the hair moves towards the bridge.
 * Force sits at a dynamic-dependent share of the window in log space, capped at 3.2 N on violin and 8 N on cello.
@@ -301,7 +379,34 @@ and the bow position at the stroke's end, on a 2 % grid. The costs:
   diminuendo down-bow. A final long note goes down-bow.
 * Connected strokes continue from where the bow is; staying in the same direction is a hook and costs. Across a gap the
   bow may travel through the air (a retake) at up to 1.4 m/s.
-* A long note that cannot be played in one bow is marked for a split.
+* A stroke that needs more bow than there is gets hidden bow changes (round 2, `splitStroke`). It is split when its
+  Schelleng minimum exceeds 0.88 of the hair, or when one bow would slow it below 1/1.6 of the speed its dynamic wants.
+  - The number of parts follows from that need.
+  - Each change goes at a note change inside the slur if one is near the right place, else on a beat inside the long note
+    (beat strength from the metre).
+  - A change is never in the first or last 0.35 s of a note: the attack and the end are heard.
+  - The pieces alternate direction (a hook inside a held note costs 50) and connect on the string.
+  - At an inaudible change the force dips 12 % (a fresh note's bow change dips 25 %), with no articulation.
+  - The plan's note gets `bow.split` = number of bows and `bow.pieces` [{ stroke, dir, u0, u1, active, hidden }].
+  When one bow is enough only from one end, the DP plans the previous strokes so the long one starts there.
+* Hairpins inside a note (round 2): the stroke's velocity weight changes along the note (gain → gain1 = gain × (A1/A0)^0.4,
+  the rest of the change in A goes to β and force). The note carries `sp0`, `sp1`, `force0`, `force1`, and tracks.js ramps
+  the sounding point and the force through it. In a crescendo the bow speeds up, moves towards the bridge and gains weight;
+  in a diminuendo the reverse. A crescendo on a long stroke prefers an up-bow, a diminuendo a down-bow.
+* Articulations added in round 2:
+  - portato: notes in one bow, each re-articulated by a slowing of the bow (weight 0.4 + 0.6 sin^0.7);
+  - marcato: martelé at the frog when separate and ≤ 0.6 s, otherwise a strong accent;
+  - an `accent` flag on another articulation: +35 % force decaying over 90 ms;
+  - fp: a forte attack (+130 % decaying over 70 ms) into piano, down-bow preferred;
+  - staccato dots on separate notes faster than 0.17 s between onsets become spiccato;
+  - a long separate note (≥ 1 s) wants the sustained speed, not the détaché speed;
+  - bowed tremolo sits in the upper half;
+  - harmonics: a faster bow (+20 %), 15 % nearer the bridge, lighter (teachers' advice: faster, lighter, nearer the bridge;
+    no measured study found);
+  - sul ponticello: at the bridge limit, light;
+  - sul tasto: at the end of the fingerboard, light.
+* Pizzicato notes leave the bow: they are not in any stroke. The bow DP sees a gap, so it may retake. Their `bow` entry is
+  `{ pizz: true, level, sp }`, where sp is the pluck point, 0.26 (soft) .. 0.18 (loud) of the open string from the bridge.
 
 Articulation shapes are velocity weights (`strokeWeight`). tracks.js integrates the same functions, so the plan's per-note
 bow segments and the state agree. Each shape reaches exactly 0 at its window ends, so u is C1 through every bow change:
@@ -311,13 +416,15 @@ bow segments and the state agree. Each shape reaches exactly 0 at its window end
   release after);
 * staccato: a shorter, rounder push;
 * spiccato: a bell peaking at the contact, with the turning points in the air half way between onsets. Contact is
-  ≤ 50 ms. Lift is 4-12 mm by dynamic (violin), 5-15 mm (cello). Spiccato becomes sautillé below 0.11 s per note
+  ≤ 35 ms: Guettler & Askenfelt (1998, in Guettler's KTH thesis 2002) measured about 30 ms of build-up, after which the bow
+  leaves the string. A violin bow bounces at 6-35 Hz depending on where along the hair it lands. Lift is 4-12 mm by dynamic (violin), 5-15 mm (cello). Spiccato becomes sautillé below 0.11 s per note
   (lift 2.5-3 mm, contact half the note).
 * accent: extra force decaying over 90 ms.
 
 String crossings use the measured timing:
 * the 10-90 % duration is 204 / 233 / 271 ms (violin / viola / cello) when there is time, shorter in quick figures;
-* the midpoint is 21 / 22 / 46 ms before the bow change;
+* the midpoint is 21 / 22 / 46 ms before the bow change. Crossings lead the bow change; Schoonderwaldt (2nd Vienna Talk
+  2010, Bach Preludio) found the same, a phase lead of about 10°;
 * at the onset at most 0.3 of a string level is left to go;
 * slurred crossings are quick and centred on the note change.
 
@@ -325,13 +432,18 @@ String crossings use the measured timing:
 
 Violin and viola: in a silence of 7 s or more the instrument goes to rest position.
 * It goes down 0.9 s after the last note ends, over 1.3 s.
-* It comes up over 1.4 s, in place 1.7 s (about a bar) before the entry.
+* It comes up over 1.4 s and is in place one bar before the entry (that bar at the entry's metre and tempo, 1.2-3 s; 1.7 s
+  when the score has no metre). The bow comes back over the string one beat before the entry; for a pizzicato entry the right
+  hand comes up 2.5 beats early. The source is the Eastman School of Music's orchestral-etiquette guide (Institute for Music
+  Leadership, "Jedi Orchestral Skills"): "bring instrument up calmly a bar early", "bring bow up one beat before entrance, in
+  rhythm", and for pizzicato entrances "bring right hand up two or three beats early".
 * The bow is away from the string throughout (`bow.phase` "rest", lift 7 cm). The motion layer places it on the thigh.
 
 Cello: the left hand stays on the neck. In long rests the mode is "ready", with the bow away; in gaps over 2 s the bow is
 lifted higher. Gaps over 0.3 s lift the bow off the string.
 
-These numbers are observations of seated orchestral practice, not a measured study. They are parameters (`POSTURE`).
+No measured study of these timings exists (round-2 search). The rest position on the lap and the cello's ready position are
+common practice; no written source was found. The numbers are parameters (`POSTURE`).
 
 ### tracks.js: timing
 
@@ -359,7 +471,41 @@ Vibrato is on stopped notes of ≥ 0.3 s that are not staccato, spiccato or mart
 * onset: 30 / 95 / 70 ms;
 * envelope: the measured one over the note.
 
-Vibrato continues across legato vibrated notes, and its phase runs continuously.
+Vibrato continues across legato vibrated notes, and its phase runs continuously. The rates and extents are from our mocap
+reference. They agree with the literature: rate 5.5-8 Hz, extent 0.2-0.35 semitone for string players (Seashore 1938 and
+Meyer 1992, via Timmers & Desain, ICMPC 2000); violin soloists are wider (mean 63 cents, 6.6 Hz, Geringer et al.); cello
+5.3-6.5 Hz (arXiv 2512.18162). Natural harmonics and trilled notes get no vibrato.
+
+Finger timing agrees with Baader, Kazennikov & Wiesendanger (Cognitive Brain Research 23, 2005; 6 violinists, détaché):
+* the finger-bow synchronisation ranges from -12 to 60 ms and is not perceived;
+* in descending passages the next finger is placed early, and the onset comes from lifting the finger above it;
+* an anticipating finger "may remain on the string as long as another finger plays higher up".
+These are the keep-down and descending rules above. No primary source was found for "keep fingers down" as a teaching rule
+attributed to Galamian or Flesch. No measured lifted-finger height was found either, so 9-12 mm stays a parameter.
+
+Round 2 timing:
+* **Trills** (`left.trill` in the plan: finger, string, stop, upper note). The trilling finger comes over its stop as the
+  main note starts. It oscillates on and off the string (role `trill`; `down` = 0.5 - 0.5 cos phase) at 6.8 cycles a
+  second on violin, 6.5 on viola and 6.2 on cello, easing in over the first 150 ms. It starts on the main note after
+  70 ms and ends lifted, a whole number of cycles later, before the finger is needed elsewhere. The main finger stays
+  down. The fingering planner only chooses fingerings with a free trilling finger in the frame (not from the 4th). No
+  measured string trill rate was found; 12-14 notes a second is the rate players aim for.
+* **Harmonics**. The touching finger is `down` 1 with `touch` 1: the pad rests on the string surface without pressing it
+  to the board. A natural harmonic is placed exactly on the node: 12, 7.02, 4.98, 3.86 ... semitones (j/k of the string).
+  For a natural harmonic, every other finger on that string lifts on its onset. An artificial harmonic is a pressed base
+  finger (violin / viola: 1; cello: the thumb) with the touching finger a fourth above (4 on violin and viola, 3 on cello).
+* **Substitution**. The old finger stays down until the new finger is down on the same stop.
+* **Shifts**. During a guide or substitution shift the bow force is lightened to 85 % (common teaching; no source found).
+* **Pizzicato** (the `right` fields):
+  - the hand goes to the pizz hold 0.4 s before the first pluck and back 0.45 s after the last, quicker when there is no
+    time (at least 0.12 s; Adler: with no time players "keep their bows in hand, extend the index finger, and pluck");
+  - each pluck: the finger approaches its string, touches it 30 ms before the onset, pulls it sideways (`pull` 0 → 1)
+    and releases it on the onset, then flicks past and recoils over 30 ms;
+  - in quick runs the index and middle fingers alternate;
+  - the bow is held 7 cm off the strings with `bow.phase` "pizz";
+  - violin and viola brace the thumb on the corner of the fingerboard; the cellist plucks without an anchor (Adler, *The
+    Study of Orchestration*, ch. 2).
+  - No measured arco-pizz switching time was found; these are parameters (`TIMING.pizz*`).
 
 ### Contract details (additions to "MusicianState(t)", agreed in PROGRESS.md)
 
@@ -378,6 +524,18 @@ Vibrato continues across legato vibrated notes, and its phase runs continuously.
 * `left.vibrato.cents` is the current peak-to-peak extent. The pitch offset is 0.5 · cents · sin(phase).
 * `left.extension` is also reported on violin and viola: an extended 4th is forward 1, a low 1st is backward 1.
 * `posture.mode` is "play" when blend ≥ 0.999, otherwise "rest" (violin, viola) or "ready" (cello).
+* Round 2 (announced in PROGRESS.md):
+  - `fingers[i].touch` 0..1: 1 means the pad only touches the string surface (a harmonic). Contact depth is
+    lerp(pressed to the board, string top, touch) while `down` is 1. `role` may be "trill".
+  - `shift.kind` may be "subst" or "jump".
+  - `bow.phase` may be "pizz": the bow is held away in the pizz hold.
+  - `right` (new): `{ mode, blend, pluck }`, with the fields in the MusicianState block above. The motion places the pluck
+    finger at `pluck.string` / `pluck.sound_point`. At `reach` 1 it is on the string; `pull` × `depth` is its sideways
+    displacement (towards the player's side).
+  - `trill` (new, top level): `{ finger, upper }` while a trill sounds.
+  - The plan (PLAN_VERSION 2) has per note `art` (the stroke actually played), `dynEnd`, `pizz`, `harmonic`, `trill`,
+    `left.harm`, `left.trill`, `left.nBow` (the semitones of the vibrating length: 0 for a natural harmonic),
+    `bow.split` / `bow.pieces`, `bow.sp0/sp1/force0/force1` (hairpins). Strokes have `pieces`, `hidden` and `splitOf`.
 
 ### Demo scores and results
 
@@ -401,30 +559,72 @@ Vibrato continues across legato vibrated notes, and its phase runs continuously.
   - the Reich-style figure;
   - martelé, and a double stop.
 
-| check (`plan/checks.js`, all frames at 120 Hz) | cello demo | violin demo |
-|---|---|---|
-| notes / strokes / shifts / open / thumb-position notes | 122 / 92 / 13 / 25 / 11 | 137 / 98 / 10 / 23 / 0 |
-| wrong pitch (bowed string's highest pressed finger ≠ note), share of note time | 0 % | 0 % |
-| Schelleng-valid force on the sustained parts | 99.98 % (5227 samples) | 100 % (5173) |
-| fingers not down / shifts not arrived / bow not on the string at onsets | 0 / 0 / 0 | 0 / 0 / 0 |
-| bow u range | 0.02-0.965 | 0.02-0.945 |
-| largest per-frame change: hand position (semitones), level, finger down | 0.85, 0.13, 0.33 | 0.83, 0.13, 0.34 |
-| pressed finger sliding (non-guide), per frame | 0.004 | 0.007 |
+* `features.json` (round 2, both players separately, 61 s at 72 bpm), one section per feature:
+  - a long ff note and a long ff slur that need hidden bow changes;
+  - hairpins inside long notes;
+  - pizzicato between arco notes (violin: a pizz double stop);
+  - natural harmonics, and an artificial harmonic on the violin;
+  - a trill;
+  - substitution on a repeated note (sul A);
+  - portato, fp, marcato, sul ponticello tremolo, sul tasto.
 
-The 0.85 semitones per frame is a fast shift out of thumb position (8 semitones in 0.15 s).
+| check (`plan/checks.js`, all frames at 120 Hz) | cello demo | violin demo | features cello | features violin |
+|---|---|---|---|---|
+| notes / strokes / shifts / open / thumb-position notes | 122 / 93 / 13 / 25 / 11 | 137 / 99 / 10 / 23 / 0 | 59 / 51 / 8 / 4 / 1 | 64 / 53 / 6 / 2 / 0 |
+| hidden bow changes / split notes / pizz notes | 1 / 1 / 0 | 1 / 1 / 0 | 1 / 1 / 4 | 2 / 1 / 5 |
+| wrong pitch (bowed string's highest pressed finger ≠ note; trills and harmonics checked by their own rule) | 0 % | 0 % | 0 % | 0 % |
+| Schelleng-valid force on the sustained parts (F_min speed-independent) | 100 % | 100 % | 99.98 % | 100 % |
+| fingers not down / shifts not arrived / bow not on the string at onsets | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| bow u range | 0.02-0.965 | 0.02-0.90 | 0.02-0.98 | 0.02-0.97 |
+| largest per-frame change: hand position (semitones), level, finger down | 0.85, 0.13, 0.33 | 0.83, 0.13, 0.34 | 0.26, 0.18, 0.38 | 0.26, 0.18, 0.38 |
+| audio: notes whose heard pitch is within 35 cents (`check_audio.py`) | 93 % | 96 % | 100 % | 100 % |
+
+The 0.85 semitones per frame is a fast shift out of thumb position (8 semitones in 0.15 s). The demos' final ff chords
+now take two bows: they are the split notes in the demos.
+
+The audio misses in the demos are not wrong notes in the state. They are the pitch tracker catching the audible slide of a
+slurred shift, or an open string still ringing in an arpeggio (both real acoustics).
+
+### Audio (`src/musician/synth.js`, `tools/musician/render_audio.mjs`)
+
+`node tools/musician/render_audio.mjs <score.json>` writes `T:\unreal\musician\brain\audio\<score>_<player>.wav` per player
+and `<score>.wav` (all players, panned by seat). Format: 48 kHz, 16-bit stereo, t = 0 at score time 0 = frame 0 of a bake
+of the same score. It renders about 30× faster than real time. `tracks.js forBake` returns the per-player file as `audio`,
+for props.json.
+
+The synth reads only the MusicianState, so it plays what the hands do:
+* **Pitch per string.** The highest pressed finger on the string, or the thumb in thumb position. A guide finger sliding
+  lightly counts too, softly and muffled, so guide shifts are heard as the short slides they are. A touching finger gives
+  the partial whose node it touches. The vibrating finger adds its vibrato. A trill is the trilling finger's own down and up.
+* **Bowed amplitude.** Bow speed over β (the planner's own loudness target), weighted by `bow.level` (double stops sound
+  two strings) and by contact. It builds up in about 20 ms and rings on when the bow leaves the string (T60 4-6 s open,
+  1.7-2.8 s stopped). A bow resting without moving damps the string, and so does a finger leaving its stop.
+* **Timbre.** A 1/n Helmholtz spectrum with the harmonics near multiples of 1/β weakened, brighter as the force rises
+  inside the Schelleng window. Below F_min it turns into surface sound, above F_max it gets noisy. Light bow noise; body
+  resonances per instrument; a small stereo room.
+* **Pizzicato.** Each pluck release starts a plucked spectrum for a triangle released at the pluck point. Higher partials
+  decay faster, and the pluck is damped when the finger lifts.
+
+`python tools/musician/check_audio.py <wav> <plan.json> [--png]` checks a render objectively: the heard pitch of each note
+(YIN-style f0) against the note, level against dynamic, clipping, and a spectrogram with the notes drawn over it. Results:
+the table above; level correlates with dynamic at 0.81-0.95.
 
 ### Limits and open problems
 
-* There is no hairpin within a note: dynamics are per note, smoothed. There are no trills, harmonics or pizzicato.
-* There are no explicit substitution fingerings (a finger change on a repeated note).
-* Long-note bow splitting is marked but not yet carried out.
 * Collé, ricochet and up-bow staccato are not modelled. A slurred staccato group plays as on-string stops in one bow.
+* There are no left-hand pizzicato, no Bartók pizz gesture (snap pizz is only louder), no tremolo between two notes, and
+  no turns or mordents (the importer warns). Col legno is played arco.
+* There is no trill termination (Nachschlag) or trill on the upper note. Trill rates are not measured.
+* A bowed tremolo is planned as fast détaché notes, not as one stroke with a wrist oscillation.
+* Overlapping voices in one part are cut to the next onset (the importer warns). Only same-onset notes become double stops.
+* The final ff chords of the demos are split into two bows. A player might instead keep one slower down-bow. The split
+  thresholds (`SPLIT`) are parameters.
 * The fingering costs are tuned on the demos. The real score may show other choices a player would not make; score
   hints override them.
-* The posture timings are not from a measured study.
+* The posture, pizz switching, trill rate and lifted-finger heights have no measured source (round-2 search). The rest
+  position and entry rules come from an orchestral-etiquette guide.
 * The viola has default dimensions only. The violin, viola and bows use standard sizes until their specs exist.
-* Schelleng's F_min formula is conservative at slow speeds (Schoonderwaldt, Guettler & Askenfelt 2008 measured it nearly
-  speed-independent).
+* The synth is a sketch for review audio. It has no bow-string physics, no sympathetic strings, and no real body response.
 
 Sources:
 * Askenfelt, "Measurement of bowing parameters in violin playing" (STL-QPSR 1986; JASA 1989).
@@ -434,8 +634,19 @@ Sources:
 * Cremer, The Physics of the Violin (1984).
 * Galamian, Principles of Violin Playing and Teaching (1962).
 * Flesch, The Art of Violin Playing (1924).
-* Fischer, Basics (1997).
+* Fischer, Basics (1997); "Changing position", The Strad (https://www.simonfischeronline.com/uploads/5/7/7/9/57796211/175_shifting.pdf).
 * Potter, The Art of Cello Playing (1980).
+* Davidoff, Violoncell-Schule (1888; M. Wilson translation, https://thecdil.github.io/violoncell-schule/) - cello positions.
+* Adler, The Study of Orchestration, 3rd ed. (ch. 2-3) - bow strokes, pizzicato, harmonics, cello fingering.
+* Visentin, Staples, Wasiak & Shan, motion capture of violin shifting (6 professionals, 540 shifts), PeerJ 2015,
+  https://pmc.ncbi.nlm.nih.gov/articles/PMC4636401/.
+* Baader, Kazennikov & Wiesendanger, "Coordination of bowing and fingering in violin playing", Cognitive Brain Research 23
+  (2005).
+* Guettler, The Bowed String (KTH thesis, 2002), incl. Guettler & Askenfelt 1998 on spiccato.
+* Schoonderwaldt, "Control and coordination of complex bowing patterns", 2nd Vienna Talk (2010).
+* Chudy, Dixon & Perez, cello bowing parameters, ICA 2013.
+* Timmers & Desain, "Vibrato: questions and answers from musicians and science", ICMPC 2000 (Seashore 1938, Meyer 1992).
+* Eastman School of Music, Institute for Music Leadership, "Jedi Orchestral Skills" (entry etiquette).
 * Measured timing (vibrato, crossings, bow profiles, shift duration): the mocap reference summarised in
   `src/train/procplay_rigs.js` `PP_MEASURED`.
 
