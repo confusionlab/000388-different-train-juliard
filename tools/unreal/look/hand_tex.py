@@ -24,10 +24,10 @@ PREVIEW = "--preview" in A
 # feature strengths (all in one place for tuning)
 P = dict(nail_len=0.56, nail_halfwidth=0.74, nail_raise=0.10, free_edge=0.9, lunula=[3.2, 1.6, 1.3, 0.9, 0.5],
          wr_depth=0.075, wr_sigma=0.13, crease_depth=0.22, crease_sigma=0.42, palm_depth=0.34, palm_sigma=0.62, minor_depth=0.035,
-         print_amp=0.010, print_pitch=0.48, furrow_amp=0.012, furrow_pitch=0.75, vein_h=0.16, vein_w=1.9, tendon_h=0.14, tendon_w=2.6,
+         print_amp=0.010, print_pitch=0.48, furrow_amp=0.012, furrow_pitch=0.75, vein_h=0.16, vein_w=2.3, tendon_h=0.14, tendon_w=2.6,
          knuckle_col={"MCP": [0.95, 0.88, 0.87], "PIP": [0.90, 0.80, 0.80], "DIP": [0.93, 0.85, 0.85]},
          nail_col=[1.10, 0.97, 1.02], lunula_col=[1.22, 1.17, 1.15], cuticle_col=[0.95, 0.84, 0.85], fold_col=[0.97, 0.88, 0.89],
-         tip_col=[1.00, 0.90, 0.92], palm_col=[1.03, 0.95, 0.93], vein_col=[0.90, 0.95, 1.07], crease_col=[0.92, 0.86, 0.86],
+         tip_col=[1.00, 0.90, 0.92], palm_col=[1.03, 0.95, 0.93], vein_col=[0.96, 0.975, 1.025], crease_col=[0.92, 0.86, 0.86],
          rough_nail=0.45, rough_knuckle=1.18, rough_cuticle=1.12, rough_pad=0.92, sss_finger=0.78, sss_nail=0.6)
 t0 = time.time()
 geo, B = HC.load(OUT)

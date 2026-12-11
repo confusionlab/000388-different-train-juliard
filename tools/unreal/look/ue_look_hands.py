@@ -56,6 +56,7 @@ def import_tex(name, kind):
     TOOLS.import_asset_tasks([t])
     tx = unreal.load_asset(path)
     tx.set_editor_property("virtual_texture_streaming", False)
+    tx.set_editor_property("never_stream", True)          # fully resident: the path tracer does not request higher mips of streamed textures
     if kind == "normal":
         tx.set_editor_property("srgb", False); tx.set_editor_property("flip_green_channel", False)
         tx.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)

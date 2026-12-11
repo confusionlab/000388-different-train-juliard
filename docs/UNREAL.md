@@ -690,10 +690,13 @@ albedo also lowers the land's bounce light into the coach a little.
 buffer passes in quick renders (`LAND_BUFFERS=BaseColor+Roughness+WorldNormal`), cvar overrides (`LAND_CVARS`), `land_hide.py`,
 `land_probe_*.py`.
 
-**Render cost.** In the lab the same 25-frame Window clip (960 x 540, review) took 100 s with the 3D land, 100 s with the old cards, and
-the same with the land's vegetation hidden, ray-traced instanced meshes off, ray-tracing culling on or the virtual-shadow cache off: the
-land adds no measurable cost; the frame time is the rest of the scene. Install into the MH project: 313 s (imports, Nanite builds,
-materials, level, 32 sequences), the first shader fill about 3 min.
+**Render cost** (RTX 5090, measured on the same 25 frames + 8 warm-up, `Warm:Default:700-724`, Lumen `review`, 1280 x 720, MH project
+with all four MetaHumans, 10 Dec 23:30): 3D land 118 s (3.6 s a frame), land without its vegetation 103 s, old picture cards 105 s
+(3.2 s a frame). The land adds about 13 %; the frame time is the rest of the scene (the integration's full clips of 10 Dec morning ran
+at about 0.5 s a frame, before the characters' and [look]'s later additions). In the lab (no MetaHumans) a 960 x 540 Window clip cost
+the same with the land, with the cards, with ray-traced instanced meshes off, ray-tracing culling on or the virtual-shadow cache off.
+A full 56.7 s clip at 1280 x 720 review is therefore about 1.7 h per camera now. Install into the MH project: 313 s (imports, Nanite
+builds, materials, level, 32 sequences), the first shader fill about 3 min.
 
 ## Photoreal look (MH project DT_Main; [look] round 1, 10 Dec)
 
@@ -952,3 +955,117 @@ What still gives it away, roughly in order of how much it hurts:
 * Props are static. The coat and newspaper don't move with the train shake, and there is no luggage on the quartet's own side.
 * Everything here is laid over the build. After `ue_scene.py`, a coach rebuild, a garment re-dress or an instrument rebuild, rerun the
   steps at the top of this section.
+
+## Photoreal look, round 3 ([look], 10-11 Dec)
+
+Round 3 works through round 2's "what still gives it away" list: hands, wood, faces / hair, costume edges, small instrument items, windows.
+Scripts are in `tools/unreal/look/`, work files in `T:\unreal\musician\look\` (`hands\`, `people\`, `r3\`, `renders\r3*`, `renders\milestone_r3\`).
+Backups: `backup\pre_r3a_*`, `backup\pre_m3_*`. Undo logs: `hands\ue_hands_<stamp>.json` (use `ue_hands_1210_225837.json`, the first run, for
+the blueprint state before round 3), `apply_log\`.
+
+```
+blender -b T:/unreal/metahuman/cloth/work/garments.blend -P tools/unreal/look/bl_hand_bake.py      # hand geometry in the body UV band (~7 s)
+T:/dt-work/venv/Scripts/python.exe tools/unreal/look/hand_tex.py [--preview]                        # the three hand textures (~55 s)
+blender -b .../garments.blend -P tools/unreal/look/bl_hand_preview.py -- [--off 1] [--views back,tips,palm,thumb0]  # Cycles look-dev stills
+mh.ps1 ../look/ue_look_hands.py -Cmd -Set "LK_ASSIGN=1"    # textures, M_LK_Body_Hands + MI_LK_Body per player, assigned (always with LK_ASSIGN=1)
+mh.ps1 ../look/ue_look_instruments.py -Cmd                 # M_LK_Wood rebuilt in place (round-3 flame / varnish / bridge-foot rosin)
+mh.ps1 ../look/ue_look_apply.py -Cmd                       # look_mh.json (now also hand strength, face micro detail, violin_right hair, wood colours)
+```
+
+### Hands
+
+The MetaHuman body texture gives the hands about 4 texels per mm and no nails, creases or veins (`hands\epic_bc_crop.png`: only a pale
+painted oval per fingertip). Round 3 adds a hand detail layer on top of each player's own skin, so every skin tone is kept.
+
+* **Geometry in UV space** (`bl_hand_bake.py`): every body triangle weighted to a hand / finger bone (toe bones excluded) is rasterised
+  into the top band of the body UV tile (Unreal v 0-0.5, image rows from the top like the body textures) at 8192 x 4096. Each texel gets its
+  rest-pose position, normal and mm per texel (0.12-0.17 mm on the fingers, about 7 texels per mm). The four MetaHumans share this UV
+  layout, so one texture set serves all of them.
+* **Finger coordinates** (`hand_coords.py`): per texel, the finger and phalanx, mm along the finger from the MCP joint, mm from the
+  fingertip, angle round the bone (0 = nail side) and hand-plane mm. Two things had to be measured, not assumed: the rig's bone tails do
+  not point along the fingers, and the thumb's distal phalanx is flexed in the rest pose. So the fingertips are taken from the farthest
+  texels of each finger (distal phalanx 18-25 mm). The nail side is centred on the UV islands (back-of-hand island vs palm island), which
+  corrects up to 20 deg on the index finger.
+* **Detail** (`hand_tex.py`, adult sizes scaled by each finger's radius): nail plates in a top-view frame (about 74 % of the finger width,
+  56 % of the distal phalanx; thumb 13.5 x 12.6 mm, index 10.9 x 11.8 mm), raised 0.1 mm, glossier (roughness x 0.45, specular 0.62), with
+  lunula (3.2 mm on the thumb down to 0.5 mm on the little finger), a 0.9 mm off-white free edge (short, as a string player keeps them),
+  onychodermal band, cuticle / eponychium and lateral folds. Dorsal knuckle wrinkles at PIP / DIP / thumb IP / MCP are transverse, bent,
+  broken lines of different lengths, with redder, drier skin. Palmar flexion creases: one at the DIP, two at the PIP and at the finger
+  base, the second one fainter. Palm creases (distal / proximal transverse, thenar, two wrist lines) come from the MCP heads, plus 45 minor
+  lines. Fingerprint ridges on the pads (0.48 mm) and fainter ridges on the palm. Veins and extensor tendons on the back of the hand. Rhombic
+  skin furrows, redder fingertips and palm, colour mottle. Subsurface scattering is x 0.78 in the fingers (x 0.6 under the nail), so thin
+  fingers stop reading as wax. Outputs: `T_LK_Hand_BC` (albedo multiplier / 2 + nail mask), `T_LK_Hand_N` (detail normal, DirectX),
+  `T_LK_Hand_M` (roughness multiplier / 2, cavity, SSS multiplier, white mix).
+* **Look-dev without Unreal** (`bl_hand_preview.py`, Cycles on the rest-pose body): `hands\hand_preview_before_after.jpg` (left without,
+  right with the layer). The first versions taught three things. Concentric rings at the knuckles read as fingerprints, so they became
+  transverse lines. Narrow veins read as worms, so they are broader and paler. Thin, dark palm creases read as pen lines, so they are
+  softer (sigma 0.42-0.62 mm).
+* **Unreal** (`ue_look_hands.py`): `/Game/Look/People/<p>/M_LK_Body_Hands` is a copy of the player's `M_Body_Clothed` (clothed mask and
+  tights unchanged). Its output is re-routed Break -> hand layer -> Make through small Custom HLSL nodes: base colour x multiplier
+  (+ free-edge white, cavity), whiteout-blended normal, roughness, specular (nails), Opacity (= the skin profile's scatter amount), AO.
+  `MI_LK_Body(_p1)` copy the player's instance chain. They are assigned on the scene blueprints and the DT_Main actors' Body.
+  Parameters: `HandAmount` / `HandNormal` (now 1.5 / 1.3 via `look_mh.json`), `HandRough`, `HandSSS`, `HandCavity`, `NailSpecular`, `HandWhite`.
+* Pitfalls: (1) the textures must be `never_stream`. The path tracer does not request higher mips of streamed non-virtual textures, so in
+  the first renders (`renders\r3a`) the layer sat at a low mip and was invisible. (2) At strength 1 the effect is too faint in the
+  scene's soft light; 3x (`renders\r3b\hand_zoom.jpg`) proved the mapping. 2.2x made the veins look drawn on (`renders\r3c`). Normal 2.0
+  made the back of the hand ropy under Noir's raking backlight (`milestone_r3\hands_r3.jpg`), hence 1.3.
+
+### Wood (`M_LK_Wood`, round 3)
+
+Round 2's blotchy look came from an isotropic varnish mottle (x 0.78-1.08 at a ~7 cm scale) and a flame contrast modulated by noise
+blobs. Now:
+
+* Flame: long, continuous, book-matched stripes (pitch 5.5 mm x size, slant 0.42 rad). They wander only slowly along the length (1D
+  warp), each stripe varies in width, the contrast is constant, the figure is milder on the neck / scroll, and the chatoyance is as before.
+* Colour variation follows the wood (+-6 % along the flame, +-7 % streaks along the spruce grain).
+* The varnish is shaded darker towards the edges and into the fluting (`EdgeShade` 0.70 / 0.60 / 0.55, from body-normalised coordinates
+  `BodyYMin` / `BodyYMax` / `BodyHalfW` per kind) and is lighter in the middle of the bouts.
+* The colours are browner (violin / viola maple 0.12 / 0.045 / 0.017 -> 0.38 / 0.18 / 0.07, cello darker).
+* Rosin dust and grime collect round both bridge feet (`FootC` per kind, measured on the round-2 meshes: violin +-13.6 mm at
+  y 167.6 mm, viola +-17.6 / 191.5, cello +-37.7 / 685.6; radius 7 mm x size, with a rougher coat). This also covers the violin's
+  treble-foot highlight ring (item 5). There is still no scanned CC0 maple; the figure is procedural.
+
+### Faces, hair, costume, windows
+
+* Faces (`MI_LK_Face_Clothed`): micro-skin normal 1.6, normal x 1.2, specular x 1.1. At Default / Aisle distance neither this nor a
+  stronger set (2.4 / 1.4 / 1.2, `renders\r3c\faces3.jpg`) changes the impression. The mid-distance CG feel is shape and lighting, not
+  skin micro-detail. DNA and textures are untouched.
+* violin_right's blond groom (`MI_violin_right_hair`, the characters' asset, changed only through `look_mh.json`; undo values in the apply
+  log): melanin 0.42 -> 0.38, roughness 0.38 -> 0.30, overall 0.5 -> 0.42. A little more strand definition. A lighter, glossier test
+  (0.30 / 0.24) only made it whiter (`renders\r3b`). The groom's own width (75 -> 25 um, full shadow density) was left as built.
+* Cellist's tulle sleeves: her arm poked through the simulated net, and the tinted skin showed as black blotches at grazing angles. Her
+  `M_LK_Body_Hands` now moves the arm skin under the sleeves 8 mm inwards along the normal (world-position offset, `SleeveShrink`, mask
+  `people\cellist_sleeve_shrink.png` = sleeve tint mask minus the tights, feathered 14 px). No black patches in r3b / milestone_r3. Through
+  the sheer sleeves the tinted arm now reads as glossy bronze; good enough at Default, not yet like skin under net.
+* Cellist's jagged collar: not the head mask (same edge with the mask off, `renders\r3b` test). The bodice / collar neckline is already
+  wavy in the rest pose of `garments.blend` (`r3\collar_sheet.jpg`). Handed to [characters] (garment build + re-sim).
+* Windows with [landscape]'s 3D land: the window glass in Default reads about 163 / 255 against 108 on violin_right's face. That is
+  within the ~2-2.5 stops intended after the film curve, and the land keeps detail (`milestone_r3` Aisle f1400). The milky look in Warm
+  Default is haze plus glass grime, not clipping. Lowering the Warm height fog 0.03 -> 0.008 changed it very little, so the fog stays.
+
+### Milestone renders (round 3) and times
+
+`T:\unreal\musician\look\renders\milestone_r3\`: `stills\` (path-traced, 128 spp, 1920 x 1080, Warm / Noir x Close, Default, Aisle,
+HandNeck, HandBow, f200 + f1400; 20 stills 808 s), `stills_hands` (the hand shots again with hand normal 1.3), `before_after_<Look>_<f>.jpg`
+(rows r2 / r3), Lumen `final` clips of frames 1300-1599 with the recording: `Warm_Close_1300-1599.mp4`, `Noir_Default_1300-1599.mp4`.
+
+### Does it read as a photograph? (honest review of milestone r3)
+
+* **Noir**: still the closest. The real land in the windows (trees, fields) instead of the picture cards helps most; the wood no longer
+  shows blotches. At a glance it passes for a period photograph. In HandNeck the hand still looks smooth and soft; under the raking
+  backlight the hand detail shows mostly as relief.
+* **Warm**: better, still a well-graded render rather than a film still. The hands now have skin variation, knuckle colour, wrinkles at
+  the joints and visible nails where the fingertips face the camera (HandBow), but the shapes (soft, swollen fingers in HandNeck) and the
+  even skin colour still give them away in a macro. In the wider shots the instruments read as real varnished wood.
+
+### Open problems (round 3)
+
+* Hands: finger shape / pose softness is beyond textures. The nails are rarely seen in the current HandNeck framing (the fingertips face
+  the strings). There are no fingerprint ridges finer than the texture can hold (0.48 mm pitch at 7 texels / mm).
+* Faces at mid distance and violin_right's hair: shading trims do not move them. A denser, finer custom groom (more strands at a
+  smaller width, flyaways) is a [characters] job.
+* Cellist's collar edge (garment build) -> [characters]. Spec `end_button` points and the cello's chamfered bridge-foot sole -> [instrument]
+  (PROGRESS, 10 Dec 23:20).
+* The arm under the tulle reads as glossy bronze; a net-coloured, matte tint on the shrunk arm would match the sleeve better.
+* Everything is still laid over the build: after a re-dress / character rebuild rerun `ue_look_hands.py -Set "LK_ASSIGN=1"`, then
+  `ue_look_apply.py`.
