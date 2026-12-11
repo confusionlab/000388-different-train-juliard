@@ -719,3 +719,87 @@ RTX 5090: 20 path-traced stills 466 s and 490 s in one batch each (about 24 s a 
 * Warm in the path tracer is brighter than in Lumen (as before); the looks are tuned on Lumen with the PT trims for Noir only.
 * Exterior brightness / haze are the [landscape] agent's: when the 3D land replaces the picture cards, re-check Warm exposure through the
   windows (the interior trims assume the old card levels).
+
+## Photoreal look, round 2 ([look], 10 Dec)
+
+Goal: the image should read as a photograph. Round 2 adds a film-stock grade, set materials and set dressing for the coach, cloth
+sheen, skin detail and lighting trims. The re-meshed instrument bodies are in "Instruments (round 2)" below. Everything is laid over the
+build (`looks.json`, the coach FBX and `mh_cloth.py` are unchanged), so rerun the steps below after rebuilding the looks, the coach,
+the garments or the instruments. Scripts are in `tools/unreal/look/`, work files in `T:\unreal\musician\look\` (`r2\`, `tex\`, `ph\`,
+`props\`, `renders\r2*`, `apply_log\`). Backups: `backup\pre_r2g_*`.
+
+```
+T:/dt-work/venv/Scripts/python.exe tools/unreal/look/ph_look_fetch.py   # Poly Haven CC0 sets -> T:/unreal/musician/look/ph (LICENSES.json)
+T:/dt-work/venv/Scripts/python.exe tools/unreal/look/gen_look_tex.py    # wear / glass masks, glass ripple normal, newspaper page, LUTs
+blender -b T:/unreal/src/coach/coach_unreal.blend -P tools/unreal/look/bl_look_props.py -- [--preview]   # props (the coach .blend is not saved)
+mh.ps1 ../look/ue_look_r2_assets.py -Cmd      # /Game/Look/Tex, M_LK_Paint / Floor / Glass / Fabric(+Tweed) + instances (no assignment)
+mh.ps1 ../look/ue_look_r2_props.py -Cmd -Set "LK_PLACE=1"   # /Game/Look/Props + LK_Prop_* actors in DT_Main
+mh.ps1 ../look/ue_look_r2_assign.py -Cmd      # DT_Main overrides: coach slots + garment caches (undo: -Set "LK_UNDO=<apply_log file>")
+mh.ps1 ../look/ue_look_apply.py -Cmd          # look_mh.json: lights, haze, post + LUTs, chrome, wood colours, body skin
+```
+
+### Grade: film stocks as colour-grading LUTs
+
+Round 1 graded Warm with low contrast (0.94), saturation 0.86 and lifted shadows (offset 0.012). Under that grade the frames looked flat
+and sepia-washed, which is the classic "CG" look. Round 2 keeps Unreal's filmic tone curve near its default (slope 0.88, toe 0.55,
+shoulder 0.26, contrast and saturation 1, no shadow lift) and puts the stock's character into a 256 x 16 LUT (`gen_look_tex.py`; display
+space, applied after the tone curve):
+
+* `T_LK_LUT_Warm`: a colour negative printed on print stock. A gentle S-curve (slope about 1.18 at the 0.46 pivot), base fog lifts pure
+  black to 1.2 %, paper white 98.5 %. Chroma is compressed (strongest colours most: 0.95 / (1 + 0.6 chroma)), greens are pulled towards
+  olive, shadows go slightly cyan-green and highlights slightly warm. White balance 6900 -> 6600 K.
+* `T_LK_LUT_Noir`: a panchromatic B/W negative (Double-X-like). Channel mix 0.34 R / 0.54 G / 0.12 B, so skin and lips stay light and
+  blue sky prints darker. Hard S-curve (slope about 1.35), black 0.8 %, a faint cool silver tone. The post-process saturation is now 1:
+  the LUT does the conversion to grey.
+* `lut_preview.png` shows ramps and swatches through both LUTs. `T_LK_LUT_Identity` is for A/B tests.
+
+The looks keep their grain, vignette and halation bloom.
+
+### Coach as a set
+
+* **Paint** (`M_LK_Paint`; instances `MI_LK_WallCream / WallOlive / PaintGreige / Ceiling` copy the coach instances' textures and values):
+  the coach texture sets plus a world-box-projected wear mask (`T_LK_Wear`, 2048 tileable, 0.6 m). Chips show the dark red-oxide primer,
+  bare steel at the centres of the larger chips (metallic, roughness 0.38) and a light lifted rim. The chip field is uniformly
+  distributed, so the parameters give the covered fraction directly: 3 % everywhere (`ChipBase`), up to 16-22 % at the bottom of the
+  walls where feet and luggage hit (`ChipLow`, fading out by 0.95 m), and 22 % on the window sills (`ChipSill`). Below the sills
+  (|n.z| < 1, z < 0.86 m) are dirt / rust streaks (`DripAmount` 0.45). Up-facing surfaces get dust (`DustAmount` 0.35), and the coach's
+  baked vertex AO gives cavity dirt. The ceiling has no chips, streaks or dust.
+* **Floor** (`M_LK_Floor`): Poly Haven `old_wood_floor` (narrow, worn dark planks), 3 m tile, projected along the coach. The aisle
+  (|y| < 0.5 m) is rubbed lighter, greyer and smoother (roughness x 0.62) by feet. Dust lies along the walls, cavity dirt comes from the
+  vertex AO.
+* **Glass** (`M_LK_Glass`, thin translucent): the panes have no UVs, so the masks are projected from world position onto the coach's
+  window grid (panes at x in [k + 0.1, k + 0.9] m, z 0.80-1.82 m). The masks give grime in the corners and along the bottom edge, faint
+  wipe arcs, dried rain spots and dust (`T_LK_Glass`). Ripples of old drawn glass come from `T_LK_GlassWave_N` (steepest slope 1.6 deg),
+  so window reflections wobble slightly. The edges have a green transmittance tint.
+* **Chrome** grab handles: roughness 0.14 -> 0.20, colour 0.80 -> 0.62 (worn nickel, not mirror chrome), more scratches and dirt.
+* **Props** (`bl_look_props.py`, built on the coach geometry in the coach's own frame and placed at the origin like the coach meshes):
+  the build's luggage racks had only the outer rail and the wall shelf. `SM_LK_RackRods` adds four 12 mm brass rods per side, on the
+  existing brackets, sloping 11 deg towards the wall like the brackets (measured bracket top: y 1.12 m -> z 1.921, y 1.30 -> 1.886). On
+  the racks are four Poly Haven `vintage_suitcase` cases (x 0.78, laid flat), two plain leather cases, a black violin case and a felt hat
+  with a ribbon band. The near rack carries the ones visible in the Aisle shot. On the empty bench right of the Default frame are a
+  folded broadsheet (`T_LK_Newsprint`: fictional masthead, illegible columns) and a wool overcoat over the seat back. The coat is a cloth
+  simulation with its fold line pinned to the back's top. The `--preview` stills come from the Unreal cameras
+  (`T:\unreal\musician\look\props\preview_*.png`).
+
+### People
+
+* **Garments** (`M_LK_Fabric`, `M_LK_FabricTweed`): the garments' `M_cloth_fabric` recipe on the Cloth shading model, so the sheen is
+  real instead of a Fresnel term added to the base colour. A second, finer weave normal is added: herringbone for suits and ties, linen
+  for shirts, jersey for crepe. Parameter names are the same, so every garment instance has an `MI_LK_*` copy with its values
+  (`T:\unreal\musician\look\r2\fabric_map.json`: 10 instances, 16 slots on the DT_Main garment caches).
+* **Skin** (body instances `MI_Body_Clothed_VT`, via `look_mh.json`): micro-skin normal 0.9 -> 2.4 at tiling 95, normal strength x 1.6,
+  specular x 1.35, roughness x 0.85, cavities tinted red-brown (0.82 / 0.62 / 0.58). This gives a little skin texture and sheen on the
+  knuckles in the hand close-ups (`renders\r2i`). Faces, DNA and the face materials are unchanged. Eyes are MetaHuman's own and get
+  catchlights from the windows.
+
+### Lighting and camera
+
+| | round 1 | round 2 |
+|---|---|---|
+| Warm sun / sky light | 18 / 1.3 | 24 / 0.75: less fill, so window light has direction and the shadows have shape |
+| Warm haze | fog 0.012, sun volumetric 1.6 | fog 0.03, scattering 0.75, sun volumetric 4: shafts and dust in the window light |
+| Warm exposure | bias 1.0 | 1.5 (Lumen). Path tracer: 0.8 as a runtime override in the render, because PT is ~0.7 EV brighter and Warm has no PT sublevel |
+| Noir path tracer | exposure -1.75 | -1.3 (the B/W curve keeps more shadow detail) |
+
+Cameras are unchanged: real focal lengths and apertures, 180 deg shutter motion blur.
+

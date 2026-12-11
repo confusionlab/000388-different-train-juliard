@@ -91,7 +91,7 @@
    },
    "Look": {
     "post": {
-     "auto_exposure_bias": -1.75,
+     "auto_exposure_bias": -1.3,
      "film_toe": 0.55,
      "scene_fringe_intensity": 0.12,
      "color_grading_lut": "/Game/Look/Tex/T_LK_LUT_Noir",
@@ -155,24 +155,24 @@
   "/Game/Look/Instruments/MI_LK_Wood_Cello": {
    "vec": {
     "MapleDark": [
-     0.22,
-     0.06,
-     0.015
+     0.13,
+     0.04,
+     0.013
     ],
     "MapleLight": [
-     0.52,
-     0.19,
-     0.05
+     0.34,
+     0.12,
+     0.04
     ],
     "SpruceEarly": [
-     0.48,
-     0.22,
-     0.065
+     0.32,
+     0.13,
+     0.045
     ],
     "SpruceLate": [
-     0.19,
-     0.07,
-     0.02
+     0.12,
+     0.04,
+     0.014
     ]
    },
    "sc": {
@@ -187,23 +187,23 @@
   "/Game/Look/Instruments/MI_LK_Wood_Violin": {
    "vec": {
     "MapleDark": [
-     0.22,
-     0.06,
-     0.015
+     0.17,
+     0.05,
+     0.016
     ],
     "MapleLight": [
-     0.52,
-     0.19,
-     0.05
+     0.42,
+     0.17,
+     0.06
     ],
     "SpruceEarly": [
-     0.48,
-     0.22,
-     0.065
+     0.4,
+     0.19,
+     0.07
     ],
     "SpruceLate": [
-     0.19,
-     0.07,
+     0.16,
+     0.06,
      0.02
     ]
    },
@@ -219,23 +219,23 @@
   "/Game/Look/Instruments/MI_LK_Wood_Viola": {
    "vec": {
     "MapleDark": [
-     0.22,
-     0.06,
-     0.015
+     0.17,
+     0.05,
+     0.016
     ],
     "MapleLight": [
-     0.52,
-     0.19,
-     0.05
+     0.42,
+     0.17,
+     0.06
     ],
     "SpruceEarly": [
-     0.48,
-     0.22,
-     0.065
+     0.4,
+     0.19,
+     0.07
     ],
     "SpruceLate": [
-     0.19,
-     0.07,
+     0.16,
+     0.06,
      0.02
     ]
    },
@@ -259,6 +259,74 @@
      0.62,
      0.61,
      0.58
+    ]
+   }
+  },
+  "/Game/MH/violin_left/cloth/mat/MI_Body_Clothed_VT": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/MH/violin_right/cloth/mat/MI_Body_Clothed_VT": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/MH/cellist/cloth/mat/MI_Body_Clothed_VT": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/MH/viola_right/cloth/mat/MI_Body_Clothed_VT": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
     ]
    }
   }
