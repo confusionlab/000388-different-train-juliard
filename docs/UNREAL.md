@@ -1048,6 +1048,10 @@ blobs. Now:
 `T:\unreal\musician\look\renders\milestone_r3\`: `stills\` (path-traced, 128 spp, 1920 x 1080, Warm / Noir x Close, Default, Aisle,
 HandNeck, HandBow, f200 + f1400; 20 stills 808 s), `stills_hands` (the hand shots again with hand normal 1.3), `before_after_<Look>_<f>.jpg`
 (rows r2 / r3), Lumen `final` clips of frames 1300-1599 with the recording: `Warm_Close_1300-1599.mp4`, `Noir_Default_1300-1599.mp4`.
+Times: 20 path-traced stills 808 s; the 8 hand stills again 242 s; the two 300-frame Lumen clips 4139 s, about 6.9 s a frame (round 2: 0.8 s).
+The 3D land outside is now most of the frame cost; [landscape] measured ~4 s a frame for it alone at 1280 x 720 review quality.
+`hands_r3_n13.jpg` compares hand normal 1.3 (top) and 2.0 (bottom). In Noir HandBow the lumpy rim-lit back of the wrist is only a little
+softer at 1.3; part of it is the mesh and MetaHuman's own normal map.
 
 ### Does it read as a photograph? (honest review of milestone r3)
 
