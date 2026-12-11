@@ -179,8 +179,8 @@
     "ClearCoat": 0.6,
     "CoatRough": 0.1,
     "CoatRoughVar": 0.04,
-    "FlamePitch": 0.009,
-    "FlameAmount": 0.7,
+    "FlamePitch": 0.0055,
+    "FlameAmount": 0.6,
     "Rosin": 0.06
    }
   },
@@ -211,8 +211,8 @@
     "ClearCoat": 0.6,
     "CoatRough": 0.1,
     "CoatRoughVar": 0.04,
-    "FlamePitch": 0.009,
-    "FlameAmount": 0.7,
+    "FlamePitch": 0.0055,
+    "FlameAmount": 0.6,
     "Rosin": 0.06
    }
   },
@@ -243,8 +243,8 @@
     "ClearCoat": 0.6,
     "CoatRough": 0.1,
     "CoatRoughVar": 0.04,
-    "FlamePitch": 0.009,
-    "FlameAmount": 0.7,
+    "FlamePitch": 0.0055,
+    "FlameAmount": 0.6,
     "Rosin": 0.06
    }
   },
@@ -314,6 +314,74 @@
    }
   },
   "/Game/MH/viola_right/cloth/mat/MI_Body_Clothed_VT": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/Look/People/violin_left/MI_LK_Body": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/Look/People/violin_right/MI_LK_Body": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/Look/People/cellist/MI_LK_Body": {
+   "sc": {
+    "Micro Skin Normal Strength": 2.4,
+    "Micro Skin Tiling": 95.0,
+    "Specular Global Multiply Post-Bake": 1.35,
+    "Roughness Global Multiply Post-Bake": 0.85,
+    "Normal Global Strength Post-Bake": 1.6
+   },
+   "vec": {
+    "Basecolor Concavity Color Multiply": [
+     0.82,
+     0.62,
+     0.58,
+     1.0
+    ]
+   }
+  },
+  "/Game/Look/People/viola_right/MI_LK_Body": {
    "sc": {
     "Micro Skin Normal Strength": 2.4,
     "Micro Skin Tiling": 95.0,

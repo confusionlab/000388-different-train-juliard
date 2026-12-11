@@ -27,8 +27,10 @@ from lk_mat import *
 D = "/Game/Look/Instruments"
 MEL_ = unreal.MaterialEditingLibrary
 # measured on <kind>_built.blend (T:/unreal/musician/look/diag/measure_<kind>.json): rib mid-plane z, top plate upper edge y, size factor
-KIND = {"cello": dict(ZMid=0.0002, BodyYMax=1.075, K=2.1), "violin": dict(ZMid=-0.0057, BodyYMax=0.357, K=1.0),
-        "viola": dict(ZMid=-0.0072, BodyYMax=0.408, K=1.14)}
+KIND = {"cello": dict(ZMid=0.0002, BodyYMax=1.075, BodyYMin=0.325, BodyHalfW=0.217, K=2.1, FootC=(0.0377, 0.6856, 0.0)),
+        "violin": dict(ZMid=-0.0057, BodyYMax=0.357, BodyYMin=-0.004, BodyHalfW=0.104, K=1.0, FootC=(0.0136, 0.1676, 0.0)),
+        "viola": dict(ZMid=-0.0072, BodyYMax=0.408, BodyYMin=-0.004, BodyHalfW=0.122, K=1.14, FootC=(0.0176, 0.1915, 0.0))}
+# FootC: bridge foot centre (|x|, y) on the top, measured on instrument_r2/<kind>_r2.blend (M_BridgeMaple soles)
 
 
 def wood():
@@ -59,16 +61,20 @@ def wood():
     late = g.lerp(0.2, late, aa)
     spr_e = g.vector("SpruceEarly", (0.42, 0.20, 0.065)); spr_l = g.vector("SpruceLate", (0.17, 0.068, 0.02))
     spruce = g.lerp(spr_e, spr_l, g.mul(late, g.scalar("LateAmount", 0.8)))
-    # ---- maple flame: book-matched stripes, slanted; chatoyance with the view direction
+    # ---- maple flame (round 3): long, continuous book-matched stripes (chevrons mirrored at the joint), slanted FlameAngle, pitch
+    # FlamePitch x K; the stripes wander only slowly along the length (1D warp) and their width varies along each stripe; constant
+    # contrast (round 2 modulated it with noise blobs, which read as burl at distance); chatoyance with the view direction
     fa = g.scalar("FlameAngle", 0.42)
     cs = g.op(E.MaterialExpressionCosine, ("",), fa, period=6.283185307); sn = g.sin(fa)
-    fp = g.mul(g.scalar("FlamePitch", 0.0065), K)
-    warp = g.noise(g.append(g.mul(by, 9.0), g.mul(ax, 12.0)), scale=1.0, levels=4, out_min=-1.0, out_max=1.0)
-    fph = g.add(g.div(g.add(g.mul(by, cs), g.mul(ax, sn)), fp), g.mul(warp, 1.3))
-    stripe = g.add(g.mul(g.sin(g.mul(fph, 6.283185307), period=6.283185307), 0.5), 0.5)
-    stripe = g.pow(stripe, 1.6)
+    fp = g.mul(g.scalar("FlamePitch", 0.0055), K)
+    wy = g.noise(g.append(g.div(by, g.mul(K, 0.06)), 0.37), scale=1.0, levels=2, out_min=-1.0, out_max=1.0)       # along the length only
+    wx = g.noise(g.append(g.div(ax, g.mul(K, 0.012)), g.div(by, g.mul(K, 0.08))), scale=1.0, levels=2, out_min=-1.0, out_max=1.0)
+    fph = g.add(g.add(g.div(g.add(g.mul(by, cs), g.mul(ax, sn)), fp), g.mul(wy, g.scalar("FlameWarp", 2.2))), g.mul(wx, 0.35))
+    sw = g.sin(g.mul(fph, 6.283185307), period=6.283185307)
+    thr = g.mul(g.noise(g.append(g.div(ax, g.mul(K, 0.02)), g.mul(fph, 0.21)), scale=1.0, levels=2, out_min=-1.0, out_max=1.0), 0.45)
+    stripe = g.smooth(-0.55, 0.55, g.add(sw, thr))
     ffw = g.add(g.abs(g.op(E.MaterialExpressionDDX, ("Value",), fph)), g.abs(g.op(E.MaterialExpressionDDY, ("Value",), fph)))
-    stripe = g.lerp(0.4, stripe, g.sat(g.sub(1.6, g.mul(ffw, 4.0))))
+    stripe = g.lerp(0.5, stripe, g.sat(g.sub(1.6, g.mul(ffw, 4.0))))
     cam = g.node(E.MaterialExpressionCameraVectorWS)
     cl = g.node(E.MaterialExpressionTransform, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)
@@ -76,14 +82,26 @@ def wood():
     vy = g.mask(cl, "g")                                       # view component along the length: the curl's light bands swap
     chat = g.sat(g.add(g.mul(vy, -4.0), 0.5))
     flame = g.lerp(stripe, g.sub(1.0, stripe), chat)
-    fstr = g.mul(g.scalar("FlameAmount", 0.55), g.smooth(0.3, 0.7, g.noise(g.append(g.mul(by, 4.0), g.mul(ax, 4.0)), scale=1.0, levels=2)))
-    fstr = g.add(fstr, g.mul(g.scalar("FlameAmount", 0.55), 0.5))
+    neck = g.smooth(g.scalar("BodyYMax", 0.36), g.add(g.scalar("BodyYMax", 0.36), g.mul(K, 0.01)), by)       # neck / scroll: milder figure
+    fstr = g.mul(g.scalar("FlameAmount", 0.55), g.sub(1.0, g.mul(neck, 0.45)))
     mpl_d = g.vector("MapleDark", (0.20, 0.060, 0.016)); mpl_l = g.vector("MapleLight", (0.46, 0.19, 0.055))
     maple = g.lerp(mpl_d, mpl_l, g.lerp(0.45, flame, g.sat(fstr)))
+    # colour variation that follows the wood: along the flame for maple, streaky along the grain for spruce (+-6 %)
+    mv = g.noise(g.append(g.mul(fph, 0.12), g.div(ax, g.mul(K, 0.05))), scale=1.0, levels=2, out_min=-1.0, out_max=1.0)
+    maple = g.mul(maple, g.add(1.0, g.mul(mv, 0.06)))
+    sv = g.noise(g.append(g.div(ax, g.mul(K, 0.004)), g.div(by, g.mul(K, 0.15))), scale=1.0, levels=2, out_min=-1.0, out_max=1.0)
+    spruce = g.mul(spruce, g.add(1.0, g.mul(sv, 0.07)))
     base = g.lerp(maple, spruce, top)
-    # varnish thickness mottling (thicker = darker, redder)
-    mot = g.noise(g.mul(g.append(g.append(bx, by), bz), 14.0), scale=1.0, levels=4)
-    base = g.mul(base, g.lerp((0.78, 0.70, 0.66), (1.08, 1.06, 1.04), mot))
+    # varnish: shaded towards the edges and into the fluting, lighter (worn / sun-faded) in the middle of the bouts; no isotropic blobs
+    yc = g.mul(g.add(g.scalar("BodyYMin", 0.0), g.scalar("BodyYMax", 0.36)), 0.5)
+    hl = g.mul(g.sub(g.scalar("BodyYMax", 0.36), g.scalar("BodyYMin", 0.0)), 0.5)
+    ex = g.div(ax, g.scalar("BodyHalfW", 0.104)); ey = g.div(g.sub(by, yc), hl)
+    er = g.sqrt(g.add(g.mul(ex, ex), g.mul(ey, ey)))
+    anz = g.abs(nz)
+    flute = g.mul(g.smooth(0.97, 0.75, anz), g.smooth(0.2, 0.45, anz))
+    edge = g.sat(g.add(g.mul(g.smooth(0.55, 1.05, er), g.sub(1.0, neck)), g.mul(flute, 0.6)))
+    base = g.mul(base, g.lerp((1.0, 1.0, 1.0), g.vector("EdgeShade", (0.70, 0.60, 0.55)), g.mul(edge, g.scalar("EdgeAmount", 0.8))))
+    base = g.mul(base, g.lerp((1.0, 1.0, 1.0), (1.10, 1.08, 1.04), g.mul(g.smooth(0.6, 0.1, er), g.sub(1.0, neck))))
     base = g.mul(base, g.vector("Tint", (1, 1, 1)))
     # wear (varnish rubbed thin: lighter, more honey) and rosin (as M_MI_Body)
     def wear(name):
@@ -100,6 +118,15 @@ def wood():
     fy = g.sat(g.mul(g.mul(g.div(g.sub(by, ry0), g.sub(ry1, ry0)), g.div(g.sub(ry1, by), g.sub(ry1, ry0))), 2.5))
     rn = g.noise(g.append(g.mul(bx, 300.0), g.mul(by, 25.0)), scale=1.0, levels=3)
     rosin = g.mul(g.mul(g.mul(fx, fy), top), g.mul(g.scalar("Rosin", 0.25), g.sat(g.add(g.mul(rn, 1.2), -0.3))))
+    # round 3: rosin dust and grime collect round the bridge feet (also breaks up the grazing highlight of the plate's seat correction)
+    fc = g.vector("FootC", (0.0136, 0.1676, 0.0))
+    fdx = g.sat(g.sub(g.abs(g.sub(ax, g.mask(fc, "r"))), g.mul(K, 0.0055)))
+    fdy = g.sat(g.sub(g.abs(g.sub(by, g.mask(fc, "g"))), g.mul(K, 0.0025)))
+    fd = g.sqrt(g.add(g.mul(fdx, fdx), g.mul(fdy, fdy)))
+    fn_ = g.noise(g.append(g.mul(bx, 900.0), g.mul(by, 900.0)), scale=1.0, levels=2)
+    footd = g.mul(g.mul(g.smooth(g.mul(K, g.scalar("FootR", 0.007)), 0.0, fd), top), g.mul(g.scalar("FootDirt", 0.8), g.add(0.6, g.mul(fn_, 0.4))))
+    base = g.mul(base, g.lerp((1.0, 1.0, 1.0), (0.80, 0.78, 0.76), g.mul(footd, 0.6)))
+    rosin = g.mx(rosin, g.mul(footd, 0.55))
     base = g.lerp(base, (0.42, 0.37, 0.30), rosin)
     # ebony from the Meshy albedo's near-black parts
     alb = g.tex("Albedo", unreal.load_asset("/Engine/EngineResources/WhiteSquareTexture"), ST.SAMPLERTYPE_COLOR, g.uv())
@@ -136,7 +163,7 @@ try:
         for k in ("WearZMin",):
             try: sc[k] = MEL_.get_material_instance_scalar_parameter_value(src, k)
             except Exception as e: log(k, e)
-        sc.update({"ZMid": P["ZMid"], "BodyYMax": P["BodyYMax"], "K": P["K"]})
+        sc.update({k: P[k] for k in ("ZMid", "BodyYMax", "BodyYMin", "BodyHalfW", "K")}); vec["FootC"] = P["FootC"]
         sc.update({k[3:]: float(v) for k, v in os.environ.items() if k.startswith("LK_" ) and k[3:] in ("FlameAmount", "Rosin", "Wear", "CoatRough", "BaseRough")})
         mi = instance(f"{D}/MI_LK_Wood_{KC}", M, sc, vec, tex)
         out[kind] = mi.get_path_name()
