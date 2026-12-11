@@ -41,6 +41,11 @@ try:
             m = mats.get(nm)
             if WOOD and nm.endswith("_Body"):
                 m = unreal.load_asset(f"/Game/Look/Instruments/MI_LK_Wood_{KC}")
+            if m is None:          # round-2 slots of the re-meshed bodies (bl_inst_remesh.py): borrow the instrument's own materials
+                src = next((k for k in mats if ("Ebony" in k) and nm.endswith("_Chinrest")), None) or \
+                      next((k for k in mats if ("Tuner" in k or "Metal" in k) and nm.endswith("_ChinrestMetal")), None)
+                if src: m = mats[src]
+                elif nm.endswith("_FHole"): m = unreal.load_asset("/Game/DT/Mat/MI_Black")
             if m is not None: sm.set_material(i, m)
             else: miss.append(nm)
         EAL.save_asset(path, only_if_is_dirty=False)
