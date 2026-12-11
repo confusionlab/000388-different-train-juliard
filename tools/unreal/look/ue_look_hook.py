@@ -12,6 +12,9 @@ ops.json = list of operations, applied once per world (after the MetaHumans exis
   {"op": "pp", "set": {"auto_exposure_bias": 1.0, ...}, "override": true}   every PostProcessVolume's settings (bOverride_* set with override)
   {"op": "cine", "set": {"current_aperture": 2.8, ...}}                     every CineCameraComponent
   {"op": "cvar", "name": "r.xxx", "value": "1"}
+  {"op": "spawn", "mesh": "/Game/...", "loc": [x, y, z], "rot": [roll, pitch, yaw], "scale": [...], "mats": {"0": "/Game/..."}}
+  light / pp: optional "level" (substring of the actor's level, e.g. "DT_Look_Warm"); light: optional "label" (actor name substring);
+  mat: optional "slotpath" (substring of the current material's path or of a parent's); values that are "/Game/..." strings load assets
 Log lines start with [LK]."""
 import json, os, traceback
 import unreal
@@ -52,6 +55,41 @@ def comp_match(c, op):
     return True
 
 
+def chain(m):
+    """name and path of a material and its parents (a MID made by an earlier op still matches its source's name / path)"""
+    out = []
+    while m is not None and len(out) < 6:
+        try: out += [m.get_name(), m.get_path_name()]
+        except Exception: break
+        m = m.get_editor_property("parent") if isinstance(m, unreal.MaterialInstance) else None
+    return " ".join(out)
+
+
+def lvl_name(a):
+    try:
+        l = a.get_level(); return l.get_outer().get_name() if l else ""
+    except Exception:
+        return ""
+
+
+def val(v):
+    if isinstance(v, list): return lc(v)
+    if isinstance(v, str) and v.startswith("/"): return unreal.load_asset(v)
+    return v
+
+
+def do_spawn(op, w):
+    """{"op": "spawn", "mesh": "/Game/...", "loc": [x, y, z] cm, "rot": [roll, pitch, yaw], "scale": [..], "mats": {"0": "/Game/..."}}"""
+    xf = unreal.Transform(unreal.Vector(*op.get("loc", [0, 0, 0])), unreal.Rotator(*op.get("rot", [0, 0, 0])), unreal.Vector(*op.get("scale", [1, 1, 1])))
+    a = unreal.GameplayStatics.begin_deferred_actor_spawn_from_class(w, unreal.StaticMeshActor, xf)
+    a = unreal.GameplayStatics.finish_spawning_actor(a, xf)
+    c = a.static_mesh_component
+    c.set_mobility(unreal.ComponentMobility.MOVABLE)
+    c.set_static_mesh(unreal.load_asset(op["mesh"]))
+    for i, m in (op.get("mats") or {}).items(): c.set_material(int(i), unreal.load_asset(m))
+    return a
+
+
 def do_mat(op):
     n = 0
     base = unreal.load_asset(op["mat"]) if op.get("mat") else None
@@ -61,7 +99,8 @@ def do_mat(op):
             cur = c.get_material(i)
             cn = cur.get_name() if cur else ""
             if "Invisible" in cn or cn == "M_Hide": continue
-            if op.get("slot") and op["slot"].lower() not in cn.lower(): continue
+            if op.get("slot") and op["slot"].lower() not in chain(cur).lower(): continue
+            if op.get("slotpath") and op["slotpath"] not in chain(cur): continue
             if base is not None and not (op.get("vec") or op.get("sc") or op.get("tex")):
                 c.set_material(i, base)
             else:
@@ -86,9 +125,9 @@ def apply_all():
             elif k == "light":
                 n = 0
                 for c in unreal.ObjectIterator(unreal.LightComponentBase):
-                    if live(c) and op["cls"] in c.get_owner().get_class().get_name():
+                    if live(c) and op["cls"] in c.get_owner().get_class().get_name() and (not op.get("level") or op["level"] in lvl_name(c.get_owner()))                             and (not op.get("label") or op["label"] in c.get_owner().get_name()):
                         for p, v in op["set"].items():
-                            c.set_editor_property(p, lc(v) if isinstance(v, list) else v)
+                            c.set_editor_property(p, val(v))
                         n += 1
                 rep.append(("light", op["cls"], n))
             elif k == "pp":
@@ -96,8 +135,11 @@ def apply_all():
                 for v in unreal.ObjectIterator(unreal.PostProcessVolume):
                     if not live(v): continue
                     s = v.get_editor_property("settings")
-                    for p, val in op["set"].items():
-                        s.set_editor_property(p, lc(val) if isinstance(val, list) else val)
+                    if op.get("level") and op["level"] not in lvl_name(v): continue
+                    for p, v_ in op["set"].items():
+                        if p.startswith("color_") and isinstance(v_, list): v_ = unreal.Vector4(*(v_ + [1.0] * (4 - len(v_))))
+                        else: v_ = val(v_)
+                        s.set_editor_property(p, v_)
                         if op.get("override", True):
                             try: s.set_editor_property("override_" + p, True)
                             except Exception: pass
@@ -107,13 +149,22 @@ def apply_all():
                 n = 0
                 for c in unreal.ObjectIterator(unreal.CineCameraComponent):
                     if not live(c): continue
-                    for p, val in op["set"].items():
+                    for p, cv in op["set"].items():
                         if p.startswith("focus."):
-                            fs = c.get_editor_property("focus_settings"); fs.set_editor_property(p[6:], val); c.set_editor_property("focus_settings", fs)
+                            fs = c.get_editor_property("focus_settings"); fs.set_editor_property(p[6:], cv); c.set_editor_property("focus_settings", fs)
                         else:
-                            c.set_editor_property(p, val)
+                            c.set_editor_property(p, cv)
                     n += 1
                 rep.append(("cine", n))
+            elif k == "comp":          # any component class in a level: {"op": "comp", "cls": "ExponentialHeightFogComponent", "level": "...", "set": {...}}
+                n = 0
+                for c in unreal.ObjectIterator(getattr(unreal, op["cls"])):
+                    if not live(c) or (op.get("level") and op["level"] not in lvl_name(c.get_owner())): continue
+                    for p, v_ in op["set"].items(): c.set_editor_property(p, val(v_))
+                    n += 1
+                rep.append(("comp", op["cls"], n))
+            elif k == "spawn":
+                do_spawn(op, S["world"]); rep.append(("spawn", op["mesh"].split("/")[-1]))
             elif k == "cvar":
                 unreal.SystemLibrary.execute_console_command(None, f"{op['name']} {op['value']}"); rep.append(("cvar", op["name"]))
         except Exception:

@@ -21,9 +21,20 @@ LOG = {"before": {"levels": {}, "materials": {}}, "after": CFG}
 
 
 def lc(v): return unreal.LinearColor(v[0], v[1], v[2], v[3] if len(v) > 3 else 1.0)
+def conv(k, v):
+    """json value -> property value: [r, g, b(, a)] -> LinearColor (Vector4 for the colour-grading settings color_*), "/Game/..." -> asset"""
+    if isinstance(v, list):
+        if k.startswith("color_"): return unreal.Vector4(*(list(v) + [1.0] * (4 - len(v))))
+        return lc(v)
+    if isinstance(v, str) and v.startswith("/"): return unreal.load_asset(v)
+    return v
+
+
 def plain(v):
     if isinstance(v, unreal.LinearColor): return [v.r, v.g, v.b, v.a]
     if isinstance(v, unreal.Color): return [v.r, v.g, v.b, v.a]
+    if isinstance(v, unreal.Vector4): return [v.x, v.y, v.z, v.w]
+    if isinstance(v, unreal.Object): return v.get_path_name()
     if isinstance(v, (int, float, bool, str)): return v
     return str(v)
 
@@ -44,15 +55,15 @@ try:
                     s = a.get_editor_property("settings")
                     for k, v in props.get("post", {}).items():
                         b[k] = plain(s.get_editor_property(k))
-                        s.set_editor_property(k, lc(v) if isinstance(v, list) else v)
+                        s.set_editor_property(k, conv(k, v))
                         try: s.set_editor_property("override_" + k, True)
                         except Exception: pass
                     if not DRY: a.set_editor_property("settings", s)
                 else:
-                    c = a.get_component_by_class(unreal.LightComponentBase)
+                    c = a.get_component_by_class(unreal.LightComponentBase) or a.get_component_by_class(unreal.ExponentialHeightFogComponent)
                     for k, v in props.items():
                         b[k] = plain(c.get_editor_property(k))
-                        if not DRY: c.set_editor_property(k, lc(v) if isinstance(v, list) else v)
+                        if not DRY: c.set_editor_property(k, conv(k, v))
                 log("  ", key, b, "->", props)
     for path, spec in CFG.get("materials", {}).items():
         mi = unreal.load_asset(path); b = LOG["before"]["materials"].setdefault(path, {"sc": {}, "vec": {}})
