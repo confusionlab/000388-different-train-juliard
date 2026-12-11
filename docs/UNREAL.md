@@ -705,7 +705,7 @@ motion blur, operator shake from the train-motion bake); the looks keep their gr
 Aisle, HandNeck, HandBow at frames 200 and 1400 (`stills_v2\`, the final wood; `stills\` has the first wood with too strong rosin and
 aliased spruce grain), before / after sheets against `integration\renders\carriage_r4` (`before_after_<Look>_<frame>.jpg`), and Lumen
 `final` clips of frames 1300-1599 (10 s) with the recording: `Warm_Close_1300-1599.mp4`, `Noir_Default_1300-1599.mp4`. Times on the
-RTX 5090: 20 path-traced stills 466 s in one batch (about 23 s a still including start-up), the two 300-frame Lumen clips 440 s
+RTX 5090: 20 path-traced stills 466 s and 490 s in one batch each (about 24 s a still including start-up), the two 300-frame Lumen clips 440 s
 (about 0.7 s a frame). Iteration stills (all variants, ops files and sheets): `renders\diag1`, `r1a` ... `r1h`, `m1*_check`.
 
 ### Open problems (round 1)
