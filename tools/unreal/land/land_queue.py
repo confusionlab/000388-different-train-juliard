@@ -21,8 +21,25 @@ try:
         for env, key in (("LAND_TEMPORAL", "temporal"), ("LAND_WARMUP", "warmup"), ("LAND_STEP", "step")):
             if os.environ.get(env):
                 j[key] = int(os.environ[env])
+        if os.environ.get("LAND_CVARS"):                   # "r.X=1,r.Y=0.5"
+            j["cvars"] = {kv.split("=")[0]: float(kv.split("=")[1]) for kv in os.environ["LAND_CVARS"].split(",")}
         jobs.append(j)
-    write_queue(jobs, q, res, spatial=int(os.environ.get("LAND_SPP", "64")) if q == "pathtraced" else None)
+    qp = write_queue(jobs, q, res, spatial=int(os.environ.get("LAND_SPP", "64")) if q == "pathtraced" else None)
+    if os.environ.get("LAND_BUFFERS"):                    # debug: extra buffer-visualisation passes (BaseColor, Roughness, ...)
+        qa = unreal.load_asset(qp.split(".")[0])
+        for job in qa.get_jobs():
+            dp = job.get_configuration().find_or_add_setting_by_class(unreal.MoviePipelineDeferredPassBase)
+            mats = list(dp.get_editor_property("additional_post_process_materials"))
+            for n in os.environ["LAND_BUFFERS"].split("+"):
+                pp = unreal.MoviePipelinePostProcessPass()
+                pp.set_editor_property("enabled", True)
+                pp.set_editor_property("material", unreal.load_asset("/Engine/BufferVisualization/" + n))
+                mats.append(pp)
+            dp.set_editor_property("additional_post_process_materials", mats)
+            job.get_configuration().find_or_add_setting_by_class(unreal.MoviePipelineOutputSetting).set_editor_property(
+                "file_name_format", "{sequence_name}.{render_pass}.{frame_number}")
+        save(qa)
+        log("buffer passes", os.environ["LAND_BUFFERS"])
     log("QUEUE OK", len(jobs))
 except Exception:
     log("QUEUE FAILED\n" + traceback.format_exc())

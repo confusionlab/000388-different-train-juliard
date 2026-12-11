@@ -113,6 +113,7 @@ def attach_mesh(label, mesh, rig, folder):
 VEG_KINDS = {
     "tree_small_02": ["tree_small_02"],
     "island_tree_01": ["island_tree_01"],
+    "fir": ["fir_tree_01_a", "fir_tree_01_b", "fir_tree_01_c"],
     "grass_a": ["grass_medium_01_tall_a", "grass_medium_01_tall_b", "grass_medium_01_tall_c", "grass_medium_01_mid_a", "grass_medium_01_mid_b",
                 "grass_medium_01_large_a", "grass_medium_01_large_b", "grass_medium_01_large_c"],
     "grass_b": ["grass_medium_02_a", "grass_medium_02_b", "grass_medium_02_c", "grass_medium_02_d", "grass_medium_02_e"],
@@ -128,6 +129,7 @@ def hide_cards(world):
     for a in EAS.get_all_level_actors():
         l = a.get_actor_label()
         if l.startswith("Ext_") or l == "Ground":
+            a.modify()                                    # marks the look sublevel dirty, so the save below keeps it
             a.set_actor_hidden_in_game(True)
             a.set_is_temporarily_hidden_in_editor(True)
             try:
@@ -187,7 +189,23 @@ def stage_level():
     log("levels saved")
 
 
+def look_land(key, default):
+    """per look value of looks.json exterior.<key> (a look's 'pathtraced' block overrides it for <Look>_PT)"""
+    looks = json.load(open(os.path.join(HERE, "..", "looks.json")))
+    out = {}
+    for k, v in looks.items():
+        if k.startswith("_"):
+            continue
+        g = v.get("exterior", {}).get(key, default)
+        out[k] = g
+        out[k + "_PT"] = v.get("pathtraced", {}).get("exterior", {}).get(key, g)
+    return out
+
+
 def stage_sequences():
+    glow = look_land("land_glow", 0.0)
+    alb = look_land("land_albedo", 1.0)
+    mpc = load(ROOT + "/Mat/MPC_Land")
     LES.load_level(MAIN)
     rig = [a for a in EAS.get_all_level_actors() if a.get_actor_label() == "Land_Rig"]
     if not rig:
@@ -214,8 +232,19 @@ def stage_sequences():
         ch[0].add_key(unreal.FrameNumber(f), -half, interpolation=unreal.MovieSceneKeyInterpolation.LINEAR)
         for k in range(1, 9):
             ch[k].set_default(1.0 if k >= 6 else 0.0)
+        # the look's exterior glow (MPC_Land.Glow), constant over the sequence
+        for t in seq.get_master_tracks() if hasattr(seq, "get_master_tracks") else seq.get_tracks():
+            if isinstance(t, unreal.MovieSceneMaterialParameterCollectionTrack):
+                seq.remove_track(t) if hasattr(seq, "remove_track") else seq.remove_master_track(t)
+        look = seq.get_name()[4:].rsplit("_", 1)[0]
+        mt = seq.add_track(unreal.MovieSceneMaterialParameterCollectionTrack)
+        mt.set_editor_property("mpc", mpc)
+        ms = mt.add_section()
+        ms.set_range(0, n)
+        ms.add_scalar_parameter_key("Glow", unreal.FrameNumber(0), float(glow.get(look, 0.0)))
+        ms.add_scalar_parameter_key("Albedo", unreal.FrameNumber(0), float(alb.get(look, 1.0)))
         save(seq)
-        made.append(seq.get_name())
+        made.append(f"{seq.get_name()} (glow {glow.get(look, 0.0)}, albedo {alb.get(look, 1.0)})")
     log("land track in", len(made), "sequences:", made)
 
 

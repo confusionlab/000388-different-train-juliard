@@ -8,6 +8,7 @@ from land_common import *
 
 
 def show(a, on):
+    a.modify()
     a.set_actor_hidden_in_game(not on)
     a.set_is_temporarily_hidden_in_editor(not on)
     try:

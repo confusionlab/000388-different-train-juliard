@@ -2,28 +2,95 @@
   "_": "Free assets of the land outside the train (tools/unreal/land). All from Poly Haven (polyhaven.com), licence CC0 (public domain, no attribution needed; credited in docs/UNREAL.md anyway). ph_fetch.py downloads them to <dl>/<id>/. Models as glTF, textures as JPG maps (diff, nor_gl, arm = AO/rough/metal).",
   "dl": "T:/unreal/musician/landscape/dl",
   "models": {
-    "tree_small_02":      { "res": "1k", "role": "deciduous tree (oak-like), hedgerow and field trees" },
-    "island_tree_01":     { "res": "1k", "role": "second deciduous tree, groves" },
-    "grass_medium_01":    { "res": "2k", "role": "grass clump, verges and pasture near the line" },
-    "grass_medium_02":    { "res": "2k", "role": "dry grass clump, embankment" },
-    "nettle_plant":       { "res": "1k", "role": "weeds along the ditch" },
-    "shrub_04":           { "res": "2k", "role": "small shrubs in hedgerows" },
-    "dead_tree_trunk_02": { "res": "1k", "role": "fallen trunk / stump detail" }
+    "tree_small_02": {
+      "res": "1k",
+      "role": "deciduous tree (oak-like), hedgerow and field trees"
+    },
+    "island_tree_01": {
+      "res": "1k",
+      "role": "second deciduous tree, groves"
+    },
+    "grass_medium_01": {
+      "res": "2k",
+      "role": "grass clump, verges and pasture near the line"
+    },
+    "grass_medium_02": {
+      "res": "2k",
+      "role": "dry grass clump, embankment"
+    },
+    "nettle_plant": {
+      "res": "1k",
+      "role": "weeds along the ditch"
+    },
+    "shrub_04": {
+      "res": "2k",
+      "role": "small shrubs in hedgerows"
+    },
+    "dead_tree_trunk_02": {
+      "res": "1k",
+      "role": "fallen trunk / stump detail"
+    },
+    "fir_tree_01": {
+      "res": "1k",
+      "role": "fir / spruce windbreaks at farms, conifer groups"
+    }
   },
   "textures": {
-    "leafy_grass":                { "res": "2k", "role": "pasture" },
-    "sparse_grass":               { "res": "2k", "role": "verge, embankment" },
-    "farm_soil":                  { "res": "2k", "role": "ploughed field" },
-    "dry_ground_01":              { "res": "2k", "role": "stubble / dry field base" },
-    "grass_path_2":               { "res": "2k", "role": "worn grass, field edges" },
-    "gravel_road":                { "res": "2k", "role": "country roads, farm yards" },
-    "rocky_gravel":               { "res": "2k", "role": "track ballast" },
-    "rough_wood":                 { "res": "2k", "role": "sleepers, poles, fence posts" },
-    "distressed_painted_planks":  { "res": "2k", "role": "barn / house siding (tinted)" },
-    "roof_slates_02":             { "res": "2k", "role": "house and church roofs" },
-    "rusty_corrugated_iron":      { "res": "2k", "role": "barn and shed roofs" },
-    "large_red_bricks":           { "res": "2k", "role": "station, chimneys, bridge piers" },
-    "rusty_painted_metal":        { "res": "2k", "role": "bridge girders, signals, water tower" },
-    "concrete_floor_worn_001":    { "res": "2k", "role": "station platform" }
+    "leafy_grass": {
+      "res": "2k",
+      "role": "pasture"
+    },
+    "sparse_grass": {
+      "res": "2k",
+      "role": "verge, embankment"
+    },
+    "farm_soil": {
+      "res": "2k",
+      "role": "ploughed field"
+    },
+    "dry_ground_01": {
+      "res": "2k",
+      "role": "stubble / dry field base"
+    },
+    "grass_path_2": {
+      "res": "2k",
+      "role": "worn grass, field edges"
+    },
+    "gravel_road": {
+      "res": "2k",
+      "role": "country roads, farm yards"
+    },
+    "rocky_gravel": {
+      "res": "2k",
+      "role": "track ballast"
+    },
+    "rough_wood": {
+      "res": "2k",
+      "role": "sleepers, poles, fence posts"
+    },
+    "distressed_painted_planks": {
+      "res": "2k",
+      "role": "barn / house siding (tinted)"
+    },
+    "roof_slates_02": {
+      "res": "2k",
+      "role": "house and church roofs"
+    },
+    "rusty_corrugated_iron": {
+      "res": "2k",
+      "role": "barn and shed roofs"
+    },
+    "large_red_bricks": {
+      "res": "2k",
+      "role": "station, chimneys, bridge piers"
+    },
+    "rusty_painted_metal": {
+      "res": "2k",
+      "role": "bridge girders, signals, water tower"
+    },
+    "concrete_floor_worn_001": {
+      "res": "2k",
+      "role": "station platform"
+    }
   }
 }

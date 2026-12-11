@@ -346,9 +346,12 @@ class Plan:
             self.proto("shed", ex, ey, yaw=yaw)
         # yard, windbreak, house trees
         self.keepout.append((x - 60, x + 40, y - 40, y + 40))
-        for k in range(10 if big else 6):
-            tx, ty = rot(-60.0 + r.uniform(-6, 6), -40.0 + 9.0 * k)
-            self.add("tree_small_02", tx, ty, s=float(r.uniform(2.4, 3.4)), tilt=1.5)
+        for k in range(12 if big else 8):                     # windbreak of firs behind the yard, a few broadleaves in it
+            tx, ty = rot(-62.0 + r.uniform(-2.5, 2.5), (-45.0 + 7.5 * k) * side)
+            if r.uniform() < 0.8:
+                self.add("fir", tx, ty, s=float(r.uniform(0.75, 1.15)), tilt=1.0)
+            else:
+                self.add("tree_small_02", tx, ty, s=float(r.uniform(2.6, 3.4)), tilt=1.5)
         for k in range(3):
             tx, ty = rot(-38.0 + r.uniform(-12, 12), 18.0 * side + r.uniform(-4, 4))
             self.add("island_tree_01", tx, ty, s=float(r.uniform(2.6, 3.4)), tilt=1.5)
@@ -358,6 +361,17 @@ class Plan:
             self.roads.append({"pts": [[x - 10.0, y - 20.0 * side], [x - 10.0, (FENCE_Y[0] + 6) if side > 0 else (FENCE_Y[1] - 6)], [x + 300.0, (FENCE_Y[0] + 8) if side > 0 else (FENCE_Y[1] - 8)]], "w": 3.5, "kind": "lane"})
 
     # -- vegetation
+    def clump(self, x, y, dist, n=None, big=False):
+        """2-5 trees close together so the crowns merge into one rounded mass (single spreading crowns read as savanna);
+        now and then a fir among them; fewer gnarled island trees near the line"""
+        r = self.rng
+        n = int(r.integers(2, 6)) if n is None else n
+        for k in range(n):
+            u = r.uniform()
+            kind = "fir" if u < 0.12 else ("island_tree_01" if u < (0.22 if dist < 150 else 0.45) else "tree_small_02")
+            s = float(r.uniform(0.7, 1.1)) if kind == "fir" else float(r.uniform(2.3, 3.4) if big else r.uniform(1.9, 3.1))
+            self.add(kind, x + r.normal(0, 2.6), y + r.normal(0, 2.6), s=s, tilt=2.0)
+
     def vegetation(self):
         r = self.rng
         trees = ("tree_small_02", "island_tree_01")
@@ -374,7 +388,7 @@ class Plan:
                 while yy < f["y1"]:
                     if not self.blocked(f["x0"], yy) and abs(yy) > 22:
                         if r.uniform() < 0.55:
-                            self.add(trees[int(r.uniform() < 0.4)], f["x0"] + r.normal(0, 1.0), yy, s=float(r.uniform(1.8, 3.3)), tilt=2.0)
+                            self.clump(f["x0"], yy, abs(yy))
                         if abs(yy) < 300 and abs(f["x0"]) < X_DET:
                             self.add("shrub_04", f["x0"] + r.normal(0, 1.2), yy + r.uniform(0, 4), s=float(r.uniform(3.0, 6.0)))
                     yy += float(r.uniform(5, 13)) * (1 + abs(yy) / 1200.0)
@@ -383,14 +397,15 @@ class Plan:
                 for k in range(int(r.integers(1, 3))):
                     tx, ty = r.uniform(f["x0"] + 10, f["x1"] - 10), r.uniform(f["y0"] + 10, f["y1"] - 10)
                     if not self.blocked(tx, ty) and abs(ty) > 25:
-                        self.add(trees[int(r.uniform() < 0.5)], tx, ty, s=float(r.uniform(2.6, 3.6)), tilt=1.5)
+                        self.clump(tx, ty, abs(ty), n=int(r.integers(1, 4)), big=True)
             # woods: dense fill
             if f["type"] == T_WOOD:
                 n = int((f["x1"] - f["x0"]) * (f["y1"] - f["y0"]) / 70.0)
                 for k in range(min(n, 900)):
                     tx, ty = r.uniform(f["x0"], f["x1"]), r.uniform(f["y0"], f["y1"])
                     if not self.blocked(tx, ty) and abs(ty) > 25:
-                        self.add(trees[int(r.uniform() < 0.5)], tx, ty, s=float(r.uniform(2.2, 3.6)), tilt=2.5)
+                        u = r.uniform()
+                        self.add("fir" if u < 0.3 else trees[int(u < 0.55)], tx, ty, s=float(r.uniform(0.8, 1.2)) if u < 0.3 else float(r.uniform(2.2, 3.6)), tilt=2.5)
             # shocks of wheat on stubble fields (rows)
             if f["type"] == T_STUBBLE and min(abs(f["y0"]), abs(f["y1"])) < 450 and abs(f["x0"]) < X_DET + 200:
                 xx = f["x0"] + 8
@@ -421,11 +436,18 @@ class Plan:
                 else:
                     k = "shrub_04"
                 self.add(k, float(xx), float(yy), s=float(r.uniform(1.4, 2.6)), tilt=6.0)
-            # an occasional trackside tree / bush cluster beyond the fence
-            for k in range(60):
-                xx = float(r.uniform(-X_DET, X_DET)); yy = float(side * r.uniform(abs(FENCE_Y[0 if side > 0 else 1]) + 3, 40))
-                if not self.blocked(xx, yy, 5):
-                    self.add(trees[int(r.uniform() < 0.5)], xx, yy, s=float(r.uniform(1.8, 3.0)), tilt=2.0)
+            # trackside trees and bush clumps along the right-of-way fence (the band the coach windows see best)
+            fy = FENCE_Y[0 if side > 0 else 1]
+            for k in range(170):
+                xx = float(r.uniform(-X_DET, X_DET)); yy = float(fy + side * r.uniform(0.5, 6.0))
+                if self.blocked(xx, yy, 3) or abs(xx - LANDMARKS["river"]["x"]) < RIVER_HALF_SPAN + 8:
+                    continue
+                if r.uniform() < 0.35:
+                    self.add("tree_small_02", xx, yy, s=float(r.uniform(2.0, 3.2)), tilt=2.0)
+                else:                                          # a bush: the same tree, small and low, with shrubs around it
+                    self.add("tree_small_02", xx, yy, s=float(r.uniform(0.7, 1.2)), tilt=6.0)
+                    for j in range(int(r.integers(2, 6))):
+                        self.add("shrub_04", xx + r.normal(0, 1.5), yy + r.normal(0, 1.0), s=float(r.uniform(3.0, 6.0)))
         # standing wheat near the line: dense clumps (gold-tinted dry grass) where the field is close enough to read as plants
         for f in self.fields:
             if f["type"] != T_WHEAT or min(abs(f["y0"]), abs(f["y1"])) > 45 or abs(f["x0"]) > X_DET + 150:

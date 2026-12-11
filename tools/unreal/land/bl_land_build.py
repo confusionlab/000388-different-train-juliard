@@ -82,6 +82,7 @@ class MB:
                 else:
                     u, v = -p[1] * np.sign(n[0] or 1), p[2]
                 loops_uv[li] = (u / uv_scale, v / uv_scale)
+        loops_uv -= np.floor(loops_uv.min(0))                    # small UV values (precision of the stored UVs, tangents)
         uvl.data.foreach_set("uv", loops_uv.ravel())
         ob = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(ob)
@@ -711,9 +712,10 @@ def build_structs():
             out.append(mb.obj("river", uv_scale=1.0))
         elif s["kind"] == "crossing":
             pass
-    # roads: strips on the terrain, 6 cm above
+    # roads: strips on the terrain, 6 cm above. Off by default: the strips rendered with broken shading (white, NaN normals)
+    # and the roads are already in the field map (type yard), which the terrain material draws.
     k = 0
-    for rd in plan["roads"]:
+    for rd in (plan["roads"] if os.environ.get("LAND_ROAD_MESHES") == "1" else []):
         pts = np.array(rd["pts"], float)
         P = [pts[0]]
         for a, b in zip(pts[:-1], pts[1:]):

@@ -86,6 +86,13 @@ def import_mesh(fbx, dest, nanite=True, foliage=False):
     if not meshes:
         raise RuntimeError("no mesh from " + fbx)
     m = meshes[0]
+    try:                                                      # long roads / girders: box UVs in metres need full precision
+        sms = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        bs = sms.get_lod_build_settings(m, 0)
+        bs.set_editor_property("use_full_precision_u_vs", True)
+        sms.set_lod_build_settings(m, 0, bs)
+    except Exception as e:
+        log("full precision UVs skipped:", e)
     if nanite:
         ns = m.get_editor_property("nanite_settings")
         ns.set_editor_property("enabled", True)

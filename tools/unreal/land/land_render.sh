@@ -11,6 +11,8 @@ case $PROJ in lab) UP="C:/Users/Kiha Ahn/Unreal/DT_LandLab/DT_LandLab.uproject";
 SET="LAND_JOBS=$JOBS;LAND_QUALITY=$Q;LAND_RES=$RES;LAND_OUT=$OUT;LAND_SPP=${LAND_SPP:-64};LAND_WARMUP=${LAND_WARMUP:-32}"
 [ -n "$LAND_TEMPORAL" ] && SET="$SET;LAND_TEMPORAL=$LAND_TEMPORAL"
 [ -n "$LAND_TAG" ] && SET="$SET;LAND_TAG=$LAND_TAG"
+[ -n "$LAND_BUFFERS" ] && SET="$SET;LAND_BUFFERS=$LAND_BUFFERS"
+[ -n "$LAND_CVARS" ] && SET="$SET;LAND_CVARS=$LAND_CVARS"
 powershell -ExecutionPolicy Bypass -File "$H/land.ps1" land_queue.py -Project "$UP" -Cmd -Timeout 600 -Set "$SET" > /dev/null
 tail -2 T:/unreal/musician/landscape/logs/land.log | grep -q "QUEUE OK" || { echo "queue failed"; tail -20 T:/unreal/musician/landscape/logs/land.log; exit 1; }
 SH=""; [ "${LAND_SHADERS:-0}" = "1" ] && SH="-Shaders"

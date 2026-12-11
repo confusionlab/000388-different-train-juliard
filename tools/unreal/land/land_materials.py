@@ -76,6 +76,15 @@ class Graph:
         if not MEL.connect_material_property(e, o, prop):
             log(f"!! {self.name}: could not connect output {prop}")
 
+    def albedo(self, base):
+        """base colour x MPC_Land.Albedo: the land's overall reflectance per look (the sunlit land against the interior's exposure)"""
+        return self.mul(base, self.node(E.MaterialExpressionCollectionParameter, collection=mpc(), parameter_name="Albedo"))
+
+    def glow(self, base):
+        """emissive = base colour x MPC_Land.Glow (0 in Warm: purely sun / sky lit; Noir keeps its bright, blown-out land)"""
+        k = self.node(E.MaterialExpressionCollectionParameter, collection=mpc(), parameter_name="Glow")
+        self.out(self.mul(base, k), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
     def done(self, ism=True):
         for u in ([unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES] if ism else []) + [unreal.MaterialUsage.MATUSAGE_NANITE]:
             try:
@@ -104,6 +113,28 @@ def instance(name, parent, scalars=None, vectors=None, textures=None):
     return mi
 
 
+MPC = ROOT + "/Mat/MPC_Land"
+
+
+def mpc():
+    """/Game/Land/Mat/MPC_Land: scalar Glow (keyed per look by the sequences, land_install.stage_sequences)"""
+    if exists(MPC):
+        c = load(MPC)
+        if len(c.get_editor_property("scalar_parameters")) >= 2:
+            return c
+        EAL.delete_asset(MPC)
+    c = TOOLS.create_asset("MPC_Land", ROOT + "/Mat", unreal.MaterialParameterCollection, unreal.MaterialParameterCollectionFactoryNew())
+    ps = []
+    for n, d in (("Glow", 0.0), ("Albedo", 1.0)):
+        p = unreal.CollectionScalarParameter()
+        p.set_editor_property("parameter_name", n)
+        p.set_editor_property("default_value", d)
+        ps.append(p)
+    c.set_editor_property("scalar_parameters", ps)
+    save(c)
+    return c
+
+
 WHITE = "/Engine/EngineResources/WhiteSquareTexture"
 WHITE_LIN = ROOT + "/Tex/land_white_linear"
 FLAT = "/Engine/EngineMaterials/DefaultNormal"
@@ -115,13 +146,15 @@ def m_pbr():
     uv = g.div(g.node(E.MaterialExpressionTextureCoordinate), g.scalar("Tile", 1.0))
     d = g.texp("BaseTex", load(WHITE), ST.SAMPLERTYPE_COLOR, uv)
     n = g.texp("NormalTex", load(FLAT), ST.SAMPLERTYPE_NORMAL, uv)
-    a = g.texp("ARMTex", load(WHITE_LIN), ST.SAMPLERTYPE_LINEAR_COLOR, uv)
+    a = g.texp("ARMTex", load(WHITE_LIN), ST.SAMPLERTYPE_MASKS, uv)
     use = g.scalar("UseTex", 1.0)
     lum = g.op(E.MaterialExpressionDesaturation, ("", "Fraction"), g.mask(d, "rgb"), g.scalar("Desat", 0.0))
     tint = g.vector("Tint", (1, 1, 1))
-    base = g.lerp(tint, g.mul(g.mul(lum, tint), g.scalar("Bright", 1.0)), use)
+    base = g.albedo(g.lerp(tint, g.mul(g.mul(lum, tint), g.scalar("Bright", 1.0)), use))
     g.out(base, unreal.MaterialProperty.MP_BASE_COLOR)
-    g.out(g.lerp(g.scalar("Rough", 0.6), g.mul(g.mask(a, "g"), g.scalar("RoughMul", 1.0)), use), unreal.MaterialProperty.MP_ROUGHNESS)
+    g.glow(base)
+    g.out(g.op(E.MaterialExpressionMax, ("A", "B"), g.lerp(g.scalar("Rough", 0.6), g.mul(g.mask(a, "g"), g.scalar("RoughMul", 1.0)), use),
+               g.scalar("RoughMin", 0.0)), unreal.MaterialProperty.MP_ROUGHNESS)
     g.out(g.lerp(g.scalar("Metal", 0.0), g.mask(a, "b"), g.mul(use, g.scalar("TexMetal", 0.0))), unreal.MaterialProperty.MP_METALLIC)
     g.out(g.lerp((0.0, 0.0, 1.0), g.mask(n, "rgb"), g.mul(use, g.scalar("NormalAmt", 1.0))), unreal.MaterialProperty.MP_NORMAL)
     g.out(g.lerp(1.0, g.mask(a, "r"), use), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
@@ -135,11 +168,12 @@ def m_foliage():
     uv = g.node(E.MaterialExpressionTextureCoordinate)
     d = g.texp("BaseTex", load(WHITE), ST.SAMPLERTYPE_COLOR, uv)
     n = g.texp("NormalTex", load(FLAT), ST.SAMPLERTYPE_NORMAL, uv)
-    a = g.texp("ARMTex", load(WHITE_LIN), ST.SAMPLERTYPE_LINEAR_COLOR, uv)
-    m = g.texp("AlphaTex", load(WHITE_LIN), ST.SAMPLERTYPE_LINEAR_COLOR, uv)
+    a = g.texp("ARMTex", load(WHITE_LIN), ST.SAMPLERTYPE_MASKS, uv)
+    m = g.texp("AlphaTex", load(WHITE_LIN), ST.SAMPLERTYPE_MASKS, uv)
     lum = g.op(E.MaterialExpressionDesaturation, ("", "Fraction"), g.mask(d, "rgb"), g.scalar("Desat", 0.0))
-    base = g.mul(g.mul(lum, g.vector("Tint", (1, 1, 1))), g.scalar("Bright", 1.0))
+    base = g.albedo(g.mul(g.mul(lum, g.vector("Tint", (1, 1, 1))), g.scalar("Bright", 1.0)))
     g.out(base, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.glow(base)
     g.out(g.mul(g.mask(a, "g"), g.scalar("RoughMul", 1.0)), unreal.MaterialProperty.MP_ROUGHNESS)
     g.out(g.mask(n, "rgb"), unreal.MaterialProperty.MP_NORMAL)
     g.out(g.mask(a, "r"), unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
@@ -160,7 +194,9 @@ def m_water():
     n1 = g.node(E.MaterialExpressionTextureSample, texture=nt, sampler_type=ST.SAMPLERTYPE_NORMAL); g.link(uv1, n1, "UVs")
     n2 = g.node(E.MaterialExpressionTextureSample, texture=nt, sampler_type=ST.SAMPLERTYPE_NORMAL); g.link(uv2, n2, "UVs")
     nn = g.lerp((0.0, 0.0, 1.0), g.add(g.mask(n1, "rgb"), g.mask(n2, "rgb")), 0.08)
-    g.out(g.vector("Tint", (0.025, 0.035, 0.035)), unreal.MaterialProperty.MP_BASE_COLOR)
+    wt = g.vector("Tint", (0.025, 0.035, 0.035))
+    g.out(wt, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.glow(g.mul(wt, 4.0))
     g.out(0.05, unreal.MaterialProperty.MP_ROUGHNESS)
     g.out(0.5, unreal.MaterialProperty.MP_SPECULAR)
     g.out(nn, unreal.MaterialProperty.MP_NORMAL)
@@ -201,10 +237,10 @@ float lumG = dot(gD, float3(0.3, 0.59, 0.11)); float lumD = dot(dD, float3(0.3, 
 // ---- rows / furrows along the field direction, faded with distance
 float2 ax = float2(cos(dir), sin(dir)); float2 pr = float2(-ax.y, ax.x);
 float across = dot(m, pr);
-float fade = saturate(1.0 - Depth / 9000.0);
+float fade = saturate(1.0 - Depth / 25000.0);
 float3 col; float rough; float2 nxy;
-if (type < 0.5)      { col = sD * float3(1.0, 1.0, 0.86); rough = sA.g; nxy = sN; }
-else if (type < 1.5) { col = gD * lerp(float3(0.82, 1.0, 0.72), float3(1.08, 1.02, 0.78), var); rough = gA.g; nxy = gN; }
+if (type < 0.5)      { col = lerp(gD * float3(0.62, 0.92, 0.50), sD * 1.6, 0.35); rough = sA.g; nxy = sN; }
+else if (type < 1.5) { col = gD * lerp(float3(0.50, 0.85, 0.42), float3(0.72, 0.95, 0.50), var); rough = gA.g; nxy = gN; }
 else if (type < 2.5) { float row = sin(across * 6.2832 / 0.18);
                        col = lumG * float3(1.62, 1.28, 0.62) * (0.85 + 0.3 * var) * (1.0 + 0.10 * row * fade) + 0.04 * L.vn(m * 3.0);
                        rough = 0.85; nxy = gN * 0.7 + pr * cos(across * 6.2832 / 0.18) * 0.25 * fade; }
@@ -213,16 +249,16 @@ else if (type < 3.5) { float row = sin(across * 6.2832 / 0.2);
                        rough = dA.g; nxy = dN + pr * cos(across * 6.2832 / 0.2) * 0.2 * fade; }
 else if (type < 4.5) { float row = sin(across * 6.2832 / 0.42);
                        col = pD * (0.82 + 0.25 * var) * (1.0 + 0.14 * row * fade); rough = pA.g; nxy = pN + pr * cos(across * 6.2832 / 0.42) * 0.55 * fade; }
-else if (type < 5.5) { col = lerp(gD, lumG * float3(1.32, 1.28, 0.70), 0.45 + 0.3 * var); rough = gA.g; nxy = gN; }
-else if (type < 6.5) { col = rD * float3(1.0, 0.96, 0.9); rough = rA.g; nxy = rN; }
+else if (type < 5.5) { float row = sin(across * 6.2832 / 0.75); col = gD * float3(0.62, 1.0, 0.45) * (0.9 + 0.2 * var) * (1.0 + 0.18 * row * fade); rough = gA.g; nxy = gN + pr * cos(across * 6.2832 / 0.75) * 0.3 * fade; }
+else if (type < 6.5) { col = rD * float3(1.0, 0.96, 0.9); rough = 0.88; nxy = rN; }
 else                 { col = pD * 0.45 + gD * 0.25; rough = 0.9; nxy = pN * 0.5; }
 // field margins: worn grass along the boundaries
 float marg = (type > 0.5 && type < 5.5) ? saturate((1.4 - edge) / 1.4) : 0.0;
 col = lerp(col, wD, marg); rough = lerp(rough, wA.g, marg); nxy = lerp(nxy, wN, marg);
 // railway: verge grass, trodden cess, damp ditch, ballast (vertex colour of the near terrain)
-col = lerp(col, sD * float3(0.92, 1.0, 0.78), VC.a * 0.75); nxy = lerp(nxy, sN, VC.a * 0.75);
-col = lerp(col, lerp(rD, wD, 0.4) * 0.92, VC.g); rough = lerp(rough, 0.9, VC.g); nxy = lerp(nxy, rN, VC.g);
-col = lerp(col, col * float3(0.55, 0.62, 0.48), VC.b * 0.7); rough = lerp(rough, 0.55, VC.b * 0.6);
+col = lerp(col, lerp(gD * float3(0.66, 0.9, 0.52), sD * 1.5, 0.4 + 0.3 * L.vn(m * 0.7)), VC.a * 0.8); nxy = lerp(nxy, sN, VC.a * 0.8);
+col = lerp(col, lerp(rD, wD, 0.4) * 0.92, VC.g); rough = lerp(rough, 0.9, VC.g); nxy = lerp(nxy, rN, VC.g);   // (gravel_road's ARM roughness is 0: not used)
+col = lerp(col, col * float3(0.62, 0.72, 0.52), VC.b * 0.6); rough = lerp(rough, 0.75, VC.b * 0.5);
 col = lerp(col, bD * float3(0.86, 0.82, 0.76), VC.r); rough = lerp(rough, bA.g, VC.r); nxy = lerp(nxy, bN * 1.3, VC.r);
 // macro variation (breaks the tiling at a distance)
 float mv = L.fbm(m / 70.0);
@@ -250,7 +286,7 @@ def m_terrain(fieldmap):
     fmn = g.node(E.MaterialExpressionTextureObjectParameter, parameter_name="FieldMap", texture=fieldmap, sampler_type=ST.SAMPLERTYPE_LINEAR_COLOR)
     inp("FM", fmn)
     for k, tid in TERRAIN_SETS.items():
-        for suf, mp, st in (("D", "diff", ST.SAMPLERTYPE_COLOR), ("A", "arm", ST.SAMPLERTYPE_LINEAR_COLOR), ("N", "nor_gl", ST.SAMPLERTYPE_NORMAL)):
+        for suf, mp, st in (("D", "diff", ST.SAMPLERTYPE_COLOR), ("A", "arm", ST.SAMPLERTYPE_MASKS), ("N", "nor_gl", ST.SAMPLERTYPE_NORMAL)):
             t = load(f"{TEX}/{tid}_{mp}")
             tn = g.node(E.MaterialExpressionTextureObjectParameter, parameter_name=f"{k}{suf}", texture=t, sampler_type=st)
             inp(f"{k}{suf}", tn)
@@ -268,7 +304,9 @@ def m_terrain(fieldmap):
     c.set_editor_property("inputs", [ci for ci, _ in ins])
     for ci, src in ins:
         g.link(src, c, ci.get_editor_property("input_name"))
-    g.out((c, ""), unreal.MaterialProperty.MP_BASE_COLOR)
+    tb = g.albedo((c, ""))
+    g.out(tb, unreal.MaterialProperty.MP_BASE_COLOR)
+    g.glow(tb)
     g.out((c, "Rough"), unreal.MaterialProperty.MP_ROUGHNESS)
     g.out((c, "Nrm"), unreal.MaterialProperty.MP_NORMAL)
     g.out(0.35, unreal.MaterialProperty.MP_SPECULAR)
@@ -301,7 +339,7 @@ SLOTS = {
     "L_Wood_Dark":    ("rough_wood", dict(Tile=1.5, Desat=0.5, Bright=0.55), (0.6, 0.5, 0.42)),
     "L_Sleeper":      ("rough_wood", dict(Tile=1.2, Desat=0.6, Bright=0.5), (0.55, 0.47, 0.40)),
     "L_Platform":     ("rough_wood", dict(Tile=2.0, Desat=0.5, Bright=0.8), (0.75, 0.70, 0.62)),
-    "L_Road":         ("gravel_road", dict(Tile=3.0), (1.0, 0.97, 0.92)),
+    "L_Road":         ("gravel_road", dict(Tile=3.0, RoughMin=0.85), (1.0, 0.97, 0.92)),     # its ARM map has roughness 0
     "L_Straw":        ("rough_wood", dict(Tile=0.35, Desat=1.0, Bright=1.9), (0.85, 0.68, 0.36)),
     "L_Trim":         (None, dict(Rough=0.55), (0.80, 0.79, 0.75)),
     "L_Sign":         (None, dict(Rough=0.6), (0.82, 0.81, 0.78)),
@@ -345,9 +383,13 @@ def veg_materials(foliage, pbr, veg_manifest, dl):
             n = img(m.get("normalTexture", {}).get("index"))
             # cut-out mask: <asset>_leaves_alpha / <asset>_Alpha
             alpha = None
-            for cand in glob.glob(f"{dl}/{aid}/textures/*lpha*"):
-                b = os.path.splitext(os.path.basename(cand))[0]
-                if ("leaves" in mn and "leaves" in b.lower()) or ("leaves" not in b.lower() and m.get("alphaMode") == "BLEND" and "leaves" not in mn):
+            token = mn.replace(aid, "").strip("_").lower()          # "leaves", "twig", "" (single-material grass), ...
+            cands = [os.path.splitext(os.path.basename(c))[0] for c in glob.glob(f"{dl}/{aid}/textures/*lpha*")]
+            for b in cands:
+                rest = b.lower().replace(aid.lower(), "").strip("_")   # e.g. "leaves_alpha_1k", "alpha_2k", "twig_alpha_1k"
+                if token and rest.startswith(token + "_alpha"):
+                    alpha = b
+                elif not token and m.get("alphaMode") in ("BLEND", "MASK") and rest.startswith("alpha"):
                     alpha = b
             tx = dict(BaseTex=load(f"{TEX}/Veg/{d}"), NormalTex=load(f"{TEX}/Veg/{n}"), ARMTex=load(f"{TEX}/Veg/{r}"))
             if alpha:
