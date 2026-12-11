@@ -14,10 +14,10 @@ held() { grep -E "\[[a-z0-9-]+\] (CLAIM|DONE) MH project" $P | sed -E 's/.*\[([a
 busy() { powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter \"Name like 'UnrealEditor%'\" | Where-Object { \$_.CommandLine -like '*DifferentTrains_MH.uproject*' }).Count"; }
 until [ -z "$(held)" ] && busy | grep -q "^0"; do sleep 30; done; sleep 60
 until [ -z "$(held)" ] && busy | grep -q "^0"; do sleep 30; done
-echo "- $(date '+%Y-%m-%d %H:%M') [landscape] CLAIM MH project ~120 min: land_milestone.sh $TAG = land MILESTONE renders of DT_Main (read-only): Lumen review 1280x720 $CLIPS with the recording + path-traced stills ($STILLS). Please hold MH runs until my DONE line." >> $P
+echo "- $(date '+%Y-%m-%d %H:%M') [landscape] CLAIM MH project ~150 min: land_milestone.sh $TAG = land MILESTONE renders of DT_Main (read-only): Lumen review 1280x720 $CLIPS with the recording + path-traced stills ($STILLS). Please hold MH runs until my DONE line." >> $P
 trap 'echo "- $(date "+%Y-%m-%d %H:%M") [landscape] DONE MH project (land_milestone.sh $TAG; ended early)" >> $P' ERR
 t0=$(date +%s)
-AUDIO=1 LAND_WARMUP=32 bash "$H/land_render.sh" "$CLIPS" review 1280x720 mh "$FR/clips" | tail -4
+AUDIO=1 LAND_WARMUP=32 LAND_TIMEOUT=${LAND_TIMEOUT:-20000} bash "$H/land_render.sh" "$CLIPS" review 1280x720 mh "$FR/clips" | tail -4
 echo "clips $(( $(date +%s) - t0 )) s"; t1=$(date +%s)
 LAND_SPP=${LAND_SPP:-64} LAND_WARMUP=16 bash "$H/land_render.sh" "$STILLS" pathtraced 1280x720 mh "$FR/stills" | tail -2
 echo "stills $(( $(date +%s) - t1 )) s"

@@ -698,6 +698,32 @@ the same with the land, with the cards, with ray-traced instanced meshes off, ra
 A full 56.7 s clip at 1280 x 720 review is therefore about 1.7 h per camera now. Install into the MH project: 313 s (imports, Nanite
 builds, materials, level, 32 sequences), the first shader fill about 3 min.
 
+**Milestone renders (round 1)** `T:\unreal\musician\landscape\renders\land_m1\` (`land_milestone.sh land_m1`, MH project, 11 Dec):
+`Warm_Default_0-1699.mp4` (the whole 56.7 s, Lumen review 1280 x 720, with the recording; 1700 frames in 7200 s = 4.2 s a frame),
+`Warm_Default_before_after_L-cards_R-land.mp4` (left the picture-card version `integration\renders\carriage_r4\Warm_Default_0-1699.mp4`,
+right the 3D land; note the interior also changed between the two), `before_after_sheet.jpg` (frames 255 / 720 / 1020 / 1340 / 1600),
+`Warm_Window_0-143.mp4` (only 4.8 s: the clip batch hit the render wrapper's 2 h watchdog, now `LAND_TIMEOUT`), path-traced stills
+64 spp 1280 x 720 of Warm Default / Window and Noir Default at frames 720 (station) and 1340 (bridge) (`SEQ_*.png`, `pt_sheet.jpg`; six
+stills in 133 s). Quick landmark clips from the lab: `renders\r1_k\` (crossing, station, village, bridge; Default and Window).
+
+**Open problems (round 1)**
+* Warm Default: through the windows the land reads paler and flatter than the old cards did (and the cards' painted haze had more
+  contrast). The land's own detail is there (path-traced stills, lab views), but the window glass, the coach haze and the exposure wash
+  it out at the window distance; `land_albedo` 0.3 -> 0.15 helped little. Next: a per-look exterior contrast / haze control on the land
+  (fog-independent), and checking the glass dust and volumetric haze with [look].
+* Noir: `land_glow` 0.8 keeps Lumen windows bright, but in the path tracer the land is darker grey (the Noir PT trims halve sun / sky);
+  give `Noir.pathtraced.exterior` its own `land_glow` (about 2).
+* Trees: the CC0 scans available are spreading or gnarled crowns (`tree_small_02`, `island_tree_01`) that can read as savanna; clumping
+  and fir windbreaks help, but a dense round-crowned temperate broadleaf (oak / elm / cottonwood) is missing. Wheat is dry grass tinted
+  gold, not ears. No animals, carts or people outside.
+* Road strips: separate road meshes rendered white (degenerate shading) and are switched off (`LAND_ROAD_MESHES=1` brings them back);
+  roads are only the field map's 1 m texels (soft edges up close). The crossing has planks but no road surface over the ballast shoulders.
+* The coach's wheels do not turn (the underframe is static, in the world, not on `CoachRig`; the coach's 1-2 cm rocking against it is
+  not visible from the Window camera at this distance).
+* The terrain material uses 22 texture samplers: it compiles for SM6 only (the project's renderer); the SM5 compile fails (sampler limit).
+* The main project (`DifferentTrains`) still has the cards; porting = copy `/Game/Land` + run `land.ps1 land_install.py -Project <DifferentTrains.uproject>` stages
+  level, sequences (not done; claim first).
+
 ## Photoreal look (MH project DT_Main; [look] round 1, 10 Dec)
 
 Interior, people, instruments, lights and post of the carriage in `DifferentTrains_MH` (the land outside is the [landscape] agent's,

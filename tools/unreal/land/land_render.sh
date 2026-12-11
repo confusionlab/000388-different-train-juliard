@@ -17,7 +17,7 @@ powershell -ExecutionPolicy Bypass -File "$H/land.ps1" land_queue.py -Project "$
 tail -2 T:/unreal/musician/landscape/logs/land.log | grep -q "QUEUE OK" || { echo "queue failed"; tail -20 T:/unreal/musician/landscape/logs/land.log; exit 1; }
 SH=""; [ "${LAND_SHADERS:-0}" = "1" ] && SH="-Shaders"
 t0=$(date +%s)
-powershell -ExecutionPolicy Bypass -File "$M/mh_render.ps1" -Project "$UP" -Map /Engine/Maps/Entry -Res $RES $SH -Queue T:/unreal/musician/landscape/render_queue.txt -Stamp land_$(date +%m%d_%H%M%S) -Timeout 7200
+powershell -ExecutionPolicy Bypass -File "$M/mh_render.ps1" -Project "$UP" -Map /Engine/Maps/Entry -Res $RES $SH -Queue T:/unreal/musician/landscape/render_queue.txt -Stamp land_$(date +%m%d_%H%M%S) -Timeout ${LAND_TIMEOUT:-7200}
 echo "render wall time $(( $(date +%s) - t0 )) s"
 PY=T:/dt-work/venv/Scripts/python.exe
 for d in "$OUT"/*/; do
