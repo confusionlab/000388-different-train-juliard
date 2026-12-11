@@ -13,6 +13,7 @@ VARIANTS=${VARIANTS:-"main:${OPS:--}"}
 busy() { powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter \"Name like 'UnrealEditor%'\" | Where-Object { \$_.CommandLine -like '*DifferentTrains_MH.uproject*' }).Count"; }
 held() { grep -E "\[[a-z0-9-]+\] (CLAIM|DONE) MH project" $P | sed -E 's/.*\[([a-z0-9-]+)\] (CLAIM|DONE) MH project.*/\1 \2/' | awk '{s[$1]=$2} END {for (k in s) if (s[k]=="CLAIM" && k!="look") print k}'; }
 if [ "${CLAIM:-1}" = 1 ]; then
+  sleep ${GAP:-60}                       # leave the slot to other agents between my claims (their pollers need a window)
   until [ -z "$(held)" ] && busy | grep -q "^0"; do sleep 20; done
   echo "- $(date '+%Y-%m-%d %H:%M') [look] CLAIM MH project ~${MINUTES:-10} min: look_render.sh $TAG ($Q $RES, $JOBS; read-only renders of DT_Main, runtime overrides only, gpu.lock)" >> $P
 fi
@@ -28,7 +29,7 @@ for v in $VARIANTS; do
   powershell -ExecutionPolicy Bypass -File mh_render.ps1 -Map /Engine/Maps/Entry -Res $RES $SH -Queue "$FR/q_$name.txt" -Stamp look_${TAG}_$name -Timeout ${TIMEOUT:-3600} | tail -1
   echo "variant $name render $(( $(date +%s) - t0 )) s"; SH=""
   grep -h "\[LK\]" T:/unreal/metahuman/logs/render_look_${TAG}_$name.log | cut -c1-400 | tail -4
-  mkdir -p "$OUT/$name"; (cd "$FR/$name" && find . -name "*.png" | while read f; do cp "$f" "$OUT/$name/$(echo ${f#./} | tr '/' '_')"; done)
+  mkdir -p "$OUT/$name"; (cd "$FR/$name" && find . -name "*.png" -not -path "*frames_*" | while read f; do cp "$f" "$OUT/$name/$(echo ${f#./} | tr '/' '_')"; done)
 done
 unset MH_RT MH_RT_HOOK LK_OPS
 [ "${CLAIM:-1}" = 1 ] && echo "- $(date '+%Y-%m-%d %H:%M') [look] DONE MH project (look_render.sh $TAG)" >> $P

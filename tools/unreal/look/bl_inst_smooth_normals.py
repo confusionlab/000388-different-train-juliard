@@ -13,10 +13,38 @@ A = sys.argv[sys.argv.index("--") + 1:]
 KIND = A[0]; KC = KIND.capitalize()
 def opt(k, d): return type(d)(A[A.index(k) + 1]) if k in A else d
 SIZE = {"cello": 2.1, "violin": 1.0, "viola": 1.14}[KIND]
-RAD = opt("--radius", 0.006) * SIZE; ANG = opt("--angle", 38.0)
+RAD = opt("--radius", 0.006) * SIZE; ANG = opt("--angle", 38.0); RIBK = opt("--rib", 2.5)   # ribs / sides (|n.z| < 0.5): wider radius (their waviness is long)
 OUT = "T:/unreal/musician/look/instrument"; os.makedirs(OUT, exist_ok=True)
 ob = bpy.data.objects[f"SM_{KC}"]; me = ob.data
 bi = [i for i, m in enumerate(me.materials) if m and m.name.endswith("_Body")]
+# --- remnant faces: Meshy leftovers pressed onto the ribs / plates by the [instrument] clean-up lie ON the body surface (z-fighting,
+# blotchy highlights under the varnish). A body face whose centre lies within 0.2 mm of another, non-adjacent body face overlaps it:
+# same-facing pairs -> the smaller face goes; opposite-facing pairs -> the face that disagrees with the surrounding surface goes.
+import bmesh
+from mathutils.bvhtree import BVHTree
+dedupe = {"same": 0, "opposite": 0}
+if "--no-dedupe" not in A:
+    polys = [p for p in me.polygons if p.material_index in bi]
+    Vv = [v.co.copy() for v in me.vertices]
+    tree = BVHTree.FromPolygons(Vv, [list(p.vertices) for p in polys])
+    kill = set()
+    for k, p in enumerate(polys):
+        if p.index in kill: continue
+        for (loc, nrm, j, d) in tree.find_nearest_range(p.center, 0.0002):
+            q = polys[j]
+            if j == k or q.index in kill or set(p.vertices) & set(q.vertices): continue
+            dp = p.normal.dot(q.normal)
+            if dp > 0.5:
+                kill.add(p.index if p.area <= q.area else q.index); dedupe["same"] += 1
+            elif dp < -0.5:
+                ref = sum((r.normal * r.area for (_, _, i2, _) in tree.find_nearest_range(p.center, 0.006) for r in [polys[i2]]
+                           if i2 not in (j, k)), p.normal * 0)
+                kill.add(p.index if p.normal.dot(ref) < q.normal.dot(ref) else q.index); dedupe["opposite"] += 1
+            break
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.faces[i] for i in sorted(kill)], context="FACES_ONLY")
+    bm.to_mesh(me); bm.free(); me.update()
+    dedupe["deleted"] = len(kill)
 n = len(me.polygons)
 fi = np.empty(n, np.int32); me.polygons.foreach_get("material_index", fi)
 fc = np.empty(n * 3); me.polygons.foreach_get("center", fc); fc = fc.reshape(-1, 3)
@@ -38,11 +66,11 @@ for f in bf:
     for li in p.loop_indices:
         v = lv[li]; key = (v, li)
         ref = cn[li]
-        acc = np.zeros(3)
-        for (_, k, _) in kd.find_range(co[v], RAD):
+        acc = np.zeros(3); rr = RAD * (RIBK if abs(ref[2]) < 0.5 else 1.0)
+        for (_, k, _) in kd.find_range(co[v], rr):
             g = bf[k]
             if fn[g] @ ref >= cos_t:
-                w = fa[g] * max(0.0, 1.0 - np.linalg.norm(fc[g] - co[v]) / RAD) ** 2
+                w = fa[g] * max(0.0, 1.0 - np.linalg.norm(fc[g] - co[v]) / rr) ** 2
                 acc += fn[g] * w
         if acc.any():
             nn = acc / np.linalg.norm(acc)
@@ -54,7 +82,7 @@ bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, object_types={"MESH"}
                          mesh_smooth_type="FACE", use_mesh_modifiers=False, use_tspace=True, axis_forward="-Z", axis_up="Y", embed_textures=False,
                          path_mode="COPY", bake_anim=False, use_custom_props=False)
 co2 = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", co2)
-st = {"kind": KIND, "body_faces": int(body.sum()), "loops_changed": changed, "radius_m": RAD, "angle_deg": ANG,
+st = {"kind": KIND, "dedupe": dedupe, "body_faces": int(body.sum()), "loops_changed": changed, "radius_m": RAD, "rib_factor": RIBK, "angle_deg": ANG,
       "normal_change_deg_p50_p95_max": [float(np.percentile(dev, 50)), float(np.percentile(dev, 95)), float(np.max(dev))],
-      "vertex_positions_changed": float(np.abs(co2 - co.ravel()).max()), "fbx": fbx}
+      "vertex_positions_changed": float(np.abs(co2 - co.ravel()).max()) if co2.size == co.size else "vertex count changed", "fbx": fbx}
 json.dump(st, open(f"{OUT}/{KIND}_normals.json", "w"), indent=1); print("NORMALS", json.dumps(st))

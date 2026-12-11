@@ -16,12 +16,14 @@ USAGE = ["used_with_skeletal_mesh", "used_with_morph_targets", "used_with_geomet
 class G:
     def __init__(self, path, shading=None, two_sided=False, blend=None):
         d, n = path.rsplit("/", 1)
-        if EAL.does_asset_exist(path):
-            EAL.delete_asset(path)
         if not EAL.does_directory_exist(d):
             EAL.make_directory(d)
         self.path = path
-        self.m = TOOLS.create_asset(n, d, unreal.Material, unreal.MaterialFactoryNew())
+        if EAL.does_asset_exist(path):          # rebuilt IN PLACE: instances and meshes keep their references
+            self.m = unreal.load_asset(path)
+            MEL.delete_all_material_expressions(self.m)
+        else:
+            self.m = TOOLS.create_asset(n, d, unreal.Material, unreal.MaterialFactoryNew())
         if shading is not None: self.m.set_editor_property("shading_model", shading)
         if blend is not None: self.m.set_editor_property("blend_mode", blend)
         self.m.set_editor_property("two_sided", two_sided)
@@ -68,6 +70,7 @@ class G:
     def sat(self, a): return self.op(E.MaterialExpressionSaturate, ("",), a)
     def abs(self, a): return self.op(E.MaterialExpressionAbs, ("",), a)
     def frac(self, a): return self.op(E.MaterialExpressionFrac, ("",), a)
+    def sqrt(self, a): return self.op(E.MaterialExpressionSquareRoot, ("",), a)
     def sin(self, a, period=6.283185307): return self.op(E.MaterialExpressionSine, ("",), a, period=period)
     def dot(self, a, b): return self.op(E.MaterialExpressionDotProduct, ("A", "B"), a, b)
     def append(self, a, b): return self.op(E.MaterialExpressionAppendVector, ("A", "B"), a, b)
@@ -111,8 +114,10 @@ class G:
 
 def instance(path, parent, scalars=None, vectors=None, textures=None):
     d, n = path.rsplit("/", 1)
-    if EAL.does_asset_exist(path): EAL.delete_asset(path)
-    mi = TOOLS.create_asset(n, d, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    if EAL.does_asset_exist(path):               # updated in place (references kept)
+        mi = unreal.load_asset(path)
+    else:
+        mi = TOOLS.create_asset(n, d, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     MEL.set_material_instance_parent(mi, parent)
     for k, v in (scalars or {}).items(): MEL.set_material_instance_scalar_parameter_value(mi, k, float(v))
     for k, v in (vectors or {}).items(): MEL.set_material_instance_vector_parameter_value(mi, k, unreal.LinearColor(v[0], v[1], v[2], v[3] if len(v) > 3 else 1))

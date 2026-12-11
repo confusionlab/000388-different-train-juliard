@@ -621,3 +621,101 @@ On the bake (violin_right, musicians_r4, 2191 frames; sims 40 min under a 16-sim
 1.2, trousers 1.7 (0 frames > 2 mm). Still open there: the lapels (skinned, not simulated) sink up to 25 mm into the raised left shoulder of
 the violin hold, the shirt V shows through the jacket on the left chest, and the shirt collar meets the violin (19.5 mm), which rests on it.
 Results and resume commands: `T:\unreal\musician\characters\cloth_r2.md`.
+
+## Photoreal look (MH project DT_Main; [look] round 1, 10 Dec)
+
+Interior, people, instruments, lights and post of the carriage in `DifferentTrains_MH` (the land outside is the [landscape] agent's,
+"The land outside"). Scripts `tools/unreal/look/`, work files `T:\unreal\musician\look\` (renders, ops, masks, backups, apply logs).
+Nothing here changes `tools/unreal/looks.json`, the coach build or the main project: the trims are laid over the build and must be
+re-applied after a rebuild of the looks, the coach materials, the scene blueprints or the cellist's clothed body (commands below).
+
+```
+# quick look-dev without touching assets: runtime overrides in the Movie Render Queue run (materials, lights, post, cine cameras)
+JOBS="Warm:Default:200-200,Noir:HandNeck:200-200" Q=review|final|pathtraced RES=960x540 VARIANTS="a:ops_a.json b:ops_b.json" bash tools/unreal/look/look_render.sh <tag>
+python tools/unreal/look/look_sheet.py --out sheet.jpg --row "before=<dir>" --row "after=<dir>" --cols Close,HandNeck,Default,HandBow
+# persistent (MH slot claim; backups first)
+mh.ps1 ../look/ue_look_face_clothed.py -Cmd        # head-mesh clothed mask (after any re-dress of the scene blueprints)
+mh.ps1 ../look/ue_look_people.py -Cmd              # cellist sleeve tint (after ue_body_clothed.py / ue_cloth.py materials for the cellist)
+mh.ps1 ../look/ue_look_instruments.py -Cmd         # M_LK_Wood + MI_LK_Wood_<Kind> (wood shader)
+mh.ps1 ../look/ue_look_inst_mesh.py -Cmd           # SM_<Kind> reimported in place from the smoothed-normal FBX, body slot -> wood
+mh.ps1 ../look/ue_look_apply.py -Cmd               # look_mh.json: look sublevel lights / post, mohair, wood parameters
+```
+
+`look_render.sh` claims the MH slot (with a 60 s gap after the previous claim), renders from the empty start map, and with an ops file
+sets `MH_RT=look` + `MH_RT_HOOK=tools/unreal/look/ue_look_hook.py` (the project's `init_unreal.py` loads it in `-game` runs only). The hook
+applies the ops once the four MetaHumans exist: `mat` (by owner class / component / current material name: a material or a MID with
+parameters), `light`, `pp`, `cine`, `vis`, `cvar`. A Lumen `final` 1280x720 still of four cameras takes about 60-130 s including start-up,
+a 64 spp path-traced 1280x720 still about 20 s.
+
+### The skin-coloured patches on the garments
+
+They were not the cloth sims. Flagging the head skin green at runtime (`renders\diag1\face`) showed the patches at the collars and
+shoulders of violin_left, viola_right and the cellist are the **MetaHuman head mesh**: its neck skirt reaches the clavicles and the tops
+of the shoulders (z 1.30-1.65 m on violin_left, weighted to spine_04 / clavicle / upperarm joints), and only the body mesh had the clothed
+opacity mask. `bl_face_cloth_mask.py` (garments.blend rest pose + `<p>_built_face.fbx`) hides a head-skin vertex whose `head` weight is
+< 0.85 when a garment lies within 6 cm along its normal (or 3 cm behind it), kept 1.2 cm away from visible skin: 954 / 1442 / 1709 / 622
+vertices (cellist / violin_right / violin_left / viola_right; the viola player's open neckline stays). `ue_look_face_clothed.py` makes
+`/Game/Look/People/M_LK_FaceSkin_Clothed` (a copy of `M_skin_unified_baked` with Opacity Mask = 1 - mask, masked blend) and per player
+`MI_LK_Face_Clothed` (copies of the character's own face instances, every skin value kept) as the Face override of the scene blueprints
+`BP_MHC_<p>_Clothed` / `BP_MHC_cellist_Hat` and their DT_Main actors; the studio blueprints `BP_MHC_<p>` are untouched.
+
+The cellist's sheer sleeves were a second case: her forearm (Unreal's corrected skinning) pokes through the simulated tulle as bare
+peach patches. `bl_sleeve_tint_mask.py` adds the arm skin under the sleeves to her clothed-body mask's G channel (the sheer-nylon tint the
+tights use), and the tulle's net cover is 0.2 instead of 0.4: the arm itself now reads as seen through black tulle, so a poke-through
+looks like the covered arm (`renders\r1c\A\*HandNeck*`).
+
+### Instruments
+
+* **Wood shader** `M_LK_Wood` (clear coat; `ue_look_instruments.py`) replaces the Meshy albedo on the body slot. Everything is procedural
+  in the instrument's mesh frame (Blender metres from the static mesh's local position): the top plate (normal up, above the ribs'
+  mid-plane `ZMid`, below the plate's upper edge `BodyYMax`, measured on the built meshes) is spruce with straight annual rings whose pitch
+  grows from 1.1 mm at the joint to 2.4 mm at the edge and thin dark latewood; back, ribs, neck and scroll are book-matched flamed maple
+  (stripes mirrored at x = 0, slanted 0.42 rad, pitch 9 mm x size, warped, with chatoyance: the light and dark bands swap with the view
+  along the instrument); varnish thickness mottling, worn patches (the same WearA / WearB zones as M_MI_Body) and a light rosin haze under
+  the strings (Rosin 0.06; at 0.25 it read as mould). The Meshy albedo is used only as a mask: its near-black parts (pegs, chinrest,
+  f-hole openings, purfling) become polished ebony. Colours are wood seen through amber / orange-brown varnish (linear: maple 0.22 / 0.06
+  / 0.015 to 0.52 / 0.19 / 0.05, spruce 0.48 / 0.22 / 0.065 with latewood 0.19 / 0.07 / 0.02), clear coat 0.6, coat roughness 0.10 +- 0.04.
+* **Shading normals** (`bl_inst_smooth_normals.py` -> `ue_look_inst_mesh.py`): the varnish mirrors the windows, and the coarse, jittered
+  Meshy facets broke those reflections into white blotches. The body slot's corner normals are an area-weighted average of the body's
+  face normals within 6 mm x size (ribs and sides 2.5 x that), limited to 38 deg from the vertex normal so the plate edges, scroll and
+  f-holes stay sharp. Remnant faces that the clean-up had pressed onto the ribs and plates (a centre within 0.2 mm of another,
+  non-adjacent body face: 464 / 339 / 228 on violin / viola / cello) are deleted, the smaller of a same-facing pair or the one facing
+  against the surrounding surface. Vertex positions are unchanged (max 0.0), static-mesh bounds identical, so strings, board, bridge and
+  every spec number stand; SM_<Kind> are reimported in place, slot materials restored by name. The [instrument] FBX in
+  `T:\unreal\musician\instrument\<kind>\` is not changed: rerun both look steps after a rebuild there.
+
+### Coach, lights, post (`look_mh.json`, `ue_look_apply.py`)
+
+Judged against the quartet footage (`T:\unreal\musician\look\refs\qc5.png`): worn olive-brown mohair, cream walls, strong window light.
+
+| | before | now |
+|---|---|---|
+| MI_Mohair | pale olive, Tint 1, fuzz 0.42 / 0.40 / 0.22 x 1.0 | Tint 0.62 / 0.50 / 0.36, fuzz 0.16 / 0.14 / 0.08 x 0.75, worn 0.7, pile normal 1.0, dirt 1.4, stains 0.25 |
+| Warm sun / sky light | 8.5 / 1.8 (the sky fill as strong as the sun: flat, overcast) | 18 / 1.3 (sun : fill about 2.5x higher, real window patches and shadows) |
+| Warm post | fringe 0.35 | fringe 0.15 (a real lens' slight colour fringing), exposure bias 1.0 |
+| Noir sky light / window lights / exposure / toe | 0.06 / 5 cd / -1.7 / 0.72 (HandBow, HandNeck black frames) | 0.12 / 16 cd / -1.45 / 0.62: backlit from the windows, hands and faces read as rim-lit silhouettes |
+| Noir path tracer (DT_Look_Noir_PT) | 0.03 / 3 cd / -2.0 | 0.06 / 9.6 cd / -1.75 |
+
+Cameras keep their real-lens settings (`dt_config.json`: 15.6 / 24 / 50 mm on a 36 x 20.25 mm gate at f/4 / 2.8 / 2, 180 deg shutter
+motion blur, operator shake from the train-motion bake); the looks keep their grain and vignette.
+
+### Milestone renders (round 1) and times
+
+`T:\unreal\musician\look\renders\milestone_r1\`: path-traced stills (128 spp, 1920 x 1080, denoised) of Warm / Noir x Close, Default,
+Aisle, HandNeck, HandBow at frames 200 and 1400 (`stills_v2\`, the final wood; `stills\` has the first wood with too strong rosin and
+aliased spruce grain), before / after sheets against `integration\renders\carriage_r4` (`before_after_<Look>_<frame>.jpg`), and Lumen
+`final` clips of frames 1300-1599 (10 s) with the recording: `Warm_Close_1300-1599.mp4`, `Noir_Default_1300-1599.mp4`. Times on the
+RTX 5090: 20 path-traced stills 466 s in one batch (about 23 s a still including start-up), the two 300-frame Lumen clips 440 s
+(about 0.7 s a frame). Iteration stills (all variants, ops files and sheets): `renders\diag1`, `r1a` ... `r1h`, `m1*_check`.
+
+### Open problems (round 1)
+
+* The Meshy instrument bodies are still coarse under the varnish: the smoothed normals take the faceting out of the reflections, but
+  where a rib faces a bright window the reflection still breaks up a little (`renders\r1h`); a re-meshed body (plate / rib surfaces fitted
+  to the measured outline, then shrink-wrapped) would remove it. Purfling is the Meshy dark line (ebony mask), not geometry.
+* Chinrests are still the Meshy shapes (now ebony coloured); a procedural chinrest with its bracket is the [instrument] agent's next part.
+* The head-mesh mask is computed in the rest pose with a 1.2 cm margin: a raised violin shoulder can still show a thin band of neck skin
+  at the collar edge in single frames; the cellist's arm skin can still poke through the tulle (now tinted, so it reads as covered).
+* Warm in the path tracer is brighter than in Lumen (as before); the looks are tuned on Lumen with the PT trims for Noir only.
+* Exterior brightness / haze are the [landscape] agent's: when the 3D land replaces the picture cards, re-check Warm exposure through the
+  windows (the interior trims assume the old card levels).

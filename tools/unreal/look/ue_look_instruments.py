@@ -45,7 +45,7 @@ def wood():
     top = g.mul(top, g.smooth(0.004, -0.004, g.sub(by, g.scalar("BodyYMax", 0.36))))
     ax = g.abs(bx)
     # ---- spruce rings: phase across x, pitch PitchC at the joint -> PitchE at |x| = HalfW
-    pc = g.mul(g.scalar("PitchC", 0.0011), 1.0); pe = g.mul(g.scalar("PitchE", 0.0024), 1.0)
+    pc = g.mul(g.scalar("PitchC", 0.0014), g.sqrt(K) if hasattr(g, "sqrt") else K); pe = g.mul(g.scalar("PitchE", 0.0028), g.sqrt(K) if hasattr(g, "sqrt") else K)
     hw = g.mul(g.scalar("HalfW", 0.11), K)
     # phase = integral of 1/pitch(x) ~ |x| / (pc + (pe - pc) |x| / (2 hw))
     pitch_mid = g.add(pc, g.mul(g.sub(pe, pc), g.div(ax, g.mul(hw, 2.0))))
@@ -53,9 +53,12 @@ def wood():
     ph = g.add(g.div(ax, pitch_mid), g.mul(wander, 1.6))
     t = g.frac(ph)
     late = g.mul(g.smooth(0.62, 0.86, t), g.smooth(1.0, 0.9, t))
-    fine = g.noise(g.append(g.mul(bx, 2500.0), g.mul(by, 40.0)), scale=1.0, levels=2)
+    # anti-aliasing: rings per pixel from the screen-space derivative of the phase; above ~0.35 rings / px the lines fade to their mean
+    fw = g.add(g.abs(g.op(E.MaterialExpressionDDX, ("Value",), ph)), g.abs(g.op(E.MaterialExpressionDDY, ("Value",), ph)))
+    aa = g.sat(g.sub(1.6, g.mul(fw, 4.0)))
+    late = g.lerp(0.2, late, aa)
     spr_e = g.vector("SpruceEarly", (0.42, 0.20, 0.065)); spr_l = g.vector("SpruceLate", (0.17, 0.068, 0.02))
-    spruce = g.lerp(spr_e, spr_l, g.sat(g.add(g.mul(late, 0.85), g.mul(fine, 0.12))))
+    spruce = g.lerp(spr_e, spr_l, g.mul(late, g.scalar("LateAmount", 0.8)))
     # ---- maple flame: book-matched stripes, slanted; chatoyance with the view direction
     fa = g.scalar("FlameAngle", 0.42)
     cs = g.op(E.MaterialExpressionCosine, ("",), fa, period=6.283185307); sn = g.sin(fa)
@@ -64,6 +67,8 @@ def wood():
     fph = g.add(g.div(g.add(g.mul(by, cs), g.mul(ax, sn)), fp), g.mul(warp, 1.3))
     stripe = g.add(g.mul(g.sin(g.mul(fph, 6.283185307), period=6.283185307), 0.5), 0.5)
     stripe = g.pow(stripe, 1.6)
+    ffw = g.add(g.abs(g.op(E.MaterialExpressionDDX, ("Value",), fph)), g.abs(g.op(E.MaterialExpressionDDY, ("Value",), fph)))
+    stripe = g.lerp(0.4, stripe, g.sat(g.sub(1.6, g.mul(ffw, 4.0))))
     cam = g.node(E.MaterialExpressionCameraVectorWS)
     cl = g.node(E.MaterialExpressionTransform, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
                 transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL)

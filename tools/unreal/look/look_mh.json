@@ -1,0 +1,185 @@
+{
+ "_": "[look] trims of the MH project's DT_Main looks and materials over the build from tools/unreal/looks.json (applied by ue_look_apply.py; rerun after a look / coach-material rebuild). Values chosen on review / path-traced stills, T:/unreal/musician/look/renders/r1*.",
+ "levels": {
+  "DT_Look_Warm": {
+   "Sun": {
+    "intensity": 18.0
+   },
+   "SkyLight": {
+    "intensity": 1.3
+   },
+   "Look": {
+    "post": {
+     "auto_exposure_bias": 1.0,
+     "scene_fringe_intensity": 0.15
+    }
+   }
+  },
+  "DT_Look_Noir": {
+   "SkyLight": {
+    "intensity": 0.12
+   },
+   "Window_*": {
+    "intensity": 16.0
+   },
+   "Look": {
+    "post": {
+     "auto_exposure_bias": -1.45,
+     "film_toe": 0.62,
+     "scene_fringe_intensity": 0.12
+    }
+   }
+  },
+  "DT_Look_Noir_PT": {
+   "SkyLight": {
+    "intensity": 0.06
+   },
+   "Window_*": {
+    "intensity": 9.6
+   },
+   "Look": {
+    "post": {
+     "auto_exposure_bias": -1.75,
+     "film_toe": 0.62,
+     "scene_fringe_intensity": 0.12
+    }
+   }
+  }
+ },
+ "materials": {
+  "/Game/DT/Mat/MI_Mohair": {
+   "vec": {
+    "Tint": [
+     0.62,
+     0.5,
+     0.36
+    ],
+    "FuzzColor": [
+     0.16,
+     0.14,
+     0.08
+    ]
+   },
+   "sc": {
+    "FuzzAmount": 0.75,
+    "WornAmount": 0.7,
+    "PileStrength": 1.0,
+    "DirtAmount": 1.4,
+    "StainAmount": 0.25
+   }
+  },
+  "/Game/DT/Mat/MI_Piping": {
+   "vec": {
+    "Tint": [
+     0.55,
+     0.45,
+     0.33
+    ],
+    "FuzzColor": [
+     0.14,
+     0.12,
+     0.07
+    ]
+   },
+   "sc": {
+    "FuzzAmount": 0.5
+   }
+  },
+  "/Game/Look/Instruments/MI_LK_Wood_Cello": {
+   "vec": {
+    "MapleDark": [
+     0.22,
+     0.06,
+     0.015
+    ],
+    "MapleLight": [
+     0.52,
+     0.19,
+     0.05
+    ],
+    "SpruceEarly": [
+     0.48,
+     0.22,
+     0.065
+    ],
+    "SpruceLate": [
+     0.19,
+     0.07,
+     0.02
+    ]
+   },
+   "sc": {
+    "ClearCoat": 0.6,
+    "CoatRough": 0.1,
+    "CoatRoughVar": 0.04,
+    "FlamePitch": 0.009,
+    "FlameAmount": 0.7,
+    "Rosin": 0.06
+   }
+  },
+  "/Game/Look/Instruments/MI_LK_Wood_Violin": {
+   "vec": {
+    "MapleDark": [
+     0.22,
+     0.06,
+     0.015
+    ],
+    "MapleLight": [
+     0.52,
+     0.19,
+     0.05
+    ],
+    "SpruceEarly": [
+     0.48,
+     0.22,
+     0.065
+    ],
+    "SpruceLate": [
+     0.19,
+     0.07,
+     0.02
+    ]
+   },
+   "sc": {
+    "ClearCoat": 0.6,
+    "CoatRough": 0.1,
+    "CoatRoughVar": 0.04,
+    "FlamePitch": 0.009,
+    "FlameAmount": 0.7,
+    "Rosin": 0.06
+   }
+  },
+  "/Game/Look/Instruments/MI_LK_Wood_Viola": {
+   "vec": {
+    "MapleDark": [
+     0.22,
+     0.06,
+     0.015
+    ],
+    "MapleLight": [
+     0.52,
+     0.19,
+     0.05
+    ],
+    "SpruceEarly": [
+     0.48,
+     0.22,
+     0.065
+    ],
+    "SpruceLate": [
+     0.19,
+     0.07,
+     0.02
+    ]
+   },
+   "sc": {
+    "ClearCoat": 0.6,
+    "CoatRough": 0.1,
+    "CoatRoughVar": 0.04,
+    "FlamePitch": 0.009,
+    "FlameAmount": 0.7,
+    "Rosin": 0.06
+   }
+  }
+ }
+}
