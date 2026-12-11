@@ -803,3 +803,79 @@ The looks keep their grain, vignette and halation bloom.
 
 Cameras are unchanged: real focal lengths and apertures, 180 deg shutter motion blur.
 
+### Instruments (round 2): re-meshed bodies, chinrests
+
+The Meshy body slot was 215 disconnected patches of sliver triangles (violin: 14 478 faces, 6 557 boundary edges, edge length
+p50 / p90 4.8 / 17 mm), so smoothing normals could not stop the varnish reflections from breaking up. Round 2 rebuilds the corpus.
+Pipeline in `tools/unreal/look/`: `bl_inst_dump.py` -> `bl_inst_plan2d.py` -> `bl_inst_remesh.py` (+ `bl_inst_chinrest.py`,
+`bl_inst_verify.py`, `bl_inst_qa.py`, `bl_inst_sheet.py`). Notes are in `T:\unreal\musician\look\instrument_r2\NOTES.md`, output is
+`SM_<Kind>.fbx`, `<kind>_r2.blend`, `<kind>_verify.json` and `qa\` in the same folder.
+
+* **Corpus**: the outline is taken from the treble side, mirrored exactly and smoothed. Arching is a Gaussian fit of the Meshy top and
+  back (sigma 5 / 4 mm x size), averaged with the mirror. The edges are rounded with a fluting channel and the ribs are vertical. Each plate
+  is a constrained Delaunay mesh at 1.5 mm x size^0.75, so the corpus is a closed 2-manifold (0 boundary / 0 non-manifold edges).
+  Purfling strips and the wood use UVs pointing at fixed near-black / wood texels of the Meshy albedo, which is the mask the wood shader
+  reads. F-holes are real openings with a wall and a dark pocket (new slot `M_<Kind>_FHole` -> `MI_Black`).
+* **Fit to the measured parts**: the plate is lowered locally so the exact bridge feet sit on it (gap -0.017 / -0.019 mm violin,
+  -0.006 / -0.010 viola, +0.001 / -0.012 cello) and dips under the tailpiece end (clearance >= 1.1 mm). Deviation from the Meshy surface
+  RMS / p95: 0.74 / 1.57 mm (violin), 0.64 / 1.52 (viola), 1.35 / 2.81 (cello). Bounds change by at most 0.10 / 0.22 / 0.48 mm. Every
+  other slot (strings, silk, ebony, bridge, pegbox, tuners, tail gut) is byte-identical, and the transform and mesh frame are unchanged,
+  so `mesh_to_if` and every spec number still hold. Neck, heel and scroll keep the cleaned Meshy faces with round-1 normals.
+* **Chinrest** (violin, viola): a centre-mounted Guarneri type. The cup centre is exactly at spec `body.chinrest` (the spec point
+  already includes `mesh_fix.scale_x`). Rim 24.0 / 26.4 mm above the plate, 117 x 66 / 130 x 72 mm, cork-lined feet at x = +-24 / +-26 mm,
+  and a two-barrel nickel bracket per foot. Slots `M_<Kind>_Chinrest` (the instrument's ebony) and `M_<Kind>_ChinrestMetal` (its tuner
+  metal). Clearance to the tailpiece and gut >= 1.2 mm.
+* Faces: violin 119k -> 352k triangles, viola 117k -> 367k, cello 152k -> 466k (Unreal triangle counts).
+* Import: `mh.ps1 ../look/ue_look_inst_mesh.py -Cmd -Set "LK_FBX_DIR=T:/unreal/musician/look/instrument_r2"` reimports in place. It
+  assigns the new slots automatically. Do not rerun `bl_inst_smooth_normals.py` on these FBX files.
+* The varnish colours are darker and browner (`look_mh.json`): violins maple 0.17 / 0.05 / 0.016 -> 0.42 / 0.17 / 0.06, spruce
+  0.40 / 0.19 / 0.07; the cello darker still.
+
+### Milestone renders (round 2) and times
+
+`T:\unreal\musician\look\renders\milestone_r2\` contains:
+
+* `stills\`: path-traced, 128 spp, 1920 x 1080, Warm / Noir x Close, Default, Aisle, HandNeck, HandBow, frames 200 + 1400.
+* `before_after_<Look>_<frame>.jpg`: rows carriage_r4 / look r1 / look r2.
+* Lumen `final` clips of frames 1300-1599 (10 s) with the recording: `Warm_Close_1300-1599.mp4`, `Noir_Default_1300-1599.mp4`,
+  `Warm_Aisle_1300-1599.mp4`.
+
+Times on the RTX 5090:
+
+* 20 path-traced stills: 674 s (two batches of ten, ~316 s each).
+* Three 300-frame Lumen clips: 750 s (~0.8 s a frame).
+* The quick check waited ~20 min for the shared GPU lock (a [landscape] lab render).
+
+Warm path-traced stills use `auto_exposure_bias 0.8` as a runtime override (`r2\ops\ptwarm.json`).
+
+### Does it read as a photograph? (honest review of milestone r2)
+
+Better, but not yet. The Noir path-traced stills come closest: a B/W stock curve, window backlight, grain and the worn set together
+pass for a period photograph at a glance. Warm reads as a well-graded high-end render rather than a film still.
+
+What still gives it away, roughly in order of how much it hurts:
+
+1. **Hands in the macro shots** (HandNeck, HandBow): smooth, uniform albedo, no visible nails, creases or veins. The skin trims add a
+   little texture, but the body texture itself lacks hand detail. This needs a detailed hand albedo / normal / cavity texture set, or
+   MetaHuman's high-detail body textures.
+2. **Wood colour pattern**: at distance the varnish-thickness mottle and flame give the bodies a blotchy, burl-like look, and the
+   cello's top shows a fine grain under the varnish. The geometry is no longer the problem; `M_LK_Wood`'s mottle noise needs a lower
+   amplitude and a larger scale, and the flame should be stripes, not cells.
+3. **Faces at mid distance** (Default): MetaHuman faces still read slightly CG (even skin, little micro-shadowing), especially
+   violin_right's blond curly groom.
+4. **Exterior**: the picture-card land is still what shows through the windows until [landscape] installs its 3D world. The windows
+   should then sit ~2-2.5 stops over the faces.
+5. **Garment edges**: the cellist's jagged collar edge and the tulle sleeves (arm skin visible as tinted patches) can look like
+   geometry artefacts in close shots. The neck-band at raised shoulders is not reproduced in these frames and is not fixed.
+6. **Warm path tracer**: still needs a hand-set exposure offset, because Warm has no PT sublevel.
+
+### Open problems (round 2)
+
+* Hand skin detail (above); wood mottle / flame (`M_LK_Wood`); violin bridge seat: the corrected plate leaves a faint round highlight
+  round the treble foot at grazing angles (`instrument_r2\qa\violin_after_fhole.png`). The cello treble foot's chamfer floats by up to
+  1.5 mm (its sole is uneven in the [instrument] build).
+* The spec `end_button` points sit 6 / 8 / 2 mm off the built geometry on violin / viola / cello. That was already true of the input
+  mesh; the spec needs a fix by [instrument].
+* Props are static. The coat and newspaper don't move with the train shake, and there is no luggage on the quartet's own side.
+* Everything here is laid over the build. After `ue_scene.py`, a coach rebuild, a garment re-dress or an instrument rebuild, rerun the
+  steps at the top of this section.
