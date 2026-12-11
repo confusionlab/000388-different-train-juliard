@@ -5,7 +5,7 @@
 # CLAIMs, backs up DT_Main + the look sublevels + the master sequences (T:\unreal\musician\landscape\backup\mh_<stamp>\), installs,
 # fills the shader cache, renders the check jobs (land_render.sh, START_MAP = empty map) and writes DONE.
 set -e
-export MSYS_NO_PATHCONV=1 TZ=KST-9
+export MSYS_NO_PATHCONV=1
 STAGES=${1:-textures,meshes,materials,level,sequences}; JOBS=${2:-}; MIN=${3:-40}
 H="$(cygpath -m "$(cd "$(dirname "$0")" && pwd)")"
 P=T:/unreal/musician/PROGRESS.md; MHP="C:/Users/Kiha Ahn/Unreal/DifferentTrains_MH"

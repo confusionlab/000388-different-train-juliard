@@ -35,7 +35,7 @@
       "wash": [0.0, 0.06, 0.05],
       "wash_color": [1.0, 0.95, 0.86],
       "ground": [0.36, 0.31, 0.21],
-      "land_albedo": 0.3,
+      "land_albedo": 0.15,
       "land_glow": 0.0
     },
     "lamps": {

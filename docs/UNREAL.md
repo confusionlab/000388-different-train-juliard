@@ -45,7 +45,8 @@ by file time; `render -Detach` starts the renderer as its own process). A full r
 * **The land outside**: three picture cards per side (far panorama 1.5 km, tree line 75 m, trackside 9.5 m; the web's
   textures from `T:\dt-work\coach\tex`), unlit, plus a ground plane. The sequences move the cards along the coach with
   the train speed (`train_speed_mps` in `dt_config.json`), so they have real motion vectors and motion blur and correct
-  parallax between the layers.
+  parallax between the layers. In the MH project (since 10 Dec) the cards are hidden and a real 3D land replaces them:
+  see "The land outside (3D)" below.
 * **Sequences `/Game/DT/Seq/SEQ_<Look>_<Camera>`** (29.97 fps): the four animations (30 fps keys played at 0.999, key k
   on frame k), the audio, the camera cut, the moving land, the level visibility. A camera with `hide_near_glass` in
   `dt_config.json` (`Cam_Window`, outside the coach) gets a visibility track that hides the window pane nearest to it
@@ -230,7 +231,7 @@ Chain (bake with the train motion, keys, export, textures, build with the MetaHu
 
 * Faces have no rig (no blinking, eye lines or lip movement), hair is part of the body mesh (no strands), skirts and
   jacket hems are skinned to the legs, the sheer sleeves are painted texture.
-* The land outside is three flat picture layers.
+* The land outside is three flat picture layers (main project; the MH project has the 3D land, "The land outside (3D)").
 * `shaders` must be rerun after material changes (see above).
 
 ## MetaHuman digital double (pilot: the cellist)
@@ -621,6 +622,78 @@ On the bake (violin_right, musicians_r4, 2191 frames; sims 40 min under a 16-sim
 1.2, trousers 1.7 (0 frames > 2 mm). Still open there: the lapels (skinned, not simulated) sink up to 25 mm into the raised left shoulder of
 the violin hold, the shirt V shows through the jacket on the left chest, and the shirt collar meets the violin (19.5 mm), which rests on it.
 Results and resume commands: `T:\unreal\musician\characters\cloth_r2.md`.
+
+## The land outside (3D; MH project DT_Main, [landscape] round 1, 10 Dec)
+
+The picture cards are replaced by a real landscape that streams past the windows: 1940s American farmland along a double-track
+main line. Scripts `tools/unreal/land/`, work files `T:\unreal\musician\landscape\` (plan, downloads, FBX, renders, logs, backups).
+
+**How it moves.** The coach stays at the origin (its train-motion rig `CoachRig` is unchanged); the land is attached to one actor,
+`Land_Rig`, in its own always-loaded sublevel `/Game/Land/Maps/DT_Land`, and every `SEQ_*` carries a transform track on it from
+x = +623.97 m (frame 0) to -623.97 m (frame 1700), linear: exactly the travel of the old cards (22 m/s, 1700 frames at 29.97 fps).
+All parallax and motion blur are therefore real (each object at its true distance; Movie Render Queue's temporal samples give the
+shutter). The land abeam the coach at clip time t is local x = -624 + 22 t. Nothing repeats: the strip is 2.9 km of unique detail
+(±1450 m), mid terrain to ±2.6 km, far terrain to ±14 km. Cameras, coach, people, garments and the train-motion keys are untouched.
+
+**What is in it** (`land_plan.py`, deterministic, seed 1940; local metres, Unreal axes, coach floor z = 0, rail top -1.22 m):
+* the track bed: our track under the coach and the neighbouring track 4 m towards the quartet's windows (sleepers every 0.55 m,
+  115 lb rail profile, ballast, shoulders, cess, 1:2 embankment slopes, ditch); the coach's underframe and bogies on the rails
+  (`Coach_U_coach_under`, in the world, not on the rig);
+* a telegraph line on the quartet's side at 10.6 m: 130 wooden poles every ~40 m with three cross-arms and glass insulators, 26
+  sagging wires per span (4 mm, parabolic sag 0.22-0.28 m); right-of-way fences with barbed wire at 16.5 m / -12 m;
+* fields from a field map (`fieldmap.png`, 1 m/texel over 4 x 4 km): pasture, standing wheat, stubble with rows of wheat shocks,
+  ploughed land, hay / young crop, farm yards and roads, woods; crop rows and furrows in the field direction, worn margins;
+* vegetation (Poly Haven, CC0, Nanite instanced meshes): ~6500 broadleaf trees (`tree_small_02`), ~3400 `island_tree_01`, ~3000
+  firs (`fir_tree_01`, windbreaks behind the farms, among the woods), tree clumps on hedgerows and in pastures, ~117 000 clumps of
+  standing wheat near the line (dry grass `grass_medium_02` tinted gold), ~23 000 grass and ~2700 nettle clumps on the verges, shrubs;
+* landmarks timed to the recording (accents every 4 s from 22 to 38 s, calm 40-51 s): level crossing with crossbucks 8.5 s, farm
+  (red gambrel barn, white house, silo, windpump, shed, firs) 14.5 s, country station 24 s (platform, depot, water tower, grain
+  elevator, lamps, semaphores), village with a white church steeple on a rise 34 s (420 m out), river and a through-plate-girder
+  bridge 44.5 s (a girder between the tracks passes right below the quartet's windows), second farm 53 s; a farm on the aisle side
+  at 3 s for the Window camera; 14 more farms in the distance; hills rising to ~210 m at 4 km, ridges at 5-9 km.
+
+**Free assets.** Everything is Poly Haven (polyhaven.com), licence CC0 (public domain): models `tree_small_02`, `island_tree_01`,
+`fir_tree_01`, `grass_medium_01`, `grass_medium_02`, `nettle_plant`, `shrub_04`, `dead_tree_trunk_02`; textures `leafy_grass`,
+`sparse_grass`, `farm_soil`, `dry_ground_01`, `grass_path_2`, `gravel_road`, `rocky_gravel`, `rough_wood`,
+`distressed_painted_planks`, `roof_slates_02`, `rusty_corrugated_iron`, `large_red_bricks`, `rusty_painted_metal`,
+`concrete_floor_worn_001` (list with sources: `T:\unreal\musician\landscape\dl\LICENSES.json`). No Fab / Megascans content (not
+reachable headless from this machine); buildings, poles, wires, fences, track, bridge, platform are built procedurally in Blender.
+
+```
+python tools/unreal/land/ph_fetch.py                                   # downloads (land_assets.json) -> T:/unreal/musician/landscape/dl
+blender -b --factory-startup -P tools/unreal/land/bl_land_assets.py    # models -> one FBX per variant (fbx/veg, veg_manifest.json)
+bash tools/unreal/land/land_chain.sh lab|mh [stages] ["<jobs>"]        # land_plan.py -> bl_land_build.py -> land_install.py [-> quick render]
+bash tools/unreal/land/land_mh.sh [stages] ["<check jobs>"]            # the same into DifferentTrains_MH with the slot claim, backup and DONE
+bash tools/unreal/land/land_render.sh "Warm:Default:700-760,..." review 960x540 lab|mh   # quick renders (empty start map), sheet + mp4
+```
+`land_install.py` stages: `textures`, `meshes` (Nanite; wires, fence wire and water not), `materials`, `level` (DT_Land rebuilt from the
+plan; the old `Ext_*` cards and `Ground` of the look sublevels hidden, not deleted: `land_toggle.py -Set LAND_MODE=cards|land` switches
+back and forth), `sequences` (the land track and the look's MPC keys in every `SEQ_*`). **After any `dt.ps1 build -Stages sequences` (or
+another script that rebuilds the master sequences) rerun `land_mh.sh sequences`**: the rebuilt sequences have no land track, so the land
+would stand still. A rebuild of the look sublevels (`ue_scene.py`) brings the cards back: rerun `land_mh.sh level`.
+
+**Materials.** `M_LandTerrain` (one HLSL custom node: field map type -> texture set, per-field variation, rows / furrows faded with
+distance, margins; the railway's ballast / cess / damp ditch / verge from the terrain's vertex colours; UVs from the local position so
+the textures travel with the land; world-space normal), `M_LandPBR` (box-projected UVs in metres, tint / desaturation for the painted
+siding), `M_LandFoliage` (masked two-sided foliage with the scans' cut-out maps), `M_LandWater`. Standard shading models: Lumen and the
+path tracer take them as they are.
+
+**Exposure against the looks.** The land is lit by the looks' own sun, sky light and haze ([look]'s trims). At the interior's exposure
+the sunlit land is about 3 stops over the interior, so it would clip to white. The land materials multiply their base colour by
+`MPC_Land.Albedo` and add `MPC_Land.Glow` x base colour as emission; each sequence keys both from `looks.json` `exterior.land_albedo` /
+`exterior.land_glow` (a look's `pathtraced` block can override them). Warm: albedo 0.15, glow 0 (purely sun / sky lit, about the old
+cards' 1.5 stops over the interior); Noir: albedo 1, glow 0.8 (bright backlit land behind the silhouettes, as the cards were). Lower
+albedo also lowers the land's bounce light into the coach a little.
+
+**Iteration.** A lab project `C:\Users\Kiha Ahn\Unreal\DT_LandLab` (copy of the MH project's `/Game/DT` with [look]'s light trims,
+`land_lab_trims.py`) has QA cameras `Cam_LandOut` / `LandBack` / `LandSide` / `LandHigh` (`land_cams.py`; lab only). Debug helpers:
+buffer passes in quick renders (`LAND_BUFFERS=BaseColor+Roughness+WorldNormal`), cvar overrides (`LAND_CVARS`), `land_hide.py`,
+`land_probe_*.py`.
+
+**Render cost.** In the lab the same 25-frame Window clip (960 x 540, review) took 100 s with the 3D land, 100 s with the old cards, and
+the same with the land's vegetation hidden, ray-traced instanced meshes off, ray-tracing culling on or the virtual-shadow cache off: the
+land adds no measurable cost; the frame time is the rest of the scene. Install into the MH project: 313 s (imports, Nanite builds,
+materials, level, 32 sequences), the first shader fill about 3 min.
 
 ## Photoreal look (MH project DT_Main; [look] round 1, 10 Dec)
 
